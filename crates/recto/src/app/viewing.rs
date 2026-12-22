@@ -2,7 +2,12 @@ use super::Recto;
 use crate::arrangement::PageLayout;
 use crate::viewport::Fit;
 use crate::whirl::Whirl;
-use gpui::{Context, Window};
+use gpui::{Context, Task, Window};
+
+pub(super) struct WaitingTurns {
+    turns: Vec<bool>,
+    _task: Task<()>,
+}
 
 impl Recto {
     pub(super) fn is_dark(&self, window: &Window) -> bool {
@@ -45,22 +50,57 @@ impl Recto {
         self.stir(cx);
         self.hide_selection_bar(cx);
         self.close_link(cx);
-        let flats = if self.still {
-            Vec::new()
+        if let Some(waiting) = &mut self.turning {
+            waiting.turns.push(to_the_right);
+            return;
+        }
+        let is_whirling = self
+            .current_tab()
+            .and_then(super::Tab::reader)
+            .is_some_and(|reader| reader.whirl.is_some());
+        let unturned = if self.still || is_whirling {
+            None
         } else {
-            self.flats(window)
+            self.pages_to_turn(window)
         };
+        let Some(unturned) = unturned else {
+            self.turn_now(to_the_right, None, cx);
+            return;
+        };
+        let flattening = cx
+            .background_executor()
+            .spawn(async move { unturned.flattened() });
+        let tab = self.current;
+        let task = cx.spawn(async move |app, cx| {
+            let whirl = flattening.await;
+            let _ = app.update(cx, |app, cx| {
+                let turns = app.turning.take().map(|waiting| waiting.turns);
+                if app.current != tab {
+                    return;
+                }
+                let mut whirl = Some(whirl);
+                for to_the_right in turns.unwrap_or_default() {
+                    app.turn_now(to_the_right, whirl.take(), cx);
+                }
+            });
+        });
+        self.turning = Some(WaitingTurns {
+            turns: vec![to_the_right],
+            _task: task,
+        });
+    }
+
+    fn turn_now(&mut self, to_the_right: bool, whirl: Option<Whirl>, cx: &mut Context<Self>) {
         let forgotten = self.with_reader(|reader| {
-            match &mut reader.whirl {
-                Some(whirl) => whirl.go_on(to_the_right),
-                None if flats.is_empty() => {}
-                None => reader.whirl = Some(Whirl::new(flats, to_the_right)),
+            if whirl.is_some() {
+                reader.whirl = whirl;
+            }
+            if let Some(whirl) = &mut reader.whirl {
+                whirl.go_on(to_the_right);
             }
             reader.turn(to_the_right)
         });
-        for picture in forgotten.unwrap_or_default() {
-            cx.drop_image(picture, None);
-        }
+        self.whirled.extend(forgotten.unwrap_or_default());
         self.refresh_thumbnails();
         self.soften_if_still();
         cx.notify();

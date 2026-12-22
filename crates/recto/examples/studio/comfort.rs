@@ -267,3 +267,14 @@ pub fn tabs(set: &Set, name: &str, target: &Path) -> Outcome<()> {
     studio.release(from.0 + 230.0, from.1, 1)?;
     studio.film(area, 2, &to("falls"))
 }
+
+pub fn turning(set: &Set, target: &Path) -> Outcome<()> {
+    let mut studio = Studio::open(set)?;
+    studio.change(|recto, _, cx| recto.go_to_page(2, cx))?;
+    studio.settle();
+    studio.change(|recto, window, cx| recto.turn_view(true, window, cx))?;
+    for _ in 0..14 {
+        studio.step();
+    }
+    studio.save(&target.join("turning.png"))
+}

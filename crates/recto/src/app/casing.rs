@@ -42,7 +42,7 @@ pub(super) struct Casing {
 
 impl Casing {
     pub fn find(window: &Window, pretended: Option<Pretended>, cx: &App) -> Self {
-        if window.is_fullscreen() {
+        if window.is_fullscreen() || crate::launch::own_frame() == Some(false) {
             return Self::default();
         }
         if IS_MAC {

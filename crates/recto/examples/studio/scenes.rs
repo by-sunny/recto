@@ -628,7 +628,7 @@ fn films(set: &Set, target: &Path) -> Outcome<()> {
 pub fn run() -> Outcome<()> {
     recto_render::initialize();
     let mut arguments = std::env::args().skip(1);
-    let usage = "usage: studio <states|narrow|notices|details|languages|seams|failing|widths|switching|films|panel|panel-films|layouts|start|stage|rail|busy|casing|tabs> <folder> <file.pdf>...";
+    let usage = "usage: studio <states|narrow|notices|details|languages|seams|failing|widths|switching|films|panel|panel-films|layouts|start|stage|rail|busy|casing|tabs|turning> <folder> <file.pdf>...";
     let (Some(kind), Some(target)) = (arguments.next(), arguments.next()) else {
         return Err(usage.into());
     };
@@ -717,6 +717,7 @@ pub fn run() -> Outcome<()> {
             comfort::tabs(&set(1280.0, 2.0, false), "light", &target)?;
             comfort::tabs(&set(1280.0, 2.0, true), "dark", &target)
         }
+        "turning" => comfort::turning(&set(1280.0, 1.25, false), &target),
         "busy" => {
             comfort::busy(&set(900.0, 1.0, false), "light", &target)?;
             comfort::busy(&set(900.0, 1.0, true), "dark", &target)

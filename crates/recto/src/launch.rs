@@ -15,6 +15,7 @@ use gpui::{
     px, size,
 };
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::sync::mpsc::{Receiver, channel};
 use std::thread::{self, JoinHandle};
 
@@ -233,6 +234,12 @@ impl Reading {
     }
 }
 
+pub fn own_frame() -> Option<bool> {
+    static WANTED: LazyLock<Option<bool>> =
+        LazyLock::new(|| std::env::var(OWN_FRAME).ok().map(|wanted| wanted != "0"));
+    *WANTED
+}
+
 fn options(shape: Option<WindowShape>, cx: &App) -> WindowOptions {
     let shape = shape.unwrap_or(USUAL_SHAPE);
     let whole = cx
@@ -256,7 +263,7 @@ fn options(shape: Option<WindowShape>, cx: &App) -> WindowOptions {
             traffic_light_position: Some(point(px(22.0), px(29.0))),
         }),
         app_owns_titlebar_drag: cfg!(target_os = "macos"),
-        window_decorations: std::env::var_os(OWN_FRAME).map(|_| WindowDecorations::Client),
+        window_decorations: (own_frame() == Some(true)).then_some(WindowDecorations::Client),
         app_id: Some(APP_ID.to_owned()),
         window_min_size: Some(LEAST),
         inactive_frame_interval: None,

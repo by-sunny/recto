@@ -11,7 +11,7 @@ use crate::theme::{DARK, LIGHT, Palette, blend, faded};
 use crate::turned::Seen;
 use crate::turns::Turns;
 use crate::viewport::{Frame, Spot};
-use crate::whirl::{Flat, density_for};
+use crate::whirl::{Band, Unturned};
 use gpui::{
     AnyElement, Bounds, BoxShadow, Context, Corners, MouseMoveEvent, MouseUpEvent, PathBuilder,
     Pixels, Role, ScrollDelta, TouchPhase, Window, fill, point, prelude::*, px, size,
@@ -54,7 +54,7 @@ pub(super) struct PageSheet {
     complete: bool,
     opacity: f32,
     rounded: Option<(Casing, Bounds<Pixels>)>,
-    whirling: Option<Option<(Bounds<Pixels>, Picture)>>,
+    whirling: Option<Vec<Band>>,
 }
 
 fn rgb_of(color: gpui::Rgba) -> Rgb {
@@ -412,7 +412,9 @@ impl Recto {
         }
         self.whirled = sheets
             .iter()
-            .filter_map(|sheet| Some(sheet.whirling.as_ref()?.as_ref()?.1.clone()))
+            .filter_map(|sheet| sheet.whirling.as_ref())
+            .flatten()
+            .map(|band| band.picture.clone())
             .collect();
         self.turn_missing_pictures(cx);
         self.prepare_text(visible, cx);
@@ -437,51 +439,32 @@ impl Recto {
         }
     }
 
-    pub(super) fn flats(&self, window: &Window) -> Vec<Flat> {
-        let Some(reader) = self.current_tab().and_then(Tab::reader) else {
-            return Vec::new();
-        };
+    pub(super) fn pages_to_turn(&self, window: &Window) -> Option<Unturned> {
+        let reader = self.current_tab().and_then(Tab::reader)?;
         let placing = self.placing(window);
-        let frame = reader.viewport.frame();
-        let view = placing.view(frame);
-        let density = density_for(view);
-        let paper = Palette::between(self.chrome.paper.value()).paper;
+        let view = placing.view(reader.viewport.frame());
         let shown = reader.viewport.shown_pages(&reader.pages);
-        let (Some(first), Some(last)) = (shown.first(), shown.last()) else {
-            return Vec::new();
-        };
-        let around = first.saturating_sub(1)..=(last + 1).min(reader.pages.last_page());
-        let gathered: Vec<_> = around
-            .filter_map(|page| {
-                let standing = placing.standing(reader, page)?;
-                let seen = reader.renderer.pictures(PageArea {
-                    page,
-                    area: standing.page_area(standing.bounds),
-                    scale: (reader.drawn_zoom * PIXELS_PER_POINT) as f32 * placing.scale,
-                });
-                let pictures: Vec<_> = seen
-                    .placements
-                    .into_iter()
-                    .filter_map(|placement| {
-                        let picture = reader.turned_picture(&placement.image)?;
-                        Some((standing.window_area(placement.area), picture))
-                    })
-                    .collect();
-                Some((page, standing.bounds, pictures))
-            })
-            .collect();
-        std::thread::scope(|scope| {
-            let flattening: Vec<_> = gathered
-                .iter()
-                .map(|(page, bounds, pictures)| {
-                    scope.spawn(move || Flat::of(*page, *bounds, density, paper, pictures))
+        let around =
+            shown.first()?.saturating_sub(1)..=(shown.last()? + 1).min(reader.pages.last_page());
+        let mut unturned = Unturned::new(view, Palette::between(self.chrome.paper.value()).paper);
+        for page in around {
+            let standing = placing.standing(reader, page)?;
+            let seen = reader.renderer.pictures(PageArea {
+                page,
+                area: standing.page_area(standing.bounds),
+                scale: (reader.drawn_zoom * PIXELS_PER_POINT) as f32 * placing.scale,
+            });
+            let pictures = seen
+                .placements
+                .into_iter()
+                .filter_map(|placement| {
+                    let picture = reader.turned_picture(&placement.image)?;
+                    Some((standing.window_area(placement.area), picture))
                 })
                 .collect();
-            flattening
-                .into_iter()
-                .filter_map(|flat| flat.join().ok().flatten())
-                .collect()
-        })
+            unturned.add(page, standing.bounds, pictures);
+        }
+        Some(unturned)
     }
 
     fn fade_slides(&self, sheets: &mut [PageSheet]) {
@@ -881,7 +864,7 @@ fn page_sheet(
             .whirl
             .as_ref()
             .filter(|whirl| whirl.concerns(page))
-            .map(|whirl| whirl.picture_of(page, bounds, view)),
+            .map(|whirl| whirl.pictures_of(page, bounds, view)),
     })
 }
 
@@ -896,9 +879,10 @@ fn paint_page(
 ) {
     let bounds = sheet.bounds;
     if let Some(whirling) = &sheet.whirling {
-        if let Some((place, picture)) = whirling {
-            let square = Corners::default();
-            let _ = window.paint_image(*place, *place, square, picture.clone(), 0, false);
+        for band in whirling {
+            let picture = band.picture.clone();
+            let _ =
+                window.paint_image(band.seen, band.whole, Corners::default(), picture, 0, false);
         }
         return;
     }
