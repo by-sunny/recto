@@ -404,6 +404,34 @@ print-annotations = Stampa annotazioni
 print-progress = Stampa della pagina { $number } di { $count }
 print-done = Inviato alla stampante
 print-failed = Stampa non riuscita: { $reason }
+print-automatic = Automatico
+print-borderless = Senza bordi
+print-searching = Ricerca di stampanti…
+print-connecting = Connessione…
+print-waiting = In attesa della finestra di stampa
+print-restricted-hint = L’autore non ha previsto la stampa di questo documento. È comunque possibile.
+print-unprotected-hint = La password non protegge le pagine stampate né la copia che il servizio di stampa conserva per un certo periodo.
+print-saved-unprotected = La password non protegge questo file.
+print-range-beyond =
+    { $count ->
+        [one] Il documento ha solo { $count } pagina.
+       *[other] Il documento ha solo { $count } pagine.
+    }
+print-sheet = Foglio { $number } di { $count }
+print-previous-sheet = Foglio precedente
+print-next-sheet = Foglio successivo
+print-fewer-copies = Meno copie
+print-more-copies = Più copie
+print-smaller = Riduci
+print-larger = Ingrandisci
+print-printer-paused = La stampante è in pausa. Stamperà quando verrà riattivata.
+print-problem-no-service = Il servizio di stampa di questo computer non è in esecuzione.
+print-problem-gone = La stampante non è più disponibile.
+print-problem-refuses = Al momento la stampante non accetta documenti.
+print-problem-sign-in = La stampante richiede un nome utente e una password.
+print-problem-format = La stampante non può stampare questo tipo di documento.
+print-problem-connection = La connessione al servizio di stampa si è interrotta.
+print-problem-page = Impossibile disegnare la pagina { $number }.
 
 settings-title = Impostazioni
 settings-open = Impostazioni…

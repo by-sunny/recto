@@ -407,6 +407,34 @@ print-annotations = Imprimer les annotations
 print-progress = Impression de la page { $number } sur { $count }
 print-done = Envoyé à l’imprimante
 print-failed = L’impression a échoué : { $reason }
+print-automatic = Automatique
+print-borderless = Sans marges
+print-searching = Recherche d’imprimantes…
+print-connecting = Connexion…
+print-waiting = En attente de la boîte de dialogue d’impression
+print-restricted-hint = L’auteur n’a pas prévu l’impression de ce document. Elle reste possible.
+print-unprotected-hint = Le mot de passe ne protège ni les pages imprimées ni la copie que le service d’impression conserve un certain temps.
+print-saved-unprotected = Le mot de passe ne protège pas ce fichier.
+print-range-beyond =
+    { $count ->
+        [one] Le document n’a que { $count } page.
+       *[other] Le document n’a que { $count } pages.
+    }
+print-sheet = Feuille { $number } sur { $count }
+print-previous-sheet = Feuille précédente
+print-next-sheet = Feuille suivante
+print-fewer-copies = Moins de copies
+print-more-copies = Plus de copies
+print-smaller = Réduire
+print-larger = Agrandir
+print-printer-paused = L’imprimante est en pause. L’impression commencera à la reprise.
+print-problem-no-service = Le service d’impression de cet ordinateur n’est pas démarré.
+print-problem-gone = L’imprimante n’est plus disponible.
+print-problem-refuses = L’imprimante n’accepte aucun document pour le moment.
+print-problem-sign-in = L’imprimante demande un nom d’utilisateur et un mot de passe.
+print-problem-format = L’imprimante ne peut pas imprimer ce type de document.
+print-problem-connection = La connexion au service d’impression a été perdue.
+print-problem-page = La page { $number } ne peut pas être dessinée.
 
 settings-title = Paramètres
 settings-open = Paramètres…
