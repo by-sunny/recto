@@ -21,6 +21,7 @@ use recto_render::{Failure, Glass, PageArea, PageState, ReadingColors, Rgb, View
 use recto_text::TextQuad;
 use std::time::{Duration, Instant};
 
+const DROPPED_PER_FRAME: usize = 4;
 const SATURATION: f32 = 1.7;
 const WHEEL_LINE: f64 = 36.0;
 const WHEEL_ZOOM: f64 = 1.1;
@@ -288,7 +289,11 @@ impl Recto {
                 evicted.into_iter().chain(turned)
             })
             .collect();
-        let unneeded = std::mem::take(&mut self.unneeded);
+        let kept = self.unneeded.len().saturating_sub(DROPPED_PER_FRAME);
+        let unneeded = self.unneeded.split_off(kept);
+        if kept > 0 {
+            window.request_animation_frame();
+        }
         let turned = self.landing.take_unused();
         for image in evicted.into_iter().chain(unneeded).chain(turned) {
             cx.drop_image(image, Some(window));
