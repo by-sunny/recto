@@ -12,6 +12,8 @@ pub struct Keeper {
     stored: Preferences,
     system_reduces_motion: bool,
     failure: Option<SharedString>,
+    is_writing: bool,
+    revision: u64,
     writing: Option<Task<()>>,
     checking: Option<Task<()>>,
 }
@@ -91,15 +93,17 @@ impl Keeper {
     }
 
     fn write_soon(cx: &mut App) {
-        if cx.global::<Self>().shelf.is_none() {
+        let keeper = cx.global::<Self>();
+        if keeper.shelf.is_none() || keeper.is_writing {
             return;
         }
         let writing = cx.spawn(async move |cx| {
             cx.background_executor().timer(WRITES_AFTER).await;
-            let Some((shelf, stored, now)) = cx.update(|cx| {
-                let keeper = cx.global::<Self>();
+            let Some((shelf, stored, now)) = cx.update_global(|keeper: &mut Self, _| {
                 let shelf = keeper.shelf.clone()?;
-                (keeper.now != keeper.stored)
+                keeper.is_writing = keeper.now != keeper.stored;
+                keeper
+                    .is_writing
                     .then(|| (shelf, keeper.stored.clone(), keeper.now.clone()))
             }) else {
                 return;
@@ -110,14 +114,21 @@ impl Keeper {
                 .spawn(async move { shelf.change(|entries| now.write_changes(&stored, entries)) })
                 .await;
             cx.update(|cx| {
-                cx.update_global(|keeper: &mut Self, _| match result {
-                    Ok(entries) => {
-                        keeper.failure = None;
-                        keeper.adopt(&entries, &written);
+                let is_behind = cx.update_global(|keeper: &mut Self, _| {
+                    keeper.is_writing = false;
+                    match result {
+                        Ok(entries) => {
+                            keeper.failure = None;
+                            keeper.adopt(&entries, &written);
+                        }
+                        Err(error) => keeper.failure = Some(error.to_string().into()),
                     }
-                    Err(error) => keeper.failure = Some(error.to_string().into()),
+                    keeper.now != written && keeper.now != keeper.stored
                 });
                 Self::apply(cx);
+                if is_behind {
+                    Self::write_soon(cx);
+                }
             });
         });
         cx.global_mut::<Self>().writing = Some(writing);
@@ -126,6 +137,7 @@ impl Keeper {
     fn adopt(&mut self, entries: &Entries, before: &Preferences) {
         self.now = self.now.merged_with(before, entries);
         self.stored = Preferences::read(entries);
+        self.revision += 1;
     }
 
     fn write_now(&mut self) {
@@ -142,7 +154,9 @@ impl Keeper {
     }
 
     pub fn look_for_changes(cx: &mut App) {
-        let Some(shelf) = cx.global::<Self>().shelf.clone() else {
+        let keeper = cx.global::<Self>();
+        let revision = keeper.revision;
+        let Some(shelf) = keeper.shelf.clone() else {
             return;
         };
         let checking = cx.spawn(async move |cx| {
@@ -152,7 +166,8 @@ impl Keeper {
                 .await;
             cx.update(|cx| {
                 let keeper = cx.global::<Self>();
-                if Preferences::read(&entries) == keeper.stored {
+                let is_outdated = keeper.is_writing || keeper.revision != revision;
+                if is_outdated || Preferences::read(&entries) == keeper.stored {
                     return;
                 }
                 cx.update_global(|keeper: &mut Self, _| {
