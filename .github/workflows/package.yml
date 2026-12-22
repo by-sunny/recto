@@ -26,7 +26,7 @@ permissions:
 
 concurrency:
   group: package-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -73,6 +73,7 @@ jobs:
           packaging/linux/rpm.sh build/recto dist
           packaging/linux/appimage.sh build/recto build/libraries dist
           python3 packaging/checksums.py dist
+          packaging/linux/arch.sh dist/arch
       - name: Keep the packages
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -143,6 +144,7 @@ jobs:
           compression-level: 0
           retention-days: 7
       - name: Check the .zip and the installer
+        timeout-minutes: 20
         run: python packaging/windows/check.py dist reports
       - name: Keep the pictures and logs of the checks
         if: ${{ !cancelled() }}
@@ -160,7 +162,7 @@ jobs:
       matrix:
         processor: ${{ fromJSON(inputs.macos == 'both' && '["apple-silicon", "intel"]' || format('["{0}"]', inputs.macos)) }}
     runs-on: macos-15
-    timeout-minutes: 35
+    timeout-minutes: 45
     env:
       ARCHITECTURE: ${{ matrix.processor == 'intel' && 'x86_64' || 'arm64' }}
       TARGET: ${{ matrix.processor == 'intel' && 'x86_64-apple-darwin' || 'aarch64-apple-darwin' }}
@@ -189,6 +191,7 @@ jobs:
           compression-level: 0
           retention-days: 7
       - name: Check the disk image
+        timeout-minutes: 10
         run: packaging/macos/check.sh dist/*.dmg reports
       - name: Keep the pictures and logs of the check
         if: ${{ !cancelled() }}
