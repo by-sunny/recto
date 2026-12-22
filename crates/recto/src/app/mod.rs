@@ -174,6 +174,7 @@ impl Recto {
             cx.observe_window_bounds(window, Self::note_window),
             cx.on_app_quit(Self::quitting),
             cx.on_release(Self::released),
+            edit::early::keep_early_keys(window, cx),
         ];
         focus.focus(window, cx);
         edit::guard_window(window, cx);
