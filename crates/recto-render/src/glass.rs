@@ -16,6 +16,7 @@ const MOST_SATURATION: f32 = 10.0;
 const REACH_IN_DEVIATIONS: f64 = 3.0;
 const ENLARGING_VARIANCE: f64 = 1.0 / 3.0 + 1.0 / 12.0;
 const SPLINE_SUPPORT: i64 = 2;
+const MOST_DRAWN_PIXELS: u64 = 1 << 24;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Glass {
@@ -153,9 +154,16 @@ impl FrostLayout {
         let left = i64::from(extent.left / reduction) - border;
         let top = i64::from(extent.top / reduction) - border;
         let offset = f64::from(self.margin / reduction);
+        let width = extent.width.div_ceil(reduction) + 2 * border as u32;
+        let height = extent.height.div_ceil(reduction) + 2 * border as u32;
+        let mut detail = per_pixel as u32;
+        while detail > 1 && drawn_pixels(width, height, detail) > MOST_DRAWN_PIXELS {
+            detail /= 2;
+        }
         Sketch {
-            width: extent.width.div_ceil(reduction) + 2 * border as u32,
-            height: extent.height.div_ceil(reduction) + 2 * border as u32,
+            width,
+            height,
+            detail,
             left,
             top,
             reduction,
@@ -171,6 +179,7 @@ impl FrostLayout {
 pub(crate) struct Sketch {
     width: u32,
     height: u32,
+    detail: u32,
     left: i64,
     top: i64,
     reduction: u32,
@@ -184,46 +193,60 @@ pub(crate) struct Sketch {
 type Sample = [f32; 4];
 
 impl Sketch {
-    pub fn extent(&self) -> PixelRect {
+    pub fn drawn_extent(&self) -> PixelRect {
         PixelRect {
             left: 0,
             top: 0,
-            width: self.width,
-            height: self.height,
+            width: self.width * self.detail,
+            height: self.height * self.detail,
         }
     }
 
     pub fn page_placement(&self, size: PageSize) -> Affine {
-        Affine::translate((self.page_left, self.page_top))
+        Affine::scale(f64::from(self.detail))
+            * Affine::translate((self.page_left, self.page_top))
             * Affine::scale_non_uniform(
                 self.page_width / f64::from(size.width),
                 self.page_height / f64::from(size.height),
             )
     }
 
-    pub fn blur(self, rgba: &[u8], frost: Frost) -> BlurredSketch {
+    pub fn averaged(&self, drawn: &[u8]) -> Vec<Sample> {
+        let detail = self.detail as usize;
+        let width = self.width as usize;
+        let share = 1.0 / (detail * detail) as f32;
+        let mut samples = Vec::with_capacity(width * self.height as usize);
+        let mut sums = vec![[0_u32; BYTES_PER_PIXEL]; width];
+        for rows in drawn.chunks_exact(width * detail * detail * BYTES_PER_PIXEL) {
+            sums.fill([0; BYTES_PER_PIXEL]);
+            for row in rows.chunks_exact(width * detail * BYTES_PER_PIXEL) {
+                let blocks = row.chunks_exact(detail * BYTES_PER_PIXEL);
+                for (sum, block) in sums.iter_mut().zip(blocks) {
+                    for pixel in block.as_chunks::<BYTES_PER_PIXEL>().0 {
+                        for (total, channel) in sum.iter_mut().zip(pixel) {
+                            *total += u32::from(*channel);
+                        }
+                    }
+                }
+            }
+            samples.extend(sums.iter().map(|sum| sum.map(|total| total as f32 * share)));
+        }
+        samples
+    }
+
+    pub fn blur(self, page: &[Sample], frost: Frost) -> BlurredSketch {
         let canvas = [frost.canvas.red, frost.canvas.green, frost.canvas.blue].map(f32::from);
         let covered_columns = coverage(self.width, self.page_left, self.page_width);
         let covered_rows = coverage(self.height, self.page_top, self.page_height);
         let width = self.width as usize;
         let mut samples: Vec<Sample> = Vec::with_capacity(width * self.height as usize);
-        for (row, by_row) in rgba
-            .chunks_exact(width * BYTES_PER_PIXEL)
-            .zip(&covered_rows)
-        {
-            samples.extend(
-                row.as_chunks::<BYTES_PER_PIXEL>()
-                    .0
-                    .iter()
-                    .zip(&covered_columns)
-                    .map(|(pixel, by_column)| {
-                        let share = by_row * by_column;
-                        let mix = |channel: usize| {
-                            canvas[channel] + (f32::from(pixel[channel]) - canvas[channel]) * share
-                        };
-                        [mix(0), mix(1), mix(2), 255.0]
-                    }),
-            );
+        for (row, by_row) in page.chunks_exact(width).zip(&covered_rows) {
+            samples.extend(row.iter().zip(&covered_columns).map(|(pixel, by_column)| {
+                let share = by_row * by_column;
+                let mix =
+                    |channel: usize| canvas[channel] + (pixel[channel] - canvas[channel]) * share;
+                [mix(0), mix(1), mix(2), 255.0]
+            }));
         }
         let across = blur_rows(&samples, width, &self.kernel);
         let mut bgra = blur_columns(&across, width, &self.kernel);
@@ -312,6 +335,10 @@ fn add_weighted(targets: &mut [Sample], sources: &[Sample], weight: f32) {
     {
         *target += source * weight;
     }
+}
+
+fn drawn_pixels(width: u32, height: u32, detail: u32) -> u64 {
+    u64::from(width) * u64::from(height) * u64::from(detail).pow(2)
 }
 
 fn spline_phases(reduction: usize) -> Vec<(i64, [f32; 4])> {
@@ -411,7 +438,7 @@ mod tests {
 
     fn frosted(raster: Raster, frost: Frost, region: PixelRect) -> Vec<u8> {
         let sketch = FrostLayout::of(raster, frost).sketch(region);
-        let white = vec![255; sketch.extent().byte_count()];
+        let white = sketch.averaged(&vec![255; sketch.drawn_extent().byte_count()]);
         let mut bgra = Vec::new();
         sketch.blur(&white, frost).enlarge(region, &mut bgra);
         bgra

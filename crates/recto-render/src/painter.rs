@@ -117,20 +117,21 @@ impl<'a> Painter<'a> {
             );
         };
         let sketch = FrostLayout::of(job.sheet.raster, frost).sketch(extent);
-        let reduced = sketch.extent();
+        let drawn = sketch.drawn_extent();
         let mut source = Vec::new();
         let effort = self.paint_regions(
             job.page,
             look,
             sketch.page_placement(size),
-            reduced,
-            &[reduced],
+            drawn,
+            &[drawn],
             &still_wanted,
             |_, _, canvas| source = std::mem::take(canvas),
         )?;
         if source.is_empty() {
             return Ok(effort);
         }
+        let source = sketch.averaged(&source);
         let blurred = sketch.blur(&source, frost);
         for (index, region) in job.regions.iter().enumerate() {
             if !still_wanted() {
@@ -269,7 +270,7 @@ fn swap_red_and_blue(pixels: &mut [u8]) {
 mod tests {
     use super::*;
     use crate::job::{Edition, Sheet};
-    use crate::sample::mixed_page;
+    use crate::sample::{Sample, mixed_page};
     use recto_document::PageRect;
 
     struct Difference {
@@ -390,6 +391,83 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn glass_is_as_bright_as_the_page_behind_it() {
+        let lines: String = (0..40)
+            .map(|n| format!("{0} 0 m {0} 400 l S ", n * 10))
+            .collect();
+        let mut sample = Sample::new();
+        sample.add_page(400, 400, "", &format!("0.4 w {lines}"));
+        let document = sample.document();
+        let size = document.page_size(0).unwrap();
+        let area = PageRect {
+            left: 150.0,
+            top: 150.0,
+            right: 250.0,
+            bottom: 250.0,
+        };
+        let insights = Insights::default();
+        let mut painter = Painter::new(&document, &insights);
+        let glass = crate::glass::Glass {
+            blur_pixels: 30.0,
+            ..crate::glass::Glass::default()
+        };
+        for scale in [1.0, 1.25, 2.0, 5.0] {
+            let mut brightness = |frost| {
+                let sheet = Sheet {
+                    raster: Raster::at_scale(size, scale),
+                    look: Look {
+                        colors: None,
+                        annotations: true,
+                        frost,
+                        edition: Edition(0),
+                    },
+                };
+                let job = Job {
+                    id: 0,
+                    document: Edition(0),
+                    page: 0,
+                    sheet,
+                    regions: sheet.tiles_touching(area, size),
+                };
+                let (mut sum, mut count) = (0.0, 0.0);
+                painter
+                    .paint(
+                        &job,
+                        || true,
+                        |_, region, canvas| {
+                            for (index, pixel) in canvas.as_chunks::<4>().0.iter().enumerate() {
+                                let place = sheet.page_area(
+                                    PixelRect {
+                                        left: region.left + index as u32 % region.width,
+                                        top: region.top + index as u32 / region.width,
+                                        width: 1,
+                                        height: 1,
+                                    },
+                                    size,
+                                );
+                                if place.left >= area.left
+                                    && place.right <= area.right
+                                    && place.top >= area.top
+                                    && place.bottom <= area.bottom
+                                {
+                                    sum += f64::from(pixel[1]);
+                                    count += 1.0;
+                                }
+                            }
+                        },
+                    )
+                    .unwrap();
+                sum / count
+            };
+            let (page, behind_glass) = (brightness(None), brightness(Some(glass.frost())));
+            assert!(
+                (page - behind_glass).abs() < 3.0,
+                "scale {scale}: page {page:.0}, glass {behind_glass:.0}"
+            );
         }
     }
 
