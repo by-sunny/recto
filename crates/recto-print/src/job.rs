@@ -1,4 +1,5 @@
-use crate::control::Cancelled;
+use crate::compose::Composition;
+use crate::control::{Cancelled, Control};
 #[cfg(unix)]
 use crate::cups::QueuedJob;
 use crate::layout::Size;
@@ -97,6 +98,17 @@ impl Job {
 
     pub fn pages(&self, pages: &Pages) -> Vec<usize> {
         pages.resolve(self.document.page_count(), self.current_page)
+    }
+
+    pub fn page_alone(&self, page: usize) -> Option<Document> {
+        let composition = Composition {
+            pages: vec![page],
+            ..Composition::whole(self)
+        };
+        let bytes = composition
+            .write(&self.document, Vec::new(), &Control::default())
+            .ok()?;
+        Document::from_bytes(bytes, None).ok()
     }
 
     pub(crate) fn page_size(&self, page: usize) -> Size {

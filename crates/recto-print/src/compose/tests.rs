@@ -161,6 +161,19 @@ fn turned_views_are_printed_as_they_are_shown() {
 }
 
 #[test]
+fn a_single_page_looks_like_the_same_page_in_the_whole() {
+    let job = Job {
+        quarter_turns: 1,
+        ..Job::new(annotated().document(), "Alone")
+    };
+    let whole = pictures_of(&composed(&job.document, &Composition::whole(&job)));
+    for (page, shown) in whole.iter().enumerate() {
+        let alone = pictures_of(&job.page_alone(page).unwrap());
+        assert!(shown.difference_to(&alone[0]) < LARGEST_DIFFERENCE);
+    }
+}
+
+#[test]
 fn a_preview_shows_the_page_where_it_is_printed() {
     let document = shapes_and_turns().document();
     let mut settings = crate::Settings {
