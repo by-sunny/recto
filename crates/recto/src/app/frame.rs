@@ -360,13 +360,11 @@ impl Render for Recto {
             .overflow_hidden()
             .key_context(self.window_context());
         let root = self.listen_to_edits(root, cx);
-        let holder = self.holds_something().then(|| {
-            let app = cx.entity();
-            drawing(move |_, window, _| hear_release(&app, window))
-        });
+        let app = cx.entity();
+        let holder = drawing(move |_, window, _| hear_release(&app, window));
         let content = self
             .listen_to_actions(root, cx)
-            .children(holder)
+            .child(holder)
             .on_mouse_move(
                 cx.listener(|app, event: &gpui::MouseMoveEvent, window, cx| {
                     app.pointer_moved(event.position, window, cx);

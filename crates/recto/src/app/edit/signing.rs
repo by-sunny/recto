@@ -844,7 +844,6 @@ impl Recto {
             return gpui::Empty.into_any_element();
         };
         let mut strokes: Vec<Vec<PagePoint>> = signing.strokes.clone();
-        let is_drawing = signing.live.is_some();
         strokes.extend(signing.live.as_ref().map(Stroke::curve));
         let is_empty = match way {
             Way::Draw => strokes.is_empty(),
@@ -912,9 +911,7 @@ impl Recto {
                             window.paint_path(path, ink);
                         }
                     }
-                    if is_drawing {
-                        follow_pen(app, window);
-                    }
+                    follow_pen(app, window);
                 }
                 Way::Picture => {
                     if let Some(Signature::Picture(picture)) = &picture {
