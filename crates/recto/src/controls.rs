@@ -1,6 +1,6 @@
 use crate::chrome::{Shade, TabId, Tool};
 use crate::motion::{Beat, Spring, advance_all};
-use gpui::{App, FocusHandle, Window};
+use gpui::{App, FocusHandle, Window, WindowButton};
 use std::collections::HashMap;
 
 const HOVER_RESPONSE: f32 = 0.16;
@@ -25,6 +25,7 @@ pub enum Control {
     Entry(usize),
     Segment(usize, usize),
     Back,
+    Window(WindowButton),
     MarkWith(Shade),
     UnderlineSelection,
     CopySelection,

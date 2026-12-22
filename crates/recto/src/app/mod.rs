@@ -1,4 +1,5 @@
 mod busy;
+mod casing;
 mod commands;
 mod files;
 mod foot;
@@ -6,6 +7,7 @@ mod frame;
 mod kit;
 mod links;
 mod notices;
+mod ordering;
 mod pages;
 mod panel;
 mod parts;
@@ -43,6 +45,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+pub use casing::Pretended;
 pub use panel::Page;
 pub(crate) use reading::Finding;
 pub use side::SideView;
@@ -91,6 +94,11 @@ pub struct Recto {
     shows_page_focus: bool,
     panel: panel::Panel,
     rail: rail::Rail,
+    casing: casing::Casing,
+    pretended_frame: Option<casing::Pretended>,
+    moves_window_from: Option<gpui::Point<Pixels>>,
+    held_tab: Option<ordering::HeldTab>,
+    tabs_left: f32,
     busy: busy::Busy,
     presentation: Option<present::Presentation>,
     search_field: Entity<Field>,
@@ -178,6 +186,11 @@ impl Recto {
             shows_page_focus: false,
             panel: panel::Panel::default(),
             rail: rail::Rail::default(),
+            casing: casing::Casing::default(),
+            pretended_frame: None,
+            moves_window_from: None,
+            held_tab: None,
+            tabs_left: 0.0,
             busy: busy::Busy::default(),
             presentation: None,
             search_field,

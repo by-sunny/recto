@@ -51,11 +51,11 @@ impl Recto {
             .is_some_and(|presentation| presentation.is_black)
     }
 
-    pub(super) fn stage_frame(window: &Window) -> Frame {
-        let size = window.viewport_size();
+    pub(super) fn stage_frame(&self, window: &Window) -> Frame {
+        let room = self.room(window);
         Frame {
-            width: f64::from(size.width.as_f32()),
-            height: f64::from(size.height.as_f32()),
+            width: f64::from(room.width),
+            height: f64::from(room.height),
             top: 0.0,
             bottom: 0.0,
             sides: 0.0,
@@ -94,7 +94,7 @@ impl Recto {
                 .foreground_executor()
                 .spawn(async move { awake.await.ok() }),
         });
-        let frame = Self::stage_frame(window);
+        let frame = self.stage_frame(window);
         self.with_reader(|reader| {
             let next = reader
                 .pages

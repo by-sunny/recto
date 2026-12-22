@@ -106,6 +106,7 @@ pub(super) struct Side {
     slab: Marker,
     shown_pages: Range<usize>,
     switch_top: f32,
+    below_lights: f32,
 }
 
 impl Default for Side {
@@ -121,6 +122,7 @@ impl Default for Side {
             slab: Marker::default(),
             shown_pages: 0..0,
             switch_top: SWITCH_TOP_BESIDE_GROUP,
+            below_lights: 0.0,
         }
     }
 }
@@ -187,7 +189,7 @@ impl Side {
         if self.has_contents() {
             self.header() + 14.0
         } else {
-            TOP_PADDING
+            TOP_PADDING + self.below_lights
         }
     }
 
@@ -292,8 +294,10 @@ impl Recto {
             self.side.switch.aim(share);
         }
         let narrow = self.chrome.narrow.value();
-        self.side.switch_top = mix(SWITCH_TOP_BESIDE_GROUP, SWITCH_TOP_BELOW_BAR, narrow);
-        let height = window.viewport_size().height.as_f32() - side_top(narrow);
+        self.side.below_lights = self.casing.below_lights * (1.0 - narrow);
+        self.side.switch_top =
+            mix(SWITCH_TOP_BESIDE_GROUP, SWITCH_TOP_BELOW_BAR, narrow) + self.side.below_lights;
+        let height = self.room(window).height - side_top(narrow);
         let pages_height = self.side.thumbs_height() + self.side.pages_padding() + BOTTOM_PADDING;
         let sections_height =
             self.side.contents.height() + self.side.sections_padding() + BOTTOM_PADDING;
@@ -396,6 +400,7 @@ impl Recto {
             SIDE_WIDTH,
             scene.room.height - top,
         );
+        let casing = self.casing;
         let switch = self.side.switch.value();
         let mut views = Vec::new();
         if switch < 0.99 {
@@ -417,7 +422,13 @@ impl Recto {
                     app.scroll_side(event.delta, cx);
                 }))
                 .child(drawing(move |bounds, window, _| {
-                    window.paint_quad(fill(bounds, palette.side));
+                    let mut corners = casing.corner_radii();
+                    corners.top_right = px(0.0);
+                    corners.bottom_right = px(0.0);
+                    if top > 0.0 {
+                        corners.top_left = px(0.0);
+                    }
+                    window.paint_quad(fill(bounds, palette.side).corner_radii(corners));
                 }))
                 .children(views)
                 .children(header)

@@ -1,5 +1,5 @@
 use crate::motion::{Beat, Spring, advance_all, mix, unit};
-use gpui::SharedString;
+use gpui::{SharedString, WindowButton};
 use std::ops::Range;
 
 pub const SIDE_WIDTH: f32 = 204.0;
@@ -35,6 +35,7 @@ const ROW_RESPONSE: f32 = 0.38;
 const ARRIVING: f32 = 0.42;
 const LEAVING: f32 = 0.2;
 const TAB_RESPONSE: f32 = 0.36;
+const LIFT_RESPONSE: f32 = 0.16;
 const GONE: f32 = 0.01;
 const ROW_STAGGER: f32 = 0.05;
 const KIT_STAGGER: f32 = 0.12;
@@ -105,6 +106,7 @@ pub enum Slot {
     Tool(Tool),
     Shades,
     Undo,
+    Window(WindowButton),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -303,6 +305,7 @@ struct TabMotion {
     live: bool,
     presence: Spring,
     width: Spring,
+    shift: Spring,
 }
 
 #[derive(Debug, Clone)]
@@ -321,6 +324,9 @@ pub struct TabStrip {
     slab_width: Spring,
     scrolled: Spring,
     current: Option<TabId>,
+    held: Option<(TabId, f32)>,
+    lift: Spring,
+    lifted: Option<TabId>,
     room: Spring,
 }
 
@@ -332,6 +338,9 @@ impl Default for TabStrip {
             slab_width: Spring::pixels(0.0, TAB_RESPONSE),
             scrolled: Spring::pixels(0.0, TAB_RESPONSE),
             current: None,
+            held: None,
+            lift: Spring::share(0.0, LIFT_RESPONSE),
+            lifted: None,
             room: Spring::pixels(0.0, TAB_RESPONSE),
         }
     }
@@ -357,6 +366,7 @@ impl TabStrip {
         for tab in &mut self.tabs {
             tab.live = false;
         }
+        self.follow_order(labels);
         let gaps = TAB_GAP * labels.len().saturating_sub(1) as f32;
         let naturals: Vec<f32> = labels
             .iter()
@@ -397,6 +407,7 @@ impl TabStrip {
                     live: true,
                     presence,
                     width: Spring::pixels(width, TAB_RESPONSE),
+                    shift: Spring::pixels(0.0, TAB_RESPONSE),
                 },
             );
         }
@@ -406,6 +417,113 @@ impl TabStrip {
             }
         }
         self.aim_slab(current, was_empty || resized);
+    }
+
+    fn follow_order(&mut self, labels: &[TabLabel]) {
+        let wanted: Vec<TabId> = labels
+            .iter()
+            .map(|label| label.id)
+            .filter(|id| self.tabs.iter().any(|tab| tab.label.id == *id))
+            .collect();
+        let is_wanted = |tab: &TabMotion| wanted.contains(&tab.label.id);
+        let known = self.tabs.iter().filter(|tab| is_wanted(tab));
+        if known.map(|tab| tab.label.id).eq(wanted.iter().copied()) {
+            return;
+        }
+        let before: Vec<_> = self
+            .placed()
+            .into_iter()
+            .map(|tab| (tab.label.id, tab.x))
+            .collect();
+        let mut waiting: Vec<_> = std::mem::take(&mut self.tabs)
+            .into_iter()
+            .map(Some)
+            .collect();
+        let mut next = wanted.iter();
+        for index in 0..waiting.len() {
+            let stays = waiting[index]
+                .as_ref()
+                .is_some_and(|tab| !wanted.contains(&tab.label.id));
+            let from = if stays {
+                Some(index)
+            } else {
+                next.next().and_then(|id| {
+                    waiting
+                        .iter()
+                        .position(|tab| tab.as_ref().is_some_and(|tab| tab.label.id == *id))
+                })
+            };
+            if let Some(tab) = from.and_then(|from| waiting[from].take()) {
+                self.tabs.push(tab);
+            }
+        }
+        self.tabs.extend(waiting.into_iter().flatten());
+        for tab in &mut self.tabs {
+            tab.shift.jump_keeping_speed(0.0);
+        }
+        let after = self.placed();
+        for (tab, now) in self.tabs.iter_mut().zip(after) {
+            let old = before.iter().find(|(id, _)| *id == tab.label.id);
+            if let Some((_, old)) = old {
+                tab.shift.jump_keeping_speed(old - now.x);
+                tab.shift.aim(0.0);
+            }
+        }
+    }
+
+    pub fn hold(&mut self, id: TabId, x: f32) {
+        if self.held.is_none() {
+            self.lift.aim(1.0);
+            self.lifted = Some(id);
+        }
+        self.held = Some((id, x));
+    }
+
+    pub fn lift_of(&self, id: TabId) -> f32 {
+        if self.lifted == Some(id) {
+            self.lift.value()
+        } else {
+            0.0
+        }
+    }
+
+    pub fn let_go(&mut self) {
+        let Some((id, x)) = self.held.take() else {
+            return;
+        };
+        self.lift.aim(0.0);
+        let rest = self.placed().into_iter().find(|tab| tab.label.id == id);
+        let tab = self.tabs.iter_mut().find(|tab| tab.label.id == id);
+        if let (Some(rest), Some(tab)) = (rest, tab) {
+            let shift = tab.shift.value() + x - rest.x;
+            tab.shift.jump(shift);
+            tab.shift.aim(0.0);
+        }
+    }
+
+    pub fn order_at(&self, id: TabId, x: f32) -> Option<usize> {
+        let scrolled = self.scrolled.target();
+        let width = self
+            .tabs
+            .iter()
+            .find(|tab| tab.label.id == id)?
+            .width
+            .target();
+        let middle = x + scrolled + width / 2.0;
+        let mut left = 0.0;
+        let mut order = 0;
+        for tab in self
+            .tabs
+            .iter()
+            .filter(|tab| tab.live && tab.label.id != id)
+        {
+            let own = tab.width.target();
+            if left + own / 2.0 + width / 2.0 < middle {
+                order += 1;
+            }
+            left += own + TAB_GAP;
+        }
+        Some(order)
     }
 
     fn aim_slab(&mut self, current: Option<TabId>, at_once: bool) {
@@ -425,7 +543,10 @@ impl TabStrip {
             self.scrolled.aim(self.scrolled.target().min(farthest));
             return;
         };
-        if at_once && !self.slab_left.is_moving() {
+        if let Some((_, x)) = self.held.filter(|(id, _)| Some(*id) == current) {
+            self.slab_left.jump(x + self.scrolled.value());
+            self.slab_width.jump(slab_width);
+        } else if at_once && !self.slab_left.is_moving() {
             self.slab_left.jump(slab_left);
             self.slab_width.jump(slab_width);
         } else {
@@ -443,9 +564,11 @@ impl TabStrip {
         moving |= self.slab_width.advance(beat);
         moving |= self.scrolled.advance(beat);
         moving |= self.room.advance(beat);
+        moving |= self.lift.advance(beat);
         for tab in &mut self.tabs {
             moving |= tab.presence.advance(beat);
             moving |= tab.width.advance(beat);
+            moving |= tab.shift.advance(beat);
         }
         self.tabs.retain(|tab| tab.live || tab.presence.is_moving());
         moving
@@ -495,9 +618,10 @@ impl TabStrip {
             .map(|tab| {
                 let share = tab.presence.value();
                 let width = tab.width.value() * share;
+                let held = self.held.filter(|(id, _)| *id == tab.label.id);
                 let placed = PlacedTab {
                     label: tab.label.clone(),
-                    x,
+                    x: held.map_or(x + tab.shift.value(), |(_, held)| held),
                     width,
                     share,
                     live: tab.live,
@@ -897,6 +1021,53 @@ mod tests {
         }
         assert_eq!(strip.placed().len(), 1);
         assert_eq!((strip.width(), strip.slab()), (150.0, 0.0..150.0));
+    }
+
+    fn x_of(strip: &TabStrip, id: u64) -> f32 {
+        let placed = strip.placed();
+        let tab = placed.iter().find(|tab| tab.label.id == TabId(id));
+        tab.map_or(f32::NAN, |tab| tab.x)
+    }
+
+    #[test]
+    fn tabs_glide_into_a_new_order() {
+        let mut strip = TabStrip::default();
+        let labels = labels(&[100.0, 150.0, 80.0]);
+        strip.show(&labels, Some(TabId(0)), 600.0, false);
+        let order = [1, 2, 0].map(|index: usize| labels[index].clone());
+        strip.show(&order, Some(TabId(0)), 600.0, false);
+        assert_eq!((x_of(&strip, 0), x_of(&strip, 1)), (0.0, 102.0));
+        let mut last = x_of(&strip, 1);
+        for _ in 0..200 {
+            strip.advance(FRAME);
+            let now = x_of(&strip, 1);
+            assert!((now - last).abs() < 12.0);
+            last = now;
+        }
+        assert_eq!((x_of(&strip, 1), x_of(&strip, 2)), (0.0, 152.0));
+        assert_eq!((x_of(&strip, 0), strip.slab()), (234.0, 234.0..334.0));
+    }
+
+    #[test]
+    fn a_held_tab_follows_the_hand_and_falls_into_place() {
+        let mut strip = TabStrip::default();
+        let labels = labels(&[100.0, 100.0, 100.0]);
+        strip.show(&labels, Some(TabId(0)), 600.0, false);
+        strip.hold(TabId(0), 0.0);
+        strip.hold(TabId(0), 60.0);
+        assert_eq!(strip.order_at(TabId(0), 40.0), Some(0));
+        assert_eq!(strip.order_at(TabId(0), 60.0), Some(1));
+        assert_eq!(strip.order_at(TabId(0), 160.0), Some(2));
+        let order = [1, 0, 2].map(|index: usize| labels[index].clone());
+        strip.show(&order, Some(TabId(0)), 600.0, false);
+        assert_eq!((x_of(&strip, 0), strip.slab().start), (60.0, 60.0));
+        strip.let_go();
+        strip.show(&order, Some(TabId(0)), 600.0, false);
+        for _ in 0..200 {
+            assert!((x_of(&strip, 0) - strip.slab().start).abs() < 0.2);
+            strip.advance(FRAME);
+        }
+        assert_eq!((x_of(&strip, 0), x_of(&strip, 1)), (102.0, 0.0));
     }
 
     #[test]

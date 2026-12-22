@@ -1,3 +1,4 @@
+use super::casing::Casing;
 use super::pages::unfinished_in;
 use super::parts::{drawing, place, snapped};
 use super::{Recto, Shown};
@@ -73,24 +74,25 @@ pub(super) struct Scene {
 }
 
 impl Recto {
-    fn room(&self, window: &Window) -> Room {
+    pub(super) fn room(&self, window: &Window) -> Room {
         let size = window.viewport_size();
+        let casing = &self.casing;
         Room {
-            width: size.width.as_f32(),
-            height: size.height.as_f32(),
+            width: size.width.as_f32() - casing.left - casing.right,
+            height: size.height.as_f32() - casing.top - casing.bottom,
             side: if self.side_open { SIDE_WIDTH } else { 0.0 },
         }
     }
 
     pub(super) fn page_frame(&self, window: &Window) -> Frame {
         if self.is_presenting() {
-            return Self::stage_frame(window);
+            return self.stage_frame(window);
         }
-        let size = window.viewport_size();
+        let room = self.room(window);
         let narrow = self.chrome.narrow.target();
         Frame {
-            width: f64::from(size.width.as_f32() - self.chrome.side.value()),
-            height: f64::from(size.height.as_f32()),
+            width: f64::from(room.width - self.chrome.side.value()),
+            height: f64::from(room.height),
             top: f64::from(mix(WIDE_TOP, NARROW_TOP, narrow)),
             bottom: f64::from(mix(WIDE_BOTTOM, NARROW_BOTTOM, narrow)),
             sides: f64::from(PAGE_ROOM),
@@ -123,6 +125,7 @@ impl Recto {
         };
         let resized = self.shown.is_some_and(|before| before != shown);
         self.shown = Some(shown);
+        self.casing = Casing::find(window, self.pretended_frame, cx);
         self.still = cx.reduce_motion();
         let seconds = self.metronome.beat(now, window.refresh_interval(cx));
         let beat = Beat {
@@ -143,7 +146,13 @@ impl Recto {
         let room = self.room(window);
         let labels = self.tab_labels(window);
         let naturals: Vec<f32> = labels.iter().map(|label| label.natural).collect();
-        let bar = !self.tabs.is_empty() && needs_bar(room, &naturals, !self.is_wide());
+        let bar = !self.tabs.is_empty() && {
+            let room = Room {
+                width: room.width - self.casing.buttons_width(),
+                ..room
+            };
+            needs_bar(room, &naturals, !self.is_wide())
+        };
         self.chrome.narrow.aim(share(bar));
         self.chrome.side.aim(room.side);
         let presenting = self.is_presenting();
@@ -153,14 +162,17 @@ impl Recto {
         self.chrome
             .hidden
             .aim(share(self.controls_hidden || presenting));
-        self.chrome.empty.aim(share(self.tabs.is_empty()));
+        let needs_left_group = !self.tabs.is_empty() || self.casing.first_width() > 0.0;
+        self.chrome.empty.aim(share(!needs_left_group));
 
-        let pieces = self.row_pieces(bar, room, window, cx);
+        let mut pieces = self.row_pieces(bar, room, window, cx);
+        pieces.extend(self.casing.last_pieces());
+        let taken = self.casing.first_width() + self.casing.lead;
         self.chrome.row.show(&pieces);
         let tab_room = if bar {
-            room.width - BAR_REST - Row::natural_width(&pieces) - BAR_PADDING
+            room.width - BAR_REST - Row::natural_width(&pieces) - BAR_PADDING - taken
         } else {
-            room_for_tabs(room.width - room.side)
+            room_for_tabs(room.width - room.side) - taken
         };
         let tab_room = tab_room.min(TabStrip::natural_width(&labels)).max(0.0);
         self.chrome
@@ -242,9 +254,9 @@ impl Recto {
         let narrow = self.chrome.narrow.value();
         let mut groups = top_groups(
             room.width,
-            self.chrome.side.value(),
+            self.chrome.side.value().max(self.casing.lead),
             narrow,
-            self.chrome.tabs.width(),
+            self.chrome.tabs.width() + self.casing.first_width(),
             self.chrome.row.width(),
         );
         groups.left = snapped(groups.left, window);
@@ -308,7 +320,7 @@ impl Render for Recto {
 
         let sheets = self.prepare_pages(&scene, window, cx);
         let backdrop = Rc::new(self.backdrop(&sheets, &scene));
-        self.watch_work(unfinished_in(&sheets, &scene), &scene, cx);
+        self.watch_work(unfinished_in(&sheets, &scene, self.casing), &scene, cx);
         let busy = self.busy_sign(&scene, window);
         let rail = self.rail(&scene, window, cx);
         let pages = self.pages(sheets, &scene, window, cx);
@@ -321,11 +333,15 @@ impl Render for Recto {
         let canvas = scene.palette.canvas;
         let blackout = self.blackout(&scene);
         let drop_frame = self.drop_frame(&scene);
-        let whole = Rect::new(0.0, 0.0, scene.room.width, scene.room.height);
+        let casing = self.casing;
+        let whole = Rect::new(casing.left, casing.top, scene.room.width, scene.room.height);
+        let handle = self.handle(scene.narrow, cx);
+        let palette = scene.palette;
         let root = place(whole)
             .overflow_hidden()
             .key_context(crate::actions::WINDOW);
-        self.listen_to_actions(root, cx)
+        let content = self
+            .listen_to_actions(root, cx)
             .on_mouse_move(
                 cx.listener(|app, event: &gpui::MouseMoveEvent, window, cx| {
                     app.pointer_moved(event.position, window, cx);
@@ -339,12 +355,13 @@ impl Render for Recto {
                 app.open_all(paths.paths().to_vec(), window, cx);
             }))
             .child(drawing(move |bounds, window, _| {
-                window.paint_quad(fill(bounds, canvas));
+                window.paint_quad(fill(bounds, canvas).corner_radii(casing.corner_radii()));
             }))
             .child(pages)
             .children(busy)
-            .children(rail)
             .children(side)
+            .children(handle)
+            .children(rail)
             .children(kit)
             .children(foot)
             .children(notices)
@@ -352,6 +369,8 @@ impl Render for Recto {
             .children(top)
             .children(blackout)
             .children(drop_frame)
+            .into_any_element();
+        self.encase(content, palette, window)
     }
 }
 
@@ -362,18 +381,18 @@ impl Recto {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let position = position - self.casing.origin();
+        let room = self.room(window);
         if self.is_presenting() {
             self.notice_pointer(position, window, cx);
             return;
         }
         self.stir(cx);
-        if self.notice_edge(position, window.viewport_size().width.as_f32()) {
+        if self.notice_edge(position, room.width) {
             cx.notify();
         }
         let edge = px(8.0);
-        if self.controls_hidden
-            && (position.y < edge || position.y > window.viewport_size().height - edge)
-        {
+        if self.controls_hidden && (position.y < edge || position.y > px(room.height) - edge) {
             self.hide_controls(false, cx);
         }
         if self.drag_over && !cx.has_active_drag() {

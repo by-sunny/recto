@@ -1,4 +1,5 @@
 use super::Recto;
+use super::casing::Casing;
 use super::frame::Scene;
 use super::parts::{drawing, place};
 use crate::arrangement::PIXELS_PER_POINT;
@@ -9,7 +10,7 @@ use crate::session::{Picture, Reader, Tab};
 use crate::theme::{DARK, LIGHT, Palette, blend, faded};
 use crate::turned::Seen;
 use crate::turns::Turns;
-use crate::viewport::Spot;
+use crate::viewport::{Frame, Spot};
 use crate::whirl::{Flat, density_for};
 use gpui::{
     AnyElement, Bounds, BoxShadow, Context, Corners, MouseMoveEvent, MouseUpEvent, PathBuilder,
@@ -52,6 +53,7 @@ pub(super) struct PageSheet {
     failure: Option<Failure>,
     complete: bool,
     opacity: f32,
+    rounded: Option<(Casing, Bounds<Pixels>)>,
     whirling: Option<Option<(Bounds<Pixels>, Picture)>>,
 }
 
@@ -61,8 +63,10 @@ fn rgb_of(color: gpui::Rgba) -> Rgb {
 }
 
 struct Placing {
-    side: f32,
+    left: f32,
+    top: f32,
     scale: f32,
+    rounded: Option<(Casing, Bounds<Pixels>)>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -74,6 +78,13 @@ struct Standing {
 }
 
 impl Placing {
+    fn view(&self, frame: Frame) -> Bounds<Pixels> {
+        Bounds {
+            origin: point(px(self.left), px(self.top)),
+            size: size(px(frame.width as f32), px(frame.height as f32)),
+        }
+    }
+
     fn standing(&self, reader: &Reader, page: usize) -> Option<Standing> {
         let (origin, zoom) = reader.viewport.shown_origin(page, &reader.pages);
         self.standing_at(reader, page, origin, zoom)
@@ -105,7 +116,10 @@ impl Placing {
         let edge = |points: f32| snap((f64::from(points) * per_point).max(1.0));
         Some(Standing {
             bounds: Bounds {
-                origin: point(px(snap(origin.x) + self.side), px(snap(origin.y))),
+                origin: point(
+                    px(snap(origin.x) + self.left),
+                    px(snap(origin.y) + self.top),
+                ),
                 size: gpui::size(px(edge(shown.width)), px(edge(shown.height))),
             },
             per_point,
@@ -277,11 +291,9 @@ impl Recto {
             cx.drop_image(image, Some(window));
         }
         let now = cx.background_executor().now();
-        let placing = Placing {
-            side: self.chrome.side.value(),
-            scale: window.scale_factor(),
-        };
+        let placing = self.placing(window);
         let glass_places = self.glass_places(scene);
+        let casing = self.casing;
         let leaving = self
             .presentation
             .as_ref()
@@ -304,8 +316,11 @@ impl Recto {
         let areas_between = |from: f64, to: f64| -> Vec<PageArea> {
             let frame = reader.viewport.frame();
             let window_part = Bounds::from_corners(
-                point(px(placing.side), px(from as f32)),
-                point(px(placing.side + frame.width as f32), px(to as f32)),
+                point(px(placing.left), px(placing.top + from as f32)),
+                point(
+                    px(placing.left + frame.width as f32),
+                    px(placing.top + to as f32),
+                ),
             );
             reader
                 .viewport
@@ -339,6 +354,7 @@ impl Recto {
                     glass_places.iter().filter_map(move |place| {
                         let standing = placing.resting(reader, page)?;
                         let mut wanted = bounds_of(*place).dilate(px(GLASS_MARGIN));
+                        wanted.origin += casing.origin();
                         wanted.size.height += px(grow);
                         wanted.origin.y += px(down);
                         let shared = standing.bounds.dilate(px(blur)).intersect(&wanted);
@@ -407,19 +423,27 @@ impl Recto {
         sheets
     }
 
+    fn placing(&self, window: &Window) -> Placing {
+        Placing {
+            left: self.casing.left + self.chrome.side.value(),
+            top: self.casing.top,
+            scale: window.scale_factor(),
+            rounded: self.casing.is_floating().then(|| {
+                let room = self.room(window);
+                let mut root = bounds_of(Rect::new(0.0, 0.0, room.width, room.height));
+                root.origin = self.casing.origin();
+                (self.casing, root)
+            }),
+        }
+    }
+
     pub(super) fn flats(&self, window: &Window) -> Vec<Flat> {
         let Some(reader) = self.current_tab().and_then(Tab::reader) else {
             return Vec::new();
         };
-        let placing = Placing {
-            side: self.chrome.side.value(),
-            scale: window.scale_factor(),
-        };
+        let placing = self.placing(window);
         let frame = reader.viewport.frame();
-        let view = Bounds {
-            origin: point(px(placing.side), px(0.0)),
-            size: size(px(frame.width as f32), px(frame.height as f32)),
-        };
+        let view = placing.view(frame);
         let density = density_for(view);
         let paper = Palette::between(self.chrome.paper.value()).paper;
         let shown = reader.viewport.shown_pages(&reader.pages);
@@ -524,8 +548,8 @@ impl Recto {
         for sheet in &sheets {
             if let Some(failure) = sheet.failure {
                 let area = Rect::new(
-                    sheet.bounds.left().as_f32() - side,
-                    sheet.bounds.top().as_f32(),
+                    sheet.bounds.left().as_f32() - side - self.casing.left,
+                    sheet.bounds.top().as_f32() - self.casing.top,
                     sheet.bounds.size.width.as_f32(),
                     sheet.bounds.size.height.as_f32(),
                 );
@@ -655,8 +679,8 @@ impl Recto {
                     .map(|layer| layer.text())
                     .unwrap_or_default();
                 let area = Rect::new(
-                    sheet.bounds.left().as_f32() - side,
-                    sheet.bounds.top().as_f32(),
+                    sheet.bounds.left().as_f32() - side - self.casing.left,
+                    sheet.bounds.top().as_f32() - self.casing.top,
                     sheet.bounds.size.width.as_f32(),
                     sheet.bounds.size.height.as_f32(),
                 );
@@ -676,10 +700,7 @@ impl Recto {
         }
         self.stir(cx);
         let now = cx.background_executor().now();
-        let around = Spot::new(
-            f64::from(event.position.x.as_f32() - self.chrome.side.value()),
-            f64::from(event.position.y.as_f32()),
-        );
+        let around = self.view_spot(event.position);
         let zooms = event.modifiers.control || event.modifiers.platform;
         let delta = event.delta;
         self.with_reader(|reader| match (delta, zooms) {
@@ -716,10 +737,7 @@ impl Recto {
             return;
         }
         self.stir(cx);
-        let around = Spot::new(
-            f64::from(event.position.x.as_f32() - self.chrome.side.value()),
-            f64::from(event.position.y.as_f32()),
-        );
+        let around = self.view_spot(event.position);
         if event.phase == TouchPhase::Started {
             self.pinched = 1.0;
         }
@@ -736,12 +754,17 @@ impl Recto {
     }
 }
 
-pub(super) fn unfinished_in(sheets: &[PageSheet], scene: &Scene) -> Option<(usize, (f32, f32))> {
+pub(super) fn unfinished_in(
+    sheets: &[PageSheet],
+    scene: &Scene,
+    casing: Casing,
+) -> Option<(usize, (f32, f32))> {
     let sheet = sheets
         .iter()
         .find(|sheet| !sheet.complete && sheet.failure.is_none() && sheet.whirling.is_none())?;
-    let window = bounds_of(Rect::new(0.0, 0.0, scene.room.width, scene.room.height));
-    let middle = sheet.bounds.intersect(&window).center();
+    let mut window = bounds_of(Rect::new(0.0, 0.0, scene.room.width, scene.room.height));
+    window.origin += casing.origin();
+    let middle = sheet.bounds.intersect(&window).center() - casing.origin();
     Some((sheet.page, (middle.x.as_f32(), middle.y.as_f32())))
 }
 
@@ -773,10 +796,8 @@ fn page_sheet(
 ) -> Option<PageSheet> {
     let bounds = standing.bounds;
     let frame = reader.viewport.frame();
-    let seen = bounds.intersect(&Bounds {
-        origin: point(px(placing.side), px(0.0)),
-        size: size(px(frame.width as f32), px(frame.height as f32)),
-    });
+    let view = placing.view(frame);
+    let seen = bounds.intersect(&view);
     let shown = reader.renderer.pictures(PageArea {
         page,
         area: standing.page_area(seen),
@@ -855,17 +876,12 @@ fn page_sheet(
         failure,
         complete: shown.state == PageState::Complete,
         opacity: 1.0,
+        rounded: placing.rounded,
         whirling: reader
             .whirl
             .as_ref()
             .filter(|whirl| whirl.concerns(page))
-            .map(|whirl| {
-                let view = Bounds {
-                    origin: point(px(placing.side), px(0.0)),
-                    size: size(px(frame.width as f32), px(frame.height as f32)),
-                };
-                whirl.picture_of(page, bounds, view)
-            }),
+            .map(|whirl| whirl.picture_of(page, bounds, view)),
     })
 }
 
@@ -901,13 +917,22 @@ fn paint_page(
                 .spread_radius(hairline),
         ],
     );
-    window.paint_quad(fill(bounds, palette.paper));
+    let fitted = |area: Bounds<Pixels>| match &sheet.rounded {
+        Some((casing, root)) => {
+            let seen = area.intersect(root);
+            (seen, casing.cut(seen, *root))
+        }
+        None => (area, square),
+    };
+    let (seen, corners) = fitted(bounds);
+    window.paint_quad(fill(seen, palette.paper).corner_radii(corners));
     let mask = gpui::ContentMask {
         bounds: bounds.intersect(&area),
     };
     window.with_content_mask(Some(mask), |window| {
         for (place, picture) in &sheet.pictures {
-            let _ = window.paint_image(*place, *place, square, picture.clone(), 0, false);
+            let (seen, corners) = fitted(*place);
+            let _ = window.paint_image(seen, *place, corners, picture.clone(), 0, false);
         }
         for (place, is_current) in &sheet.hits {
             let (surface, text) = if *is_current {

@@ -34,6 +34,6 @@ pub mod motion;
 pub mod preferences;
 pub mod theme;
 
-pub use app::{Page, Recto, SideView, prepare};
+pub use app::{Page, Pretended, Recto, SideView, prepare};
 pub use controls::Control;
 pub use launch::{launch, remember_in};

@@ -11,13 +11,15 @@ use futures_channel::mpsc::{UnboundedReceiver, unbounded};
 use futures_util::StreamExt;
 use gpui::{
     App, AppContext, AsyncApp, Bounds, Entity, QuitMode, SharedString, TitlebarOptions, Window,
-    WindowBounds, WindowHandle, WindowOptions, px, size,
+    WindowBounds, WindowDecorations, WindowHandle, WindowOptions, point, px, size,
 };
 use std::path::{Path, PathBuf};
 use std::thread::{self, JoinHandle};
 
 const NAME: &str = "Recto";
 const APP_ID: &str = "recto";
+const OWN_FRAME: &str = "RECTO_OWN_FRAME";
+const DRAWS_ITS_TITLEBAR: bool = cfg!(any(windows, target_os = "macos"));
 
 type FirstFile = (PathBuf, Result<Opened, Refusal>);
 
@@ -196,8 +198,11 @@ fn options(cx: &App) -> WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
             title: Some(SharedString::from(NAME)),
-            ..TitlebarOptions::default()
+            appears_transparent: DRAWS_ITS_TITLEBAR,
+            traffic_light_position: Some(point(px(22.0), px(29.0))),
         }),
+        app_owns_titlebar_drag: cfg!(target_os = "macos"),
+        window_decorations: std::env::var_os(OWN_FRAME).map(|_| WindowDecorations::Client),
         app_id: Some(APP_ID.to_owned()),
         window_min_size: Some(size(px(480.0), px(360.0))),
         inactive_frame_interval: None,

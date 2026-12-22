@@ -206,3 +206,64 @@ pub fn busy(set: &Set, name: &str, target: &Path) -> Outcome<()> {
     super::sheet(&pictures, 4).save(target.join(format!("{name}-film-busy.png")))?;
     Ok(())
 }
+
+fn frame_of_ones_own() -> recto::Pretended {
+    let tiling = gpui::Tiling::default();
+    let layout = gpui::WindowButtonLayout {
+        left: [None; 3],
+        right: [
+            Some(gpui::WindowButton::Minimize),
+            Some(gpui::WindowButton::Maximize),
+            Some(gpui::WindowButton::Close),
+        ],
+    };
+    (gpui::Decorations::Client { tiling }, Some(layout))
+}
+
+pub fn casing(set: &Set, name: &str, target: &Path) -> Outcome<()> {
+    let to = |state: &str| target.join(format!("{name}-casing-{state}.png"));
+    let empty = Set {
+        files: Vec::new(),
+        ..*set
+    };
+    let mut studio = Studio::open(&empty)?;
+    studio.change(|recto, _, cx| recto.pretend_decorations(frame_of_ones_own(), cx))?;
+    studio.settle();
+    studio.save(&to("start"))?;
+    for file in set.files.clone() {
+        studio.change(|recto, window, cx| recto.open(file, window, cx))?;
+    }
+    studio.settle();
+    studio.change(|recto, _, cx| recto.go_to_page(2, cx))?;
+    studio.settle();
+    studio.save(&to("read"))?;
+    studio.keys("ctrl-2")?;
+    studio.settle();
+    studio.save(&to("wide-page"))?;
+    studio.keys("f9 ctrl-f")?;
+    studio.settle();
+    studio.save(&to("side"))?;
+    studio.keys("escape ctrl-,")?;
+    studio.settle();
+    studio.save(&to("settings"))
+}
+
+pub fn tabs(set: &Set, name: &str, target: &Path) -> Outcome<()> {
+    let to = |state: &str| target.join(format!("{name}-film-tab-{state}.png"));
+    let area = Area {
+        x: 0.0,
+        y: 0.0,
+        width: 640.0,
+        height: 80.0,
+    };
+    let mut studio = Studio::open(set)?;
+    let from = (120.0, 37.0);
+    studio.hover(from.0, from.1)?;
+    studio.press(from.0, from.1, 1)?;
+    studio.film_with(area, 2, &to("moves"), |studio, time| {
+        let x = from.0 + (time as f32 * 0.5).min(230.0);
+        studio.move_to(x, from.1, Some(gpui::MouseButton::Left))
+    })?;
+    studio.release(from.0 + 230.0, from.1, 1)?;
+    studio.film(area, 2, &to("falls"))
+}

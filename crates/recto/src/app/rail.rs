@@ -257,7 +257,7 @@ impl Recto {
     }
 
     fn grab_rail(&mut self, position: Point<Pixels>, track: Track, cx: &mut Context<Self>) {
-        let y = position.y.as_f32();
+        let y = position.y.as_f32() - self.casing.top;
         let is_on_thumb = y >= track.at && y <= track.at + track.thumb;
         self.rail.grabbed = Some(if is_on_thumb {
             y - track.at
@@ -277,11 +277,11 @@ impl Recto {
         let (Some(grabbed), Some(shown)) = (self.rail.grabbed, self.shown) else {
             return;
         };
-        let height = shown.window.height.as_f32();
+        let height = shown.window.height.as_f32() - self.casing.top - self.casing.bottom;
         let Some(track) = self.track(height, self.chrome.narrow.value()) else {
             return;
         };
-        let share = track.share_at(position.y.as_f32() - grabbed);
+        let share = track.share_at(position.y.as_f32() - self.casing.top - grabbed);
         self.with_reader(|reader| {
             let viewport = &mut reader.viewport;
             if reader.pages.layout() == PageLayout::Single {

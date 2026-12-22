@@ -130,6 +130,7 @@ impl Reader {
 
 impl Recto {
     pub(super) fn view_spot(&self, position: Point<Pixels>) -> Spot {
+        let position = position - self.casing.origin();
         Spot::new(
             f64::from(position.x.as_f32() - self.chrome.side.value()),
             f64::from(position.y.as_f32()),

@@ -2,12 +2,12 @@ use super::Page;
 use super::Recto;
 use crate::actions::{
     ActualSize, CloseTab, CopySelection, Escape, Find, FindNext, FindPrevious, FirstPage, FitPage,
-    FitWidth, FocusNext, FocusPrevious, GoToPage, HidePointer, LastPage, NewWindow, NextPage,
-    NextSlide, NextTab, OpenFile, Present, PreviousPage, PreviousSlide, PreviousTab, Quit,
-    ReopenTab, ScreenDown, ScreenUp, ScrollDown, ScrollLeft, ScrollRight, ScrollUp, SelectAllText,
-    ShowContinuous, ShowInfo, ShowSettings, ShowShortcuts, ShowSinglePage, ShowTwoPages,
-    ShowTwoPagesWithCover, ToggleBlack, ToggleControls, ToggleFullScreen, ToggleMarkup,
-    ToggleSidebar, TurnLeft, TurnRight, ZoomIn, ZoomOut,
+    FitWidth, FocusNext, FocusPrevious, GoToPage, HidePointer, LastPage, MoveTabBack,
+    MoveTabForward, NewWindow, NextPage, NextSlide, NextTab, OpenFile, Present, PreviousPage,
+    PreviousSlide, PreviousTab, Quit, ReopenTab, ScreenDown, ScreenUp, ScrollDown, ScrollLeft,
+    ScrollRight, ScrollUp, SelectAllText, ShowContinuous, ShowInfo, ShowSettings, ShowShortcuts,
+    ShowSinglePage, ShowTwoPages, ShowTwoPagesWithCover, ToggleBlack, ToggleControls,
+    ToggleFullScreen, ToggleMarkup, ToggleSidebar, TurnLeft, TurnRight, ZoomIn, ZoomOut,
 };
 use crate::arrangement::PageLayout;
 use crate::chrome::Mode;
@@ -29,6 +29,8 @@ impl Recto {
             .on_action(cx.listener(|app, _: &ReopenTab, window, cx| app.reopen(window, cx)))
             .on_action(cx.listener(|app, _: &NextTab, window, cx| app.step_tab(1, window, cx)))
             .on_action(cx.listener(|app, _: &PreviousTab, window, cx| app.step_tab(-1, window, cx)))
+            .on_action(cx.listener(|app, _: &MoveTabForward, _, cx| app.shift_tab(1, cx)))
+            .on_action(cx.listener(|app, _: &MoveTabBack, _, cx| app.shift_tab(-1, cx)))
             .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))
             .on_action(cx.listener(|app, _: &Find, window, cx| app.start_search(window, cx)))
             .on_action(cx.listener(|app, _: &FindNext, window, cx| app.step_hit(1, window, cx)))
@@ -143,6 +145,7 @@ impl Recto {
             Control::Entry(index) => self.choose_entry(index, window, cx),
             Control::Segment(index, option) => self.choose_segment(index, option, window, cx),
             Control::Back => self.step_back(window, cx),
+            Control::Window(button) => self.press_window_button(button, window, cx),
             Control::MarkWith(_) | Control::UnderlineSelection => self.mark_selection(cx),
             Control::CopySelection => self.copy_selection(cx),
             Control::ShowPages => self.show_side(super::SideView::Pages, cx),

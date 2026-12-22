@@ -469,14 +469,17 @@ impl Recto {
             return None;
         }
         let palette = scene.palette;
+        let corners = self.casing.corner_radii();
         let whole = Rect::new(0.0, 0.0, scene.room.width, scene.room.height);
         Some(
             place(whole)
                 .child(drawing(move |bounds, window, _| {
-                    window.paint_quad(fill(bounds, faded(palette.accent, 0.08)));
+                    window.paint_quad(
+                        fill(bounds, faded(palette.accent, 0.08)).corner_radii(corners),
+                    );
                     window.paint_quad(gpui::quad(
                         bounds,
-                        gpui::Corners::default(),
+                        corners,
                         gpui::transparent_black(),
                         px(3.0),
                         palette.accent,

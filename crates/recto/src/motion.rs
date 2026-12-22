@@ -72,6 +72,10 @@ impl Spring {
         };
     }
 
+    pub fn jump_keeping_speed(&mut self, value: f32) {
+        self.state.position = value;
+    }
+
     pub fn push(&mut self, velocity: f32) {
         self.state.velocity = velocity;
     }
