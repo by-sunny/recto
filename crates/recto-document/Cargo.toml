@@ -1,0 +1,17 @@
+[package]
+name = "recto-document"
+description = "Opens PDF files and describes their pages, outline and links"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+hayro-syntax.workspace = true
+kurbo.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
