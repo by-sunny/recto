@@ -60,12 +60,12 @@ impl Visit {
     fn from_message(message: &str) -> Option<Self> {
         let message: Value = serde_json::from_str(message).ok()?;
         let paths = message.get("paths")?.as_array()?;
+        let absolute = |path: &Value| {
+            let path = PathBuf::from(path.as_str()?);
+            path.is_absolute().then_some(path)
+        };
         Some(Self {
-            paths: paths
-                .iter()
-                .filter_map(|path| path.as_str().map(PathBuf::from))
-                .filter(|path| path.is_absolute())
-                .collect(),
+            paths: paths.iter().map(absolute).collect::<Option<_>>()?,
             new_window: message.get("new-window").and_then(Value::as_bool) == Some(true),
         })
     }
@@ -180,14 +180,24 @@ fn listen_to(stream: &UnixStream) -> io::Result<Option<Visit>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::empty_folder;
+    use crate::launch::visit_from;
+    use crate::storage::{empty_folder, name_that_is_no_text};
     use std::sync::mpsc::channel;
 
-    fn visit(path: &str) -> Visit {
-        Visit {
-            paths: vec![PathBuf::from(path)],
-            new_window: false,
-        }
+    const FAR_PLACES: &[&str] = if cfg!(windows) {
+        &[
+            r"C:\Users\Jörg\Späte Übung.pdf",
+            r"d:/kleine/Mappe.pdf",
+            r"\\server\Ablage\a.pdf",
+            r"\\?\C:\lang\a.pdf",
+            r"\\?\UNC\server\Ablage\b.pdf",
+        ]
+    } else {
+        &["/tmp/Späte Übung \"2\"\n.pdf", "/a.pdf"]
+    };
+
+    fn visit_with_a_file() -> Visit {
+        visit_from([PathBuf::from("a.pdf")])
     }
 
     fn host_in(folder: &Path) -> Host {
@@ -205,7 +215,9 @@ mod tests {
             answer.taken();
             sender.send(visit).is_ok()
         });
-        let second = visit("/tmp/Späte Übung \"2\"\n.pdf");
+        let named = FAR_PLACES.iter().copied().chain(["here.pdf"]);
+        let second = visit_from(named.map(PathBuf::from));
+        assert_eq!(second.paths.len(), FAR_PLACES.len() + 1);
         let started = Instant::now();
         assert!(matches!(
             meet(&folder, "test", &second),
@@ -225,7 +237,7 @@ mod tests {
         });
         let started = Instant::now();
         assert!(matches!(
-            meet(&folder, "test", &visit("/a.pdf")),
+            meet(&folder, "test", &visit_with_a_file()),
             Meeting::Alone
         ));
         assert!(started.elapsed() < PATIENCE * 2);
@@ -256,7 +268,7 @@ mod tests {
             drop(host);
         });
         assert!(matches!(
-            meet(&folder, "test", &visit("/a.pdf")),
+            meet(&folder, "test", &visit_with_a_file()),
             Meeting::First(_)
         ));
         leaving.join().expect("the first one leaves");
@@ -266,8 +278,24 @@ mod tests {
     fn strange_messages_are_refused() {
         assert_eq!(Visit::from_message("hello"), None);
         assert_eq!(Visit::from_message("{\"paths\":3}"), None);
-        let relative = Visit::from_message("{\"paths\":[\"../a.pdf\",7,\"/b.pdf\"]}");
-        assert_eq!(relative, Some(visit("/b.pdf")));
+        let whole = visit_with_a_file();
+        let message = whole.to_message().expect("a message");
+        assert_eq!(Visit::from_message(&message), Some(whole));
+        for stranger in ["\"../b.pdf\"", "\"\"", "7"] {
+            let mixed = message.replacen('[', &format!("[{stranger},"), 1);
+            assert_eq!(Visit::from_message(&mixed), None, "{mixed}");
+        }
+    }
+
+    #[test]
+    fn a_name_that_is_no_text_is_opened_by_the_second_start_itself() {
+        let folder = empty_folder();
+        host_in(&folder).welcome(|_, answer| {
+            answer.taken();
+            true
+        });
+        let second = visit_from([PathBuf::from(name_that_is_no_text())]);
+        assert!(matches!(meet(&folder, "test", &second), Meeting::Alone));
     }
 
     #[test]
