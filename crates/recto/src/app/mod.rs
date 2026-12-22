@@ -4,6 +4,7 @@ mod commands;
 mod files;
 mod foot;
 mod frame;
+mod holding;
 mod kit;
 mod links;
 mod notices;
@@ -35,6 +36,7 @@ use crate::motion::Metronome;
 use crate::patches::Patches;
 use crate::preferences::Preferences;
 use crate::session::{Picture, Stage, Tab};
+use crate::whirl::Landing;
 use gpui::{
     App, Context, Entity, EntityId, FocusHandle, Focusable, Pixels, SharedString, Size,
     Subscription, Task, Window, prelude::*,
@@ -91,7 +93,8 @@ pub struct Recto {
     metronome: Metronome,
     panes: Panes,
     patches: Rc<RefCell<Patches>>,
-    whirled: Vec<Picture>,
+    landing: Landing,
+    unneeded: Vec<Picture>,
     turning: Option<viewing::WaitingTurns>,
     shows_page_focus: bool,
     panel: panel::Panel,
@@ -104,6 +107,7 @@ pub struct Recto {
     tabs_left: f32,
     busy: busy::Busy,
     presentation: Option<present::Presentation>,
+    left_early_at: Option<Instant>,
     search_field: Entity<Field>,
     page_field: Entity<Field>,
     password_field: Entity<Field>,
@@ -186,7 +190,8 @@ impl Recto {
             metronome: Metronome::default(),
             panes: Panes::default(),
             patches: Rc::default(),
-            whirled: Vec::new(),
+            landing: Landing::default(),
+            unneeded: Vec::new(),
             turning: None,
             shows_page_focus: false,
             panel: panel::Panel::default(),
@@ -199,6 +204,7 @@ impl Recto {
             tabs_left: 0.0,
             busy: busy::Busy::default(),
             presentation: None,
+            left_early_at: None,
             search_field,
             page_field,
             password_field,

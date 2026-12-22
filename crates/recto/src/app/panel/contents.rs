@@ -1,7 +1,7 @@
 use super::items::{Act, INSET, Item, LICENCE_FACE, wrapped};
 use super::{Page, Sheet};
 use crate::app::Recto;
-use crate::app::start::folder_of;
+use crate::app::start::folders_of;
 use crate::arrangement::PageLayout;
 use crate::facts::{Facts, millimetres_of_pixels};
 use crate::glass::{CLEAREST, MOST_FROSTED};
@@ -23,6 +23,7 @@ const COMPONENTS_WIDTH: f32 = 380.0;
 const LICENCE_WIDTH: f32 = 470.0;
 const MOST_FACT_LINES: usize = 4;
 const ROOM_FOR_TWO_COLUMNS: f32 = 640.0;
+const ABOVE_NAME: f32 = 14.0;
 const NAME_FACE: Face = Face::STRONG.sized(22.0);
 const REPOSITORY: &str = "https://github.com/by-sunny/recto";
 const PROBLEMS: &str = "https://github.com/by-sunny/recto/issues";
@@ -71,7 +72,8 @@ impl Recto {
             Page::OpeningLayout => texts.settings_default_layout(),
             Page::Shortcuts => texts.shortcuts_title(),
             Page::Info => texts.info_title(),
-            Page::About => texts.about_title(),
+            Page::About if self.panel.returns() => "",
+            Page::About => return None,
             Page::Components => texts.about_components(),
             Page::Licence(component) => {
                 let name = self
@@ -103,14 +105,14 @@ impl Recto {
             Page::OpeningZoom => OpeningZoom::ALL
                 .map(|zoom| {
                     Item::row(zoom_name(self.texts, zoom), "", Act::OpeningZoom(zoom))
-                        .checked(self.preferences.opening_zoom == zoom)
+                        .chosen(self.preferences.opening_zoom == zoom)
                 })
                 .to_vec(),
             Page::OpeningLayout => PageLayout::ALL
                 .map(|layout| {
                     let name = layout_name(self.texts, layout);
                     Item::row(name, "", Act::OpeningLayout(layout))
-                        .checked(self.preferences.opening_layout == layout)
+                        .chosen(self.preferences.opening_layout == layout)
                 })
                 .to_vec(),
             Page::Shortcuts => self.shortcut_items(room >= ROOM_FOR_TWO_COLUMNS),
@@ -157,10 +159,11 @@ impl Recto {
         let mut items: Vec<_> = documents
             .iter()
             .take(MOST_RECENT)
-            .map(|document| {
+            .zip(folders_of(documents.iter().map(|document| &document.path)))
+            .map(|(document, folder)| {
                 Item::row(
                     title_of(&document.path),
-                    folder_of(&document.path),
+                    folder,
                     Act::OpenRecent(document.path.clone()),
                 )
             })
@@ -181,10 +184,9 @@ impl Recto {
         let layout = reader.pages.layout();
         let mut items = vec![
             Item::row(texts.view_fit_width(), self.keys("2"), Act::FitWidth)
-                .checked(fit == Fit::Width),
-            Item::row(texts.view_fit_page(), self.keys("3"), Act::FitPage)
-                .checked(fit == Fit::Page),
-            Item::row(texts.view_actual_size(), self.keys("1"), Act::ActualSize).checked(is_actual),
+                .chosen(fit == Fit::Width),
+            Item::row(texts.view_fit_page(), self.keys("3"), Act::FitPage).chosen(fit == Fit::Page),
+            Item::row(texts.view_actual_size(), self.keys("1"), Act::ActualSize).chosen(is_actual),
             Item::rule(),
         ];
         for (known, key) in PageLayout::ALL.into_iter().zip(["4", "5", "6", "7"]) {
@@ -194,7 +196,7 @@ impl Recto {
                     self.keys(key),
                     Act::Arrange(known),
                 )
-                .checked(known == layout),
+                .chosen(known == layout),
             );
         }
         items.extend([
@@ -204,25 +206,25 @@ impl Recto {
                 self.keys_with_shift("R"),
                 Act::TurnLeft,
             )
-            .checked(false),
-            Item::row(texts.view_rotate_right(), self.keys("R"), Act::TurnRight).checked(false),
+            .indented(),
+            Item::row(texts.view_rotate_right(), self.keys("R"), Act::TurnRight).indented(),
             Item::rule(),
         ]);
         if self.is_dark(window) {
             items.push(
                 Item::row(texts.view_dark_pages(), "", Act::DarkPages)
-                    .checked(self.preferences.dark_pages),
+                    .switched(self.preferences.dark_pages),
             );
         }
         items.extend([
             Item::row(texts.view_full_screen(), "F11", Act::FullScreen)
-                .checked(window.is_fullscreen()),
+                .switched(window.is_fullscreen()),
             Item::row(
                 texts.view_hide_controls(),
                 self.keys_with_shift("H"),
                 Act::HideControls,
             )
-            .checked(false),
+            .indented(),
         ]);
         items
     }
@@ -294,10 +296,10 @@ impl Recto {
             Language::from_system().name(),
             Act::Language(None),
         )
-        .checked(chosen.is_none());
+        .chosen(chosen.is_none());
         let known = Language::ALL.into_iter().map(|language| {
             Item::row(language.name(), "", Act::Language(Some(language)))
-                .checked(chosen == Some(language))
+                .chosen(chosen == Some(language))
         });
         [system, Item::rule()].into_iter().chain(known).collect()
     }
@@ -338,18 +340,23 @@ impl Recto {
             line(texts.view_fit_page(), self.keys("3")),
             line(texts.view_layout(), self.keys("4 – 7")),
             line(texts.view_rotate_right(), self.keys("R")),
+            line(texts.view_rotate_left(), self.keys_with_shift("R")),
             line(texts.text_select_all(), self.keys("A")),
             line(texts.text_copy(), self.keys("C")),
             line(texts.sidebar_show(), "F9".into()),
             line(texts.view_hide_controls(), self.keys_with_shift("H")),
             line(texts.view_full_screen(), "F11".into()),
             line(texts.view_presentation(), "F5".into()),
+        ];
+        let presenting = [
+            Item::heading(texts.view_presentation()),
             line(texts.view_black_screen(), "B".into()),
         ];
         let column = usize::from(in_two_columns);
         files
             .into_iter()
             .chain(search)
+            .chain(presenting)
             .chain(reading.into_iter().map(|item| item.in_column(column)))
             .collect()
     }
@@ -444,7 +451,13 @@ impl Recto {
         let texts = self.texts;
         let room = room.min(ABOUT_WIDTH) - INSET * 2.0 - super::PADDING * 2.0;
         let version = texts.about_version(env!("CARGO_PKG_VERSION"));
+        let above = if self.panel.returns() {
+            0.0
+        } else {
+            ABOVE_NAME
+        };
         let mut items = vec![
+            Item::space(above),
             Item::text("Recto", NAME_FACE, false).centered(),
             Item::text(version, Face::PLAIN, true).centered(),
             Item::space(10.0),

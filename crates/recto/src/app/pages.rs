@@ -11,7 +11,7 @@ use crate::theme::{DARK, LIGHT, Palette, blend, faded};
 use crate::turned::Seen;
 use crate::turns::Turns;
 use crate::viewport::{Frame, Spot};
-use crate::whirl::{Band, Unturned};
+use crate::whirl::{Band, Unturned, paint_bands};
 use gpui::{
     AnyElement, Bounds, BoxShadow, Context, Corners, MouseMoveEvent, MouseUpEvent, PathBuilder,
     Pixels, Role, ScrollDelta, TouchPhase, Window, fill, point, prelude::*, px, size,
@@ -55,6 +55,7 @@ pub(super) struct PageSheet {
     opacity: f32,
     rounded: Option<(Casing, Bounds<Pixels>)>,
     whirling: Option<Vec<Band>>,
+    landing: f32,
 }
 
 fn rgb_of(color: gpui::Rgba) -> Rgb {
@@ -287,7 +288,9 @@ impl Recto {
                 evicted.into_iter().chain(turned)
             })
             .collect();
-        for image in evicted.into_iter().chain(self.whirled.drain(..)) {
+        let unneeded = std::mem::take(&mut self.unneeded);
+        let turned = self.landing.take_unused();
+        for image in evicted.into_iter().chain(unneeded).chain(turned) {
             cx.drop_image(image, Some(window));
         }
         let now = cx.background_executor().now();
@@ -410,12 +413,12 @@ impl Recto {
         if waits {
             window.request_animation_frame();
         }
-        self.whirled = sheets
-            .iter()
-            .filter_map(|sheet| sheet.whirling.as_ref())
-            .flatten()
-            .map(|band| band.picture.clone())
-            .collect();
+        for sheet in &mut sheets {
+            match &sheet.whirling {
+                Some(bands) => self.landing.keep(sheet.page, sheet.bounds.center(), bands),
+                None => sheet.landing = self.landing.share_of(sheet.page),
+            }
+        }
         self.turn_missing_pictures(cx);
         self.prepare_text(visible, cx);
         self.fully_drawn = !sheets.is_empty() && sheets.iter().all(|sheet| sheet.complete);
@@ -557,6 +560,12 @@ impl Recto {
         } else {
             (sheets, Vec::new())
         };
+        let landing = self.landing.share();
+        let landed: Vec<_> = sheets
+            .iter()
+            .filter(|sheet| sheet.landing > 0.0)
+            .flat_map(|sheet| self.landing.bands_at(sheet.page, sheet.bounds.center()))
+            .collect();
         let dragging = self.drag.is_some();
         let hit_paper = if self.chrome.paper.value() > 0.5 {
             (DARK.paper, faded_ink())
@@ -626,6 +635,10 @@ impl Recto {
                     }
                 },
             )))
+            .children((!landed.is_empty()).then(|| {
+                let cover = drawing(move |_, window, _| paint_bands(&landed, window));
+                place(whole).opacity(landing).child(cover)
+            }))
             .children(slides.into_iter().map(|slide| {
                 let patches = self.patches.clone();
                 let opacity = slide.opacity;
@@ -678,7 +691,7 @@ impl Recto {
 
     fn scroll_pages(&mut self, event: &gpui::ScrollEvent, cx: &mut Context<Self>) {
         if self.is_presenting() {
-            self.roll_slides(event.delta, cx);
+            self.roll_slides(event, cx);
             return;
         }
         self.stir(cx);
@@ -865,6 +878,7 @@ fn page_sheet(
             .as_ref()
             .filter(|whirl| whirl.concerns(page))
             .map(|whirl| whirl.pictures_of(page, bounds, view)),
+        landing: 0.0,
     })
 }
 
@@ -879,25 +893,23 @@ fn paint_page(
 ) {
     let bounds = sheet.bounds;
     if let Some(whirling) = &sheet.whirling {
-        for band in whirling {
-            let picture = band.picture.clone();
-            let _ =
-                window.paint_image(band.seen, band.whole, Corners::default(), picture, 0, false);
-        }
+        paint_bands(whirling, window);
         return;
     }
     let hairline = px(1.0 / window.scale_factor());
     let square = Corners::default();
     let edge = (0.5 * window.scale_factor()).min(1.0);
+    let rest = 1.0 - sheet.landing;
     window.paint_drop_shadows(
         bounds,
         square,
         &[
-            BoxShadow::new(px(0.0), px(8.0), faded(palette.sheet_shade, 1.0))
+            BoxShadow::new(px(0.0), px(8.0), faded(palette.sheet_shade, rest))
                 .blur_radius(px(11.0))
                 .spread_radius(px(-12.0)),
-            BoxShadow::new(px(0.0), px(1.0), faded(palette.sheet_shade, 0.35)).blur_radius(px(1.5)),
-            BoxShadow::new(px(0.0), px(0.0), faded(palette.sheet_edge, edge))
+            BoxShadow::new(px(0.0), px(1.0), faded(palette.sheet_shade, 0.35 * rest))
+                .blur_radius(px(1.5)),
+            BoxShadow::new(px(0.0), px(0.0), faded(palette.sheet_edge, edge * rest))
                 .spread_radius(hairline),
         ],
     );

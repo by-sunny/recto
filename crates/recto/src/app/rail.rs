@@ -9,7 +9,7 @@ use crate::theme::faded;
 use crate::viewport::Spot;
 use gpui::{
     AnyElement, BorderStyle, Bounds, BoxShadow, Context, Corners, Entity, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Orientation, Pixels, Point, Role, Window, fill,
+    MouseDownEvent, MouseExitEvent, MouseMoveEvent, Orientation, Pixels, Point, Role, Window, fill,
     point, prelude::*, px, quad, size,
 };
 
@@ -31,6 +31,8 @@ pub(super) struct Rail {
     is_awake: bool,
     is_near: bool,
     grabbed: Option<f32>,
+    pointer_was_inside: bool,
+    pointer_has_left: bool,
     seen: Option<(crate::chrome::TabId, f64)>,
 }
 
@@ -43,6 +45,8 @@ impl Default for Rail {
             is_awake: false,
             is_near: false,
             grabbed: None,
+            pointer_was_inside: false,
+            pointer_has_left: false,
             seen: None,
         }
     }
@@ -107,7 +111,13 @@ impl Recto {
         self.rail.show.value()
     }
 
-    pub(super) fn settle_rail(&mut self) {
+    pub(super) fn settle_rail(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let is_inside = window.is_window_hovered();
+        if self.rail.pointer_was_inside && !is_inside {
+            self.pointer_leaves(cx);
+        }
+        self.rail.pointer_has_left &= !is_inside;
+        self.rail.pointer_was_inside = is_inside;
         let seen = self.current_tab().and_then(|tab| {
             let reader = tab.reader()?;
             (!reader.viewport.is_rearranging())
@@ -127,9 +137,17 @@ impl Recto {
         self.rail.seen = seen;
     }
 
+    fn pointer_leaves(&mut self, cx: &mut Context<Self>) {
+        self.rail.pointer_has_left = true;
+        if std::mem::take(&mut self.rail.is_near) {
+            self.stir(cx);
+        }
+    }
+
     pub(super) fn notice_edge(&mut self, position: Point<Pixels>, scene_width: f32) -> bool {
         let is_near = position.x.as_f32() > scene_width - REACH && self.has_document();
         let has_changed = is_near != self.rail.is_near;
+        self.rail.pointer_has_left = false;
         self.rail.is_near = is_near;
         self.rail.is_awake |= is_near;
         has_changed
@@ -152,7 +170,10 @@ impl Recto {
         if show < 0.01 {
             return None;
         }
-        let track = self.track(scene.room.height, scene.narrow)?;
+        let Some(track) = self.track(scene.room.height, scene.narrow) else {
+            self.rail.grabbed = None;
+            return None;
+        };
         let palette = scene.palette;
         let wide = self.rail.width.value();
         let width = mix(SLIM, WIDE, wide);
@@ -188,7 +209,7 @@ impl Recto {
                 .aria_max_numeric_value(100.0)
                 .aria_numeric_value((share * 100.0).round())
                 .on_hover(cx.listener(|app, over: &bool, _, cx| {
-                    app.rail.is_near = *over;
+                    app.rail.is_near = *over && !app.rail.pointer_has_left;
                     app.stir(cx);
                     cx.notify();
                 }))
@@ -200,9 +221,14 @@ impl Recto {
                     }),
                 );
         }
-        if self.rail.grabbed.is_some() {
-            let app = cx.entity();
-            element = element.child(drawing(move |_, window, _| follow_rail(&app, window)));
+        if is_live {
+            let (app, is_grabbed) = (cx.entity(), self.rail.grabbed.is_some());
+            element = element.child(drawing(move |_, window, _| {
+                notice_leaving(&app, window);
+                if is_grabbed {
+                    follow_rail(&app, window);
+                }
+            }));
         }
         let label = self.rail_label(track, scene, window);
         let whole = Rect::new(0.0, 0.0, 0.0, 0.0);
@@ -300,11 +326,20 @@ impl Recto {
         cx.notify();
     }
 
-    fn release_rail(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn release_rail(&mut self, cx: &mut Context<Self>) {
         self.rail.grabbed = None;
         self.stir(cx);
         cx.notify();
     }
+}
+
+fn notice_leaving(app: &Entity<Recto>, window: &mut Window) {
+    let app = app.clone();
+    window.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
+        if phase.capture() {
+            app.update(cx, |app, cx| app.pointer_leaves(cx));
+        }
+    });
 }
 
 fn follow_rail(app: &Entity<Recto>, window: &mut Window) {
@@ -312,12 +347,6 @@ fn follow_rail(app: &Entity<Recto>, window: &mut Window) {
     window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
         if phase.capture() {
             moving.update(cx, |app, cx| app.drag_rail(event.position, cx));
-        }
-    });
-    let app = app.clone();
-    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-        if phase.capture() && event.button == MouseButton::Left {
-            app.update(cx, |app, cx| app.release_rail(cx));
         }
     });
 }

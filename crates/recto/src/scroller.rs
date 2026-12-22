@@ -33,6 +33,10 @@ impl Scroller {
         self.position
     }
 
+    pub fn goal(&self) -> f64 {
+        self.glide.as_ref().map_or(self.position, |(goal, _)| *goal)
+    }
+
     pub fn view(&self) -> f64 {
         self.view
     }

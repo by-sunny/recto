@@ -166,7 +166,7 @@ impl Recto {
                     Memory::forget(&path, cx);
                 }
             }
-            Control::ClearRecent => self.clear_history(cx),
+            Control::ClearRecent => Memory::clear(cx),
             Control::Unlock => self.unlock(window, cx),
             Control::Retry(page) => self.retry_page(page, cx),
             Control::OpenLink => {

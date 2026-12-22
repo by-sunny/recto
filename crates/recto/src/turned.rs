@@ -72,10 +72,13 @@ impl TurnedPictures {
         if shelf.turns != turns {
             return;
         }
-        match turned {
-            Some(turned) => shelf.slots.insert(picture.id, Slot::Ready(turned)),
-            None => shelf.slots.remove(&picture.id),
-        };
+        match (shelf.slots.get_mut(&picture.id), turned) {
+            (Some(slot), Some(turned)) => *slot = Slot::Ready(turned),
+            (Some(_), None) => {
+                shelf.slots.remove(&picture.id);
+            }
+            (None, _) => {}
+        }
     }
 
     pub fn drop_of(&self, picture: &Picture) -> Option<Picture> {
@@ -166,6 +169,9 @@ mod tests {
         pictures.turn(&picture);
         assert!(matches!(pictures.see(&picture), Seen::Ready(turned) if turned.id != picture.id));
         assert!(pictures.drop_of(&picture).is_some());
+        pictures.turn(&picture);
+        assert!(pictures.begin(Turns::Right).is_empty());
+        assert!(matches!(pictures.see(&picture), Seen::Missing));
         pictures.turn(&picture);
         assert_eq!(pictures.begin(Turns::None).len(), 1);
     }

@@ -8,8 +8,8 @@ use crate::history::Reading;
 use crate::theme::faded;
 use crate::viewport::{Frame, Spot};
 use gpui::{
-    ActivityGuard, AnyElement, Context, Keystroke, Pixels, Point, ScrollDelta, Task, Window, fill,
-    prelude::*,
+    ActivityGuard, AnyElement, Context, Keystroke, Pixels, Point, ScrollDelta, ScrollEvent, Task,
+    TouchPhase, Window, fill, prelude::*,
 };
 use recto_document::Target;
 use std::time::Duration;
@@ -18,6 +18,8 @@ const POINTER_RESTS_AFTER: Duration = Duration::from_millis(1800);
 const LONGEST_WAIT: Duration = Duration::from_millis(500);
 const NOTCH: f32 = 3.0;
 const PUSH: f32 = 60.0;
+const BETWEEN_SWIPES: Duration = Duration::from_millis(160);
+const LONGEST_WAY_TO_FULL_SCREEN: Duration = Duration::from_secs(3);
 const POINTER_JITTER: f32 = 2.0;
 
 pub(super) struct Presentation {
@@ -29,6 +31,8 @@ pub(super) struct Presentation {
     pub leaving: Option<usize>,
     pub turned_at: std::time::Instant,
     pushed: f32,
+    rolled_at: Option<std::time::Instant>,
+    swiped: Option<f32>,
     pointer: Option<Point<Pixels>>,
     resting_pointer: Option<Task<()>>,
     _awake: Task<Option<ActivityGuard>>,
@@ -71,6 +75,7 @@ impl Recto {
             return;
         };
         self.note_reading(cx);
+        self.let_go(cx);
         self.close_menu(cx);
         self.close_link(cx);
         if self.mode != Mode::Read {
@@ -88,6 +93,8 @@ impl Recto {
             leaving: None,
             turned_at: cx.background_executor().now(),
             pushed: 0.0,
+            rolled_at: None,
+            swiped: None,
             pointer: None,
             resting_pointer: None,
             _awake: cx
@@ -103,6 +110,7 @@ impl Recto {
             reader.pages = next;
         });
         self.chrome.slide.jump(1.0);
+        self.left_early_at = None;
         if !began_in_full_screen {
             window.toggle_fullscreen();
         }
@@ -132,8 +140,12 @@ impl Recto {
                 .leave_stage(frame, place, &reader.pages, &next);
             reader.pages = next;
         });
-        if window.is_fullscreen() && !presentation.began_in_full_screen {
-            window.toggle_fullscreen();
+        if !presentation.began_in_full_screen {
+            if window.is_fullscreen() {
+                window.toggle_fullscreen();
+            } else if !presentation.reached_full_screen {
+                self.left_early_at = Some(cx.background_executor().now());
+            }
         }
         self.focus.focus(window, cx);
         self.stir(cx);
@@ -142,6 +154,16 @@ impl Recto {
 
     pub(super) fn follow_full_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let is_full = window.is_fullscreen();
+        if let Some(left_at) = self.left_early_at
+            && is_full
+        {
+            self.left_early_at = None;
+            let now = cx.background_executor().now();
+            let waited = now.saturating_duration_since(left_at);
+            if !self.is_presenting() && waited < LONGEST_WAY_TO_FULL_SCREEN {
+                cx.defer_in(window, |_, window, _| window.toggle_fullscreen());
+            }
+        }
         let has_left = self.presentation.as_mut().is_some_and(|presentation| {
             presentation.reached_full_screen |= is_full;
             presentation.reached_full_screen && !is_full
@@ -210,21 +232,36 @@ impl Recto {
         }
     }
 
-    pub(super) fn roll_slides(&mut self, delta: ScrollDelta, cx: &mut Context<Self>) {
+    pub(super) fn roll_slides(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
         let Some(presentation) = &mut self.presentation else {
             return;
         };
-        let distance = match delta {
-            ScrollDelta::Lines(lines) => -lines.y / NOTCH,
-            ScrollDelta::Pixels(pixels) => -pixels.y.as_f32() / PUSH,
+        let (distance, is_swiping) = match event.delta {
+            ScrollDelta::Lines(lines) => (-lines.y / NOTCH, false),
+            ScrollDelta::Pixels(pixels) => (-pixels.y.as_f32() / PUSH, true),
         };
-        if presentation.pushed * distance < 0.0 {
+        let has_paused = presentation
+            .rolled_at
+            .replace(now)
+            .is_none_or(|before| now.saturating_duration_since(before) > BETWEEN_SWIPES);
+        let turns_back = presentation
+            .swiped
+            .is_some_and(|before| before * distance < 0.0);
+        if has_paused || turns_back || !is_swiping || event.touch_phase == TouchPhase::Started {
+            presentation.swiped = None;
+        }
+        if presentation.swiped.is_some() {
+            return;
+        }
+        if (has_paused && is_swiping) || presentation.pushed * distance < 0.0 {
             presentation.pushed = 0.0;
         }
         presentation.pushed += distance;
         if presentation.pushed.abs() >= 0.99 {
             let step = if presentation.pushed > 0.0 { 1 } else { -1 };
             presentation.pushed = 0.0;
+            presentation.swiped = is_swiping.then_some(distance);
             self.step_slide(step, cx);
         }
     }

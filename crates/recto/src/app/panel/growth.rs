@@ -2,6 +2,7 @@ use crate::chrome::Rect;
 use crate::motion::{Beat, Spring, advance_all};
 
 const RESPONSE: f32 = 0.32;
+const HURRIED_RESPONSE: f32 = 0.24;
 
 #[derive(Debug)]
 pub struct Growth {
@@ -24,6 +25,9 @@ impl Default for Growth {
 
 impl Growth {
     pub fn jump(&mut self, to: Rect) {
+        for edge in [&mut self.x, &mut self.y, &mut self.right, &mut self.bottom] {
+            edge.answer_in(RESPONSE);
+        }
         self.x.jump(to.x);
         self.y.jump(to.y);
         self.right.jump(to.right());
@@ -35,6 +39,12 @@ impl Growth {
         self.y.aim(to.y);
         self.right.aim(to.right());
         self.bottom.aim(to.bottom());
+    }
+
+    pub fn hurry(&mut self) {
+        for edge in [&mut self.x, &mut self.y, &mut self.right, &mut self.bottom] {
+            edge.answer_in(HURRIED_RESPONSE);
+        }
     }
 
     pub fn is_moving(&self) -> bool {

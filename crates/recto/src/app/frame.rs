@@ -1,4 +1,5 @@
 use super::casing::Casing;
+use super::holding::hear_release;
 use super::pages::unfinished_in;
 use super::parts::{drawing, place, snapped};
 use super::{Recto, Shown};
@@ -209,7 +210,7 @@ impl Recto {
         moving |= self.scroll_while_selecting(beat.seconds);
 
         let frame = self.page_frame(window);
-        self.with_reader(|reader| {
+        let has_turned = self.with_reader(|reader| {
             reader.viewport.resize(frame, &reader.pages);
             if reader.viewport.advance(beat, now, &reader.pages) {
                 moving = true;
@@ -217,15 +218,19 @@ impl Recto {
             if !presenting {
                 reader.viewport.stop_easing();
             }
-            if let Some(whirl) = &mut reader.whirl {
-                moving = true;
-                if !whirl.advance(beat) {
-                    reader.whirl = None;
-                }
+            let is_turning = reader.whirl.as_mut().map(|whirl| whirl.advance(beat));
+            moving |= is_turning.is_some();
+            if is_turning == Some(false) {
+                reader.whirl = None;
             }
+            is_turning == Some(false)
         });
+        if has_turned == Some(true) {
+            self.landing.begin();
+        }
+        moving |= self.landing.advance(beat);
         moving |= self.settle_side(first, window);
-        self.settle_rail();
+        self.settle_rail(window, cx);
         moving |= self.rail.advance(beat);
         moving |= self.busy.advance(beat);
         moving
@@ -340,8 +345,13 @@ impl Render for Recto {
         let root = place(whole)
             .overflow_hidden()
             .key_context(crate::actions::WINDOW);
+        let holder = self.holds_something().then(|| {
+            let app = cx.entity();
+            drawing(move |_, window, _| hear_release(&app, window))
+        });
         let content = self
             .listen_to_actions(root, cx)
+            .children(holder)
             .on_mouse_move(
                 cx.listener(|app, event: &gpui::MouseMoveEvent, window, cx| {
                     app.pointer_moved(event.position, window, cx);
@@ -359,8 +369,8 @@ impl Render for Recto {
             }))
             .child(pages)
             .children(busy)
-            .children(side)
             .children(handle)
+            .children(side)
             .children(rail)
             .children(kit)
             .children(foot)

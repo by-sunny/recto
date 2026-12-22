@@ -10,7 +10,7 @@ use crate::motion::{mix, unit};
 use crate::session::title_of;
 use crate::theme::laid_over;
 use gpui::{AnyElement, App, Context, Role, SharedString, Window, fill, prelude::*, px};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 const MOST_ROWS: usize = 7;
 const WIDTH: f32 = 420.0;
@@ -21,12 +21,39 @@ const INSET: f32 = 12.0;
 const RADIUS: f32 = 10.0;
 const CLOSE: f32 = 22.0;
 const LEAST_AROUND: f32 = 70.0;
+const MOST_COMPARED: usize = 10;
+const MOST_LEVELS: usize = 4;
 
-pub(super) fn folder_of(path: &Path) -> SharedString {
-    path.parent()
-        .and_then(Path::file_name)
-        .map(|name| crate::facts::harmless(&name.to_string_lossy()).into())
-        .unwrap_or_default()
+fn folder_of(path: &Path, levels: usize) -> SharedString {
+    let folders: Vec<_> = path
+        .parent()
+        .into_iter()
+        .flat_map(Path::components)
+        .filter_map(|part| match part {
+            Component::Normal(name) => Some(name.to_string_lossy()),
+            _ => None,
+        })
+        .collect();
+    let shown = &folders[folders.len().saturating_sub(levels)..];
+    crate::facts::harmless(&shown.join("/")).into()
+}
+
+pub(super) fn folders_of<'a>(paths: impl Iterator<Item = &'a PathBuf>) -> Vec<SharedString> {
+    let paths: Vec<_> = paths.take(MOST_COMPARED).collect();
+    let looks_like = |path: &Path, other: &Path, levels: usize| {
+        path != other
+            && path.file_name() == other.file_name()
+            && folder_of(path, levels) == folder_of(other, levels)
+    };
+    paths
+        .iter()
+        .map(|path| {
+            let levels = (1..MOST_LEVELS)
+                .find(|levels| !paths.iter().any(|other| looks_like(path, other, *levels)))
+                .unwrap_or(MOST_LEVELS);
+            folder_of(path, levels)
+        })
+        .collect()
 }
 
 impl Recto {
@@ -94,9 +121,10 @@ impl Recto {
             cx,
         );
         let mut documents = Vec::new();
-        for (index, path) in paths.iter().enumerate() {
+        for (index, (path, folder)) in paths.iter().zip(folders_of(paths.iter())).enumerate() {
             let rect = Rect::new(0.0, HEADING + index as f32 * ROW, width, ROW);
-            documents.push(self.recent_document(index, path, rect, scene, window, cx));
+            let names = (title_of(path), folder);
+            documents.push(self.recent_document(index, names, rect, scene, window, cx));
         }
         Some(
             place(area)
@@ -118,16 +146,14 @@ impl Recto {
     fn recent_document(
         &mut self,
         index: usize,
-        path: &Path,
+        (title, folder): (SharedString, SharedString),
         rect: Rect,
         scene: &Scene,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = scene.palette;
-        let title = title_of(path);
         let name = Lettering::shape(title.clone(), Face::PLAIN, window);
-        let folder = folder_of(path);
         let place_name = Lettering::shape(folder.clone(), Face::PLAIN, window);
         let over = self
             .controls

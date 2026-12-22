@@ -1,5 +1,5 @@
 use super::items::{
-    CHECK_ROOM, CHEVRON_ROOM, FACE, FACT_LINE, INSET, Item, Kind, NAME_WIDTH, SEGMENT_HEIGHT,
+    CHECK_ROOM, CHEVRON_ROOM, FACE, FACT_LINE, INSET, Item, Kind, Mark, NAME_WIDTH, SEGMENT_HEIGHT,
     SEGMENT_PADDING, SWITCH_HEIGHT, SWITCH_WIDTH, TRACK_WIDTH,
 };
 use super::{HEADER, PADDING, Page, Sheet};
@@ -16,8 +16,8 @@ use crate::motion::{mix, unit};
 use crate::theme::{Palette, blend, faded, laid_over};
 use gpui::{
     AnyElement, BorderStyle, Bounds, BoxShadow, Context, Corners, Div, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Orientation, Pixels, Role, ScrollDelta, Stateful,
-    Toggled, Window, fill, point, prelude::*, px, quad, size,
+    MouseDownEvent, MouseMoveEvent, Orientation, Pixels, Role, ScrollDelta, Stateful, Toggled,
+    Window, fill, point, prelude::*, px, quad, size,
 };
 use std::rc::Rc;
 
@@ -25,9 +25,12 @@ const RADIUS: f32 = 16.0;
 const ROW_RADIUS: f32 = 10.0;
 const EXTRA_FROST: f32 = 0.5;
 const FORM_FROST: f32 = 0.66;
-const SHIFT: f32 = 36.0;
-const GONE_AT: f32 = 0.4;
-const SHOWS_FROM: f32 = 0.3;
+const LEAST_FORM_FROST: f32 = 0.12;
+const SEEN_THROUGH: usize = usize::MAX;
+const SHIFT: f32 = 18.0;
+const GONE_AT: f32 = 0.5;
+const SHOWS_FROM: f32 = 0.34;
+const FITS_FROM: f32 = 0.86;
 const LINE: f32 = 40.0;
 const KNOB: f32 = 17.0;
 const GLASS_KNOB: f32 = 18.0;
@@ -91,23 +94,33 @@ impl Recto {
         let shift = if self.still { 0.0 } else { SHIFT * direction };
         let content = unit((show - 0.35) / 0.6);
         let mut sheets = Vec::new();
-        if let Some(mut leaving) = self.panel.leaving.clone() {
-            leaving.stretch_to(bounds.width);
+        if let Some(leaving) = self.panel.leaving.clone() {
             let opacity = content * unit(1.0 - slide / GONE_AT);
-            let at = -shift * slide;
+            let at = bounds.width - leaving.width - shift * slide;
             sheets.push(self.sheet(&leaving, (at, opacity), false, scene, window, cx));
         }
         if let Some(mut sheet) = self.panel.sheet.clone() {
+            let room = unit((bounds.width / sheet.width.max(1.0) - FITS_FROM) / (1.0 - FITS_FROM));
             sheet.stretch_to(bounds.width);
             sheet.scrolled = self.panel.scroller.position() as f32;
-            let opacity = content * unit((slide - SHOWS_FROM) / (1.0 - SHOWS_FROM) * 1.25);
+            let arrived = unit((slide - SHOWS_FROM) / (1.0 - SHOWS_FROM) * 1.25);
+            let is_turning = self.panel.leaving.is_some();
+            let opacity = content * arrived * if is_turning { room } else { 1.0 };
             let at = shift * (1.0 - slide);
             sheets.push(self.sheet(&sheet, (at, opacity), live, scene, window, cx));
         }
         let opacity = unit(show * 2.2);
         let radius = RADIUS.min(bounds.width / 2.0).min(bounds.height / 2.0);
         let is_menu = self.panel.page().is_none_or(Page::is_menu);
-        let frost = if is_menu { EXTRA_FROST } else { FORM_FROST };
+        let frost = if is_menu {
+            EXTRA_FROST
+        } else {
+            let is_sliding = self.panel.is_sliding_glass;
+            let share = self
+                .panel
+                .knob(SEEN_THROUGH, if is_sliding { 1.0 } else { 0.0 });
+            mix(FORM_FROST, LEAST_FORM_FROST, share)
+        };
         let surface =
             Surface::round(radius, denser(self.preferences.frost, frost)).appearing(opacity);
         let inner = Rect::new(0.0, 0.0, bounds.width, bounds.height);
@@ -132,9 +145,12 @@ impl Recto {
         } else {
             Role::Dialog
         };
-        let label = self
-            .title_of_page(page)
-            .unwrap_or_else(|| self.texts.common_more().into());
+        let label = match page {
+            Page::About => self.texts.about_title().into(),
+            page => self
+                .title_of_page(page)
+                .unwrap_or_else(|| self.texts.common_more().into()),
+        };
         let element = element
             .role(role)
             .aria_label(label)
@@ -213,6 +229,7 @@ impl Recto {
         let header = if sheet.title.is_some() { HEADER } else { 0.0 };
         let view = (height - header).max(0.0);
         let (whole, scrolled) = (sheet.height, sheet.scrolled);
+        let overflows = whole - self.panel.goal().height.max(height) >= 1.0;
         let easel = Easel {
             palette,
             live,
@@ -242,7 +259,7 @@ impl Recto {
             .children(title)
             .child(drawing(move |bounds, window, _| {
                 let hidden = whole - height;
-                if hidden < 1.0 {
+                if !overflows {
                     return;
                 }
                 let track = height - header - THUMB_END;
@@ -369,17 +386,17 @@ impl Recto {
             Kind::Row {
                 label,
                 hint,
-                check,
+                mark,
                 goes_on,
             } => {
                 let label = Lettering::shape(label.clone(), FACE, window);
                 let hint = Lettering::shape(hint.clone(), FACE, window);
-                let (check, goes_on) = (*check, *goes_on);
+                let (mark, goes_on) = (*mark, *goes_on);
                 element.child(drawing(move |bounds, window, _| {
                     let middle = bounds.center().y;
                     let mut left = bounds.left() + px(INSET);
                     let mut right = bounds.right() - px(INSET);
-                    if check == Some(true) {
+                    if mark.is_set() {
                         let center = point(left + px(6.0), middle);
                         Stamp {
                             scale: 0.72,
@@ -388,7 +405,7 @@ impl Recto {
                         }
                         .paint(center, window);
                     }
-                    if check.is_some() {
+                    if mark.takes_room() {
                         left += px(CHECK_ROOM);
                     }
                     if goes_on {
@@ -587,13 +604,17 @@ impl Recto {
         let element = element.aria_label(label);
         let element = match &item.kind {
             Kind::Row {
-                check: Some(checked),
+                mark: mark @ (Mark::Switched(_) | Mark::Chosen(_)),
                 hint,
                 ..
             } => element
-                .role(Role::MenuItemCheckBox)
+                .role(if matches!(mark, Mark::Chosen(_)) {
+                    Role::MenuItemRadio
+                } else {
+                    Role::MenuItemCheckBox
+                })
                 .aria_description(hint.clone())
-                .aria_toggled(toggled(*checked)),
+                .aria_toggled(toggled(mark.is_set())),
             Kind::Row { hint, .. } if item.is_choosable() => element
                 .role(if item.is_form {
                     Role::Button
@@ -765,15 +786,6 @@ fn follow_slider(app: &gpui::Entity<Recto>, window: &mut Window) {
     window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
         if phase.bubble() {
             moving.update(cx, |app, cx| app.slide_glass(event.position.x, cx));
-        }
-    });
-    let app = app.clone();
-    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-        if phase.bubble() && event.button == MouseButton::Left {
-            app.update(cx, |app, cx| {
-                app.panel.is_sliding_glass = false;
-                cx.notify();
-            });
         }
     });
 }

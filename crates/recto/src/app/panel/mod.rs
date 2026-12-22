@@ -82,7 +82,7 @@ pub(super) struct Panel {
     scroller: Scroller,
     knobs: HashMap<usize, Spring>,
     track: Rc<Cell<Bounds<Pixels>>>,
-    is_sliding_glass: bool,
+    pub is_sliding_glass: bool,
     facts: Option<(TabId, Facts)>,
     licences: Option<Licences>,
     licence_lines: Option<(usize, Vec<SharedString>)>,
@@ -161,6 +161,10 @@ impl Panel {
         !self.stack.is_empty()
     }
 
+    fn returns(&self) -> bool {
+        self.stack.len() > 1
+    }
+
     pub fn page(&self) -> Option<Page> {
         self.stack.last().copied()
     }
@@ -212,6 +216,7 @@ impl Panel {
             ..sheet
         });
         self.forward = forward;
+        self.growth.hurry();
         self.chosen = None;
         self.knobs.clear();
         self.scroller = Scroller::default();
@@ -282,15 +287,7 @@ impl Recto {
         let items = self.items_of(page, room, window, cx);
         self.panel.chosen = items
             .iter()
-            .position(|item| {
-                matches!(
-                    item.kind,
-                    Kind::Row {
-                        check: Some(true),
-                        ..
-                    }
-                )
-            })
+            .position(|item| matches!(item.kind, Kind::Row { mark, .. } if mark.is_set()))
             .or_else(|| items.iter().position(Item::is_choosable));
     }
 
@@ -374,7 +371,7 @@ impl Recto {
         let mut sheet = Sheet {
             page,
             title,
-            returns: self.panel.stack.len() > 1,
+            returns: self.panel.returns(),
             items,
             places: Vec::new(),
             fact_column: 0.0,
@@ -469,7 +466,7 @@ impl Recto {
                 self.close_panel_for_good(window, cx);
                 self.open(path, window, cx);
             }
-            Act::ClearRecent => self.clear_history(cx),
+            Act::ClearRecent => Memory::clear(cx),
             Act::FitWidth => self.fit_width(cx),
             Act::FitPage => self.fit(Fit::Page, cx),
             Act::ActualSize => self.actual_size(cx),
@@ -531,13 +528,6 @@ impl Recto {
         cx.notify();
     }
 
-    pub(super) fn clear_history(&mut self, cx: &mut Context<Self>) {
-        for tab in &mut self.tabs {
-            tab.leaves_trace = false;
-        }
-        Memory::clear(cx);
-    }
-
     pub(super) fn step_choice(
         &mut self,
         forward: bool,
@@ -554,14 +544,25 @@ impl Recto {
             cx.notify();
             return;
         }
-        let mut next = self
+        let from = self
             .panel
             .chosen
             .unwrap_or(if forward { count - 1 } else { 0 });
+        let mut next = from;
         loop {
             next = (next + if forward { 1 } else { count - 1 }) % count;
             if sheet.items[next].is_choosable() {
                 break;
+            }
+        }
+        let starts_over = if forward { next <= from } else { next >= from };
+        if self.panel.chosen.is_some() && starts_over {
+            let before = self.panel.scroller.goal();
+            let distance = f64::from(items::TEXT_LINE) * if forward { 6.0 } else { -6.0 };
+            self.panel.scroller.roll_by(distance);
+            if (self.panel.scroller.goal() - before).abs() > 0.5 {
+                cx.notify();
+                return;
             }
         }
         let place = sheet.places[next];

@@ -487,6 +487,14 @@ impl TabStrip {
         }
     }
 
+    pub fn highest_lift(&self) -> f32 {
+        if self.lifted.is_some() {
+            self.lift.value().clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+
     pub fn let_go(&mut self) {
         let Some((id, x)) = self.held.take() else {
             return;

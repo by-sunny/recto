@@ -205,12 +205,6 @@ impl Preferences {
         }
     }
 
-    pub fn forget_all(entries: &mut Entries) {
-        for entry in ENTRIES {
-            entries.shift_remove(entry.key);
-        }
-    }
-
     pub fn merged_with(&self, before: &Self, stored: &Entries) -> Self {
         let mut entries = stored.clone();
         self.write_changes(before, &mut entries);

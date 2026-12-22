@@ -70,7 +70,7 @@ impl Recto {
                 title: title_of(path),
                 stage: Stage::Opening,
                 is_protected: false,
-                leaves_trace: true,
+                leaves_trace: false,
                 is_asleep: false,
             },
         );
@@ -132,16 +132,22 @@ impl Recto {
                     rejected,
                     trying: false,
                 };
+                tab.leaves_trace = false;
+                let path = tab.path.clone();
+                self.note_session(cx);
+                Memory::forget(&path, cx);
                 if is_current {
                     self.password_field.update(cx, Field::select_all);
                     self.password_field.focus_handle(cx).focus(window, cx);
                 }
             }
             Err(Refusal::Failed(trouble)) => {
-                if trouble == Trouble::Missing {
-                    Memory::forget(&tab.path, cx);
-                }
+                let missing = (trouble == Trouble::Missing).then(|| tab.path.clone());
                 tab.stage = Stage::Failed(trouble);
+                self.note_session(cx);
+                if let Some(path) = missing {
+                    forget_if_deleted(path, cx);
+                }
             }
         }
         cx.notify();
@@ -194,6 +200,9 @@ impl Recto {
             self.set_mode(Mode::Read, window, cx);
         }
         self.drag = None;
+        if !self.is_moving_tabs() {
+            self.let_go(cx);
+        }
         self.close_menu(cx);
         self.close_link(cx);
         self.clear_selection(cx);
@@ -201,6 +210,7 @@ impl Recto {
             reader.step_back();
         }
         self.current = Some(id);
+        self.landing.stop();
         self.editing_page = false;
         if let Some(reader) = self.current_tab().and_then(Tab::reader) {
             reader.come_forward();
@@ -348,4 +358,18 @@ impl Recto {
         self.load(id, path, Some(password), window, cx);
         cx.notify();
     }
+}
+
+fn forget_if_deleted(path: PathBuf, cx: &mut Context<Recto>) {
+    let looking = cx.background_executor().spawn(async move {
+        let folder = path.parent().and_then(|folder| folder.read_dir().ok());
+        let is_reachable = folder.is_some_and(|mut files| files.next().is_some());
+        is_reachable.then_some(path)
+    });
+    cx.spawn(async move |_, cx| {
+        if let Some(path) = looking.await {
+            cx.update(|cx| Memory::forget(&path, cx));
+        }
+    })
+    .detach();
 }

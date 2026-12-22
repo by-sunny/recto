@@ -10,8 +10,8 @@ use crate::motion::{Beat, Spring, mix, unit};
 use crate::scroller::Scroller;
 use crate::theme::{Palette, blend, faded};
 use gpui::{
-    AnyElement, BorderStyle, Bounds, BoxShadow, Context, Corners, Pixels, Role, ScrollDelta,
-    SharedString, Window, fill, point, prelude::*, px, quad, size, transparent_black,
+    AnyElement, BorderStyle, Bounds, BoxShadow, Context, Corners, MouseButton, Pixels, Role,
+    ScrollDelta, SharedString, Window, fill, point, prelude::*, px, quad, size, transparent_black,
 };
 use recto_document::PageSize;
 use std::ops::Range;
@@ -420,6 +420,17 @@ impl Recto {
                 .overflow_hidden()
                 .on_scroll(cx.listener(|app, event: &gpui::ScrollEvent, _, cx| {
                     app.scroll_side(event.delta, cx);
+                }))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|app, event: &gpui::MouseDownEvent, window, cx| {
+                        if app.is_on_handle(event.position) {
+                            app.take_window(event, window, cx);
+                        }
+                    }),
+                )
+                .on_mouse_move(cx.listener(|app, event, window, _| {
+                    app.move_window(event, window);
                 }))
                 .child(drawing(move |bounds, window, _| {
                     let mut corners = casing.corner_radii();

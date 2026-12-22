@@ -56,6 +56,25 @@ pub enum Act {
     Visit(&'static str),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Mark {
+    #[default]
+    None,
+    Room,
+    Switched(bool),
+    Chosen(bool),
+}
+
+impl Mark {
+    pub fn is_set(self) -> bool {
+        matches!(self, Self::Switched(true) | Self::Chosen(true))
+    }
+
+    pub fn takes_room(self) -> bool {
+        self != Self::None
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
     Rule,
@@ -63,7 +82,7 @@ pub enum Kind {
     Row {
         label: SharedString,
         hint: SharedString,
-        check: Option<bool>,
+        mark: Mark,
         goes_on: bool,
     },
     Switch {
@@ -131,13 +150,25 @@ impl Item {
         let kind = Kind::Row {
             label: label.into(),
             hint: hint.into(),
-            check: None,
+            mark: Mark::None,
             goes_on: matches!(act, Act::Show(_)),
         };
         Self::new(kind, Some(act))
     }
 
-    pub fn checked(self, is_checked: bool) -> Self {
+    pub fn switched(self, is_on: bool) -> Self {
+        self.marked(Mark::Switched(is_on))
+    }
+
+    pub fn chosen(self, is_chosen: bool) -> Self {
+        self.marked(Mark::Chosen(is_chosen))
+    }
+
+    pub fn indented(self) -> Self {
+        self.marked(Mark::Room)
+    }
+
+    fn marked(self, mark: Mark) -> Self {
         let kind = match self.kind {
             Kind::Row {
                 label,
@@ -147,7 +178,7 @@ impl Item {
             } => Kind::Row {
                 label,
                 hint,
-                check: Some(is_checked),
+                mark,
                 goes_on,
             },
             other => other,
@@ -159,7 +190,7 @@ impl Item {
         let kind = Kind::Row {
             label: SharedString::default(),
             hint: label.into(),
-            check: None,
+            mark: Mark::None,
             goes_on: false,
         };
         Self::new(kind, None)
@@ -294,10 +325,10 @@ impl Item {
             Kind::Row {
                 label,
                 hint,
-                check,
+                mark,
                 goes_on,
             } => {
-                let room = if check.is_some() { CHECK_ROOM } else { 0.0 }
+                let room = if mark.takes_room() { CHECK_ROOM } else { 0.0 }
                     + if *goes_on { CHEVRON_ROOM } else { 0.0 };
                 let between = if hint.is_empty() { 0.0 } else { BETWEEN };
                 width(label, FACE) + between + width(hint, FACE) + room

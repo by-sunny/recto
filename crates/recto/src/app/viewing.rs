@@ -100,7 +100,8 @@ impl Recto {
             }
             reader.turn(to_the_right)
         });
-        self.whirled.extend(forgotten.unwrap_or_default());
+        self.unneeded.extend(forgotten.unwrap_or_default());
+        self.landing.stop();
         self.refresh_thumbnails();
         self.soften_if_still();
         cx.notify();

@@ -331,7 +331,7 @@ impl Recto {
         if !self.casing.can_be_moved {
             return None;
         }
-        let height = mix(GROUP_MARGIN + GROUP_HEIGHT, BAR_HEIGHT, narrow);
+        let height = handle_height(narrow);
         let width = self.shown.map_or(0.0, |shown| shown.window.width.as_f32());
         let strip = place(Rect::new(0.0, 0.0, width, height))
             .id("handle")
@@ -357,6 +357,22 @@ impl Recto {
         })
     }
 
+    pub(super) fn is_on_handle(&self, position: Point<Pixels>) -> bool {
+        let below_edge = position.y.as_f32() - self.casing.top;
+        below_edge < handle_height(self.chrome.narrow.value())
+    }
+
+    pub(super) fn drag_area(&self) -> Option<AnyElement> {
+        (IS_WINDOWS && self.casing.can_be_moved).then(|| {
+            gpui::div()
+                .id("drag")
+                .absolute()
+                .size_full()
+                .window_control_area(WindowControlArea::Drag)
+                .into_any_element()
+        })
+    }
+
     pub(super) fn take_window(
         &mut self,
         event: &MouseDownEvent,
@@ -367,6 +383,9 @@ impl Recto {
             return;
         }
         self.close_menu(cx);
+        if IS_WINDOWS {
+            return;
+        }
         if event.click_count == 2 {
             self.moves_window_from = None;
             if IS_MAC {
@@ -435,6 +454,10 @@ impl Recto {
         }
         element.into_any_element()
     }
+}
+
+fn handle_height(narrow: f32) -> f32 {
+    mix(GROUP_MARGIN + GROUP_HEIGHT, BAR_HEIGHT, narrow)
 }
 
 fn paint_shadow(

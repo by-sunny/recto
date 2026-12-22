@@ -1,6 +1,6 @@
 use super::Recto;
 use crate::chrome::TabId;
-use gpui::{Context, Entity, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, Window};
+use gpui::{Context, Entity, MouseMoveEvent, Pixels, Point, Window};
 
 const STARTS_FROM: f32 = 5.0;
 const OVERHANG: f32 = 6.0;
@@ -19,6 +19,10 @@ impl Recto {
     }
 
     pub(super) fn take_tab(&mut self, id: TabId, position: Point<Pixels>) {
+        if self.tabs.len() == 1 && self.casing.can_be_moved {
+            self.moves_window_from = Some(position);
+            return;
+        }
         let left = self
             .chrome
             .tabs
@@ -95,12 +99,6 @@ pub(super) fn follow_tab(app: &Entity<Recto>, window: &mut Window) {
     window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
         if phase.capture() {
             moving.update(cx, |app, cx| app.move_tab(event.position, window, cx));
-        }
-    });
-    let app = app.clone();
-    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-        if phase.capture() && event.button == MouseButton::Left {
-            app.update(cx, |app, cx| app.release_tab(cx));
         }
     });
 }

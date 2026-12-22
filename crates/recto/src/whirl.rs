@@ -1,11 +1,12 @@
 use crate::motion::{Beat, Spring};
 use crate::session::Picture;
-use gpui::{Bounds, Pixels, RenderImage, Rgba, point, px, size};
+use gpui::{Bounds, Corners, Pixels, Point, RenderImage, Rgba, Window, point, px, size};
 use image::{Frame, RgbaImage};
 use std::ops::Range;
 use std::sync::Arc;
 
 const RESPONSE: f32 = 0.42;
+const LANDING_RESPONSE: f32 = 0.2;
 const DEGREES: f32 = 0.05;
 const PIXELS_PER_FRAME: f32 = 340_000.0;
 const FRACTION: i64 = 1 << 16;
@@ -371,6 +372,98 @@ impl Whirl {
             (self.angle.value(), self.density),
             view,
         )
+    }
+}
+
+struct LastSight {
+    page: usize,
+    center: Point<Pixels>,
+    bands: Vec<Band>,
+}
+
+pub struct Landing {
+    share: Spring,
+    sights: Vec<LastSight>,
+}
+
+impl Default for Landing {
+    fn default() -> Self {
+        Self {
+            share: Spring::share(0.0, LANDING_RESPONSE),
+            sights: Vec::new(),
+        }
+    }
+}
+
+impl Landing {
+    pub fn keep(&mut self, page: usize, center: Point<Pixels>, bands: &[Band]) {
+        self.sights.push(LastSight {
+            page,
+            center,
+            bands: bands.to_vec(),
+        });
+    }
+
+    pub fn begin(&mut self) {
+        self.share.jump(1.0);
+        self.share.aim(0.0);
+    }
+
+    pub fn stop(&mut self) {
+        self.share.jump(0.0);
+    }
+
+    pub fn advance(&mut self, beat: Beat) -> bool {
+        self.share.advance(beat)
+    }
+
+    pub fn share(&self) -> f32 {
+        self.share.value().clamp(0.0, 1.0)
+    }
+
+    pub fn share_of(&self, page: usize) -> f32 {
+        if self.sights.iter().any(|sight| sight.page == page) {
+            self.share()
+        } else {
+            0.0
+        }
+    }
+
+    pub fn take_unused(&mut self) -> Vec<Picture> {
+        if self.share.is_moving() {
+            return Vec::new();
+        }
+        self.sights
+            .drain(..)
+            .flat_map(|sight| sight.bands)
+            .map(|band| band.picture)
+            .collect()
+    }
+
+    pub fn bands_at(&self, page: usize, center: Point<Pixels>) -> Vec<Band> {
+        let moved = |sight: &LastSight, bounds: Bounds<Pixels>| Bounds {
+            origin: bounds.origin + (center - sight.center),
+            size: bounds.size,
+        };
+        self.sights
+            .iter()
+            .filter(|sight| sight.page == page)
+            .flat_map(|sight| {
+                sight.bands.iter().map(|band| Band {
+                    seen: moved(sight, band.seen),
+                    whole: moved(sight, band.whole),
+                    picture: band.picture.clone(),
+                })
+            })
+            .collect()
+    }
+}
+
+pub fn paint_bands(bands: &[Band], window: &mut Window) {
+    for band in bands {
+        let picture = band.picture.clone();
+        let square = Corners::default();
+        let _ = window.paint_image(band.seen, band.whole, square, picture, 0, false);
     }
 }
 

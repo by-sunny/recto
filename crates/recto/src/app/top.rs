@@ -21,6 +21,7 @@ use std::rc::Rc;
 
 const AWAY_UP: f32 = -80.0;
 const TAB_RADIUS: f32 = 9.0;
+const ROOM_FOR_SHADOW: f32 = 7.0;
 const TITLE_FADE: f32 = 14.0;
 const CLOSE_AREA: f32 = 20.0;
 const CLOSE_SCALE: f32 = 0.62;
@@ -208,6 +209,7 @@ impl Recto {
         .on_mouse_move(cx.listener(|app, event, window, _| app.move_window(event, window)))
         .child(bar_shadow(scene.narrow, palette))
         .child(glass(&self.panes.left, surface, backdrop, palette))
+        .children(self.drag_area())
         .children(buttons)
         .child(sidebar)
         .child(tabs)
@@ -238,9 +240,9 @@ impl Recto {
             .collect();
         place(Rect::new(
             left,
-            middle - TAB_HEIGHT / 2.0,
+            middle - TAB_HEIGHT / 2.0 - ROOM_FOR_SHADOW,
             width,
-            TAB_HEIGHT,
+            TAB_HEIGHT + ROOM_FOR_SHADOW * 2.0,
         ))
         .id("tabs")
         .role(Role::TabList)
@@ -249,7 +251,7 @@ impl Recto {
         .child(drawing(move |bounds, window, _| {
             if has_slab {
                 let slab = Bounds {
-                    origin: bounds.origin + point(px(slab.start), px(0.0)),
+                    origin: bounds.origin + point(px(slab.start), px(ROOM_FOR_SHADOW)),
                     size: size(px(slab.end - slab.start), px(TAB_HEIGHT)),
                 };
                 window
@@ -273,8 +275,12 @@ impl Recto {
         let id = tab.label.id;
         let slab = self.chrome.tabs.slab();
         let overlap = (slab.end.min(tab.x + tab.width) - slab.start.max(tab.x)).max(0.0);
-        let chosen = unit(overlap / tab.width.max(1.0));
         let is_current = self.current == Some(id);
+        let chosen = mix(
+            unit(overlap / tab.width.max(1.0)),
+            if is_current { 1.0 } else { 0.0 },
+            self.chrome.tabs.highest_lift(),
+        );
         let face = if chosen > 0.5 {
             Face::STRONG
         } else {
@@ -282,6 +288,7 @@ impl Recto {
         };
         let title = Lettering::shape(tab.label.title.clone(), face, window);
         let lift = self.chrome.tabs.lift_of(id);
+        let is_still = self.chrome.tabs.highest_lift() <= 0.0;
         let over = self
             .controls
             .warmth(Control::Tab(id))
@@ -295,7 +302,7 @@ impl Recto {
         let close_edge = tab.width - CLOSE_AREA - 5.0 - TAB_PADDING;
         let what = Touchable {
             role: Role::Tab,
-            rect: Rect::new(tab.x, 0.0, tab.width, TAB_HEIGHT),
+            rect: Rect::new(tab.x, ROOM_FOR_SHADOW, tab.width, TAB_HEIGHT),
             radius: TAB_RADIUS,
             glow: false,
             tip: is_cut,
@@ -309,7 +316,7 @@ impl Recto {
                 if lift > 0.0 {
                     paint_lifted(bounds, lift, palette, window);
                 }
-                if chosen < 0.5 && lift <= 0.0 {
+                if chosen < 0.5 && lift <= 0.0 && is_still {
                     window.paint_quad(
                         fill(
                             bounds,
@@ -606,7 +613,7 @@ fn paint_lifted(area: Bounds<Pixels>, lift: f32, palette: Palette, window: &mut 
         ],
     );
     let color = laid_over(palette.press, palette.tint);
-    window.paint_quad(fill(area, faded(color, lift)).corner_radii(corners));
+    window.paint_quad(fill(area, faded(color, unit(lift * 8.0))).corner_radii(corners));
 }
 
 fn bar_shadow(narrow: f32, palette: Palette) -> impl IntoElement {

@@ -86,7 +86,7 @@ impl Recto {
     }
 
     pub(super) fn note_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (bounds, is_maximized) = match window.inner_window_bounds() {
+        let (bounds, is_maximized) = match window.window_bounds() {
             WindowBounds::Windowed(bounds) => (bounds, false),
             WindowBounds::Maximized(bounds) => (bounds, true),
             WindowBounds::Fullscreen(_) => return,
