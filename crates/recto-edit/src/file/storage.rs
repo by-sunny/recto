@@ -242,6 +242,10 @@ fn with_owner_write_access(permissions: Permissions) -> Permissions {
 }
 
 #[cfg(not(unix))]
+#[expect(
+    clippy::permissions_set_readonly_false,
+    reason = "only the write protection exists outside of Unix"
+)]
 fn with_owner_write_access(mut permissions: Permissions) -> Permissions {
     permissions.set_readonly(false);
     permissions
