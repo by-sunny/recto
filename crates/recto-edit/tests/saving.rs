@@ -12,7 +12,7 @@ use recto_edit::{
     AnnotationContent, EditSession, EncryptionError, FieldValue, FileState, NewAnnotation,
     SaveError, StorageError,
 };
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -411,6 +411,7 @@ mod on_unix {
     use super::*;
     use std::fs::Permissions;
     use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::path::Path;
 
     fn mode_of(path: &Path) -> u32 {
         std::fs::metadata(path).unwrap().permissions().mode() & 0o777
