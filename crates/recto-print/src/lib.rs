@@ -34,7 +34,9 @@ pub use control::{Control, Progress};
 pub use job::{Failure, Hint, Job, Outcome, SentJob};
 pub use pages::{PageRanges, Pages, RangeError};
 pub use paper::{Margins, Paper};
-pub use printer::{Abilities, Orientation, Printer, PrinterState, Scaling, Settings};
+pub use printer::{
+    Abilities, Orientation, PageOnSheet, Printer, PrinterState, Scaling, Settings, SheetView,
+};
 pub use recto_document;
 pub use system::{
     OwnerWindow, connect_printer, installed_printers, nearby_printers, print,

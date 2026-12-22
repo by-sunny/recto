@@ -52,6 +52,7 @@ fn print_on(
             delivery: Delivery::AsFed,
             grid: Grid::default(),
         },
+        quarter_turns: job.quarter_turns,
         annotations: job.annotations,
     };
     if shape.sheet().is_landscape() {

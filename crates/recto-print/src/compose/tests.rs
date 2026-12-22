@@ -110,6 +110,7 @@ fn whole(document: &Document) -> Composition {
     Composition {
         pages: (0..document.page_count()).collect(),
         layout: Layout::unchanged(),
+        quarter_turns: 0,
         annotations: true,
     }
 }
@@ -127,6 +128,80 @@ fn pages_of_every_shape_look_the_same() {
     }
     let magnified = result.page_size(last).unwrap();
     assert!((magnified.width - 595.28).abs() < 0.01, "{magnified:?}");
+}
+
+#[test]
+fn turned_views_are_printed_as_they_are_shown() {
+    let document = annotated().document();
+    let shown = pictures_of(&document);
+    let turned_right = |picture: &Picture, times: u8| {
+        (0..times).fold(
+            Picture {
+                width: picture.width,
+                height: picture.height,
+                bgra: picture.bgra.clone(),
+            },
+            |picture, _| picture.turned_right(),
+        )
+    };
+    for quarter_turns in 0..4 {
+        let composition = Composition {
+            quarter_turns,
+            ..whole(&document)
+        };
+        let printed = pictures_of(&composed(&document, &composition));
+        for (shown, printed) in shown.iter().zip(&printed) {
+            let difference = turned_right(shown, quarter_turns).difference_to(printed);
+            assert!(
+                difference < LARGEST_DIFFERENCE,
+                "{quarter_turns}: {difference}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_preview_shows_the_page_where_it_is_printed() {
+    let document = shapes_and_turns().document();
+    let mut settings = crate::Settings {
+        pages: crate::Pages::All,
+        copies: 1,
+        paper: Paper::a4().with_margins(Margins {
+            left: 10.0,
+            top: 20.0,
+            right: 10.0,
+            bottom: 30.0,
+        }),
+        orientation: Orientation::Automatic,
+        scaling: Scaling::FitToPaper,
+        double_sided: false,
+        grayscale: false,
+    };
+    for quarter_turns in [0, 1] {
+        let job = Job {
+            quarter_turns,
+            ..Job::new(document.clone(), "Preview")
+        };
+        for page in 0..document.page_count() {
+            let size = job.page_size(page);
+            for scaling in [Scaling::FitToPaper, Scaling::Percent(50.0)] {
+                settings.scaling = scaling;
+                let view = settings.view_of(&job, page);
+                assert_eq!(view.width > view.height, size.is_landscape());
+                let shape = view.page.width / view.page.height;
+                assert!((shape - size.width / size.height).abs() < 1e-6);
+                if scaling == Scaling::FitToPaper {
+                    assert!(view.page.left > 0.0 && view.page.top > 0.0);
+                    assert!(view.page.left + view.page.width < view.width);
+                    assert!(view.page.top + view.page.height < view.height);
+                } else {
+                    let middle = view.page.left + view.page.width / 2.0;
+                    assert!((middle - view.width / 2.0).abs() < 1e-6);
+                    assert!((view.page.width - size.width / 2.0).abs() < 1e-6);
+                }
+            }
+        }
+    }
 }
 
 #[test]
