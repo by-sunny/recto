@@ -174,7 +174,10 @@ pub(crate) fn replace_file(
 ) -> Result<(), StorageError> {
     let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let existing = std::fs::metadata(&target).ok();
-    if existing.is_some() {
+    if let Some(existing) = &existing {
+        if existing.is_dir() {
+            return Err(StorageError::Failed(ErrorKind::IsADirectory.into()));
+        }
         ensure_writable(&target)?;
     }
     let folder = match target.parent() {

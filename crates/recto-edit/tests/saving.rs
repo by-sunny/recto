@@ -13,7 +13,8 @@ use recto_edit::{
     SaveError, StorageError,
 };
 use std::fs::File;
-use std::path::PathBuf;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
@@ -431,21 +432,20 @@ fn saving_under_another_name_leaves_the_original_alone() {
     ));
 }
 
+fn session_at(path: &Path) -> EditSession {
+    let mut session = EditSession::new(Document::open(path, None).unwrap()).stored_at(path);
+    session.add_annotation(highlight(0)).unwrap();
+    session
+}
+
 #[cfg(unix)]
 mod on_unix {
     use super::*;
     use std::fs::Permissions;
     use std::os::unix::fs::{PermissionsExt, symlink};
-    use std::path::Path;
 
     fn mode_of(path: &Path) -> u32 {
         std::fs::metadata(path).unwrap().permissions().mode() & 0o777
-    }
-
-    fn session_at(path: &Path) -> EditSession {
-        let mut session = EditSession::new(Document::open(path, None).unwrap()).stored_at(path);
-        session.add_annotation(highlight(0)).unwrap();
-        session
     }
 
     #[test]
@@ -487,6 +487,22 @@ mod on_unix {
         assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
         assert!(std::fs::read(&target).unwrap().len() > four_rotations().len());
     }
+}
+
+#[test]
+fn a_folder_as_target_is_not_mistaken_for_a_protected_file() {
+    let folder = Folder::new("directory");
+    let path = folder.file("kept.pdf", &four_rotations());
+    let target = folder.0.join("a folder.pdf");
+    std::fs::create_dir(&target).unwrap();
+    let mut session = session_at(&path);
+    assert!(matches!(
+        session.save_as(&target),
+        Err(SaveError::Storage(StorageError::Failed(error)))
+            if error.kind() == ErrorKind::IsADirectory
+    ));
+    assert!(target.is_dir());
+    assert_eq!(std::fs::read(&path).unwrap(), four_rotations());
 }
 
 #[test]
