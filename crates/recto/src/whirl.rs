@@ -2,18 +2,19 @@ use crate::motion::{Beat, Spring};
 use crate::session::Picture;
 use gpui::{Bounds, Pixels, RenderImage, Rgba, point, px, size};
 use image::{Frame, RgbaImage};
+use std::ops::Range;
 use std::sync::Arc;
 
 const RESPONSE: f32 = 0.42;
 const DEGREES: f32 = 0.05;
-const PIXELS_PER_FRAME: f32 = 420_000.0;
+const PIXELS_PER_FRAME: f32 = 640_000.0;
 const FRACTION: i64 = 1 << 16;
 
 pub struct Flat {
     pub page: usize,
     columns: usize,
     rows: usize,
-    pixels: Vec<[u8; 4]>,
+    pixels: Vec<u32>,
 }
 
 pub fn density_for(view: Bounds<Pixels>) -> f32 {
@@ -97,11 +98,19 @@ impl Flat {
                 }
             }
         }
+        let stride = columns + 2;
+        let mut bordered = vec![0_u32; stride * (rows + 2)];
+        for (row, line) in pixels.chunks_exact(columns).enumerate() {
+            let start = (row + 1) * stride + 1;
+            for (to, from) in bordered[start..start + columns].iter_mut().zip(line) {
+                *to = u32::from_ne_bytes(*from);
+            }
+        }
         Some(Self {
             page,
             columns,
             rows,
-            pixels,
+            pixels: bordered,
         })
     }
 
@@ -130,53 +139,94 @@ impl Flat {
         let rows = ((height * scale).ceil() as usize).max(1);
         let (step_x, step_y) = (width / columns as f32, height / rows as f32);
         let per_flat = self.columns as f32 / across;
-        let fixed = |value: f32| (f64::from(value) * FRACTION as f64) as i64;
-        let (right_x, right_y) = (cosine * step_x * per_flat, -sine * step_x * per_flat);
-        let (right_x, right_y) = (fixed(right_x), fixed(right_y));
-        let mut bytes = vec![0_u8; columns * rows * 4];
-        let (to, _) = bytes.as_chunks_mut::<4>();
-        for (row, line) in to.chunks_exact_mut(columns).enumerate() {
+        let start = |row: usize| {
             let dx = area.left().as_f32() + 0.5 * step_x - center.0;
             let dy = area.top().as_f32() + (row as f32 + 0.5) * step_y - center.1;
-            let x = (dx * cosine + dy * sine) * per_flat + self.columns as f32 / 2.0 - 0.5;
-            let y = (dy * cosine - dx * sine) * per_flat + self.rows as f32 / 2.0 - 0.5;
-            let (mut x, mut y) = (fixed(x), fixed(y));
-            for pixel in line {
-                *pixel = self.sample(x, y);
-                x += right_x;
-                y += right_y;
-            }
-        }
+            let x = (dx * cosine + dy * sine) * per_flat + self.columns as f32 / 2.0 + 0.5;
+            let y = (dy * cosine - dx * sine) * per_flat + self.rows as f32 / 2.0 + 0.5;
+            (fixed(x), fixed(y))
+        };
+        let step = (
+            fixed(cosine * step_x * per_flat),
+            fixed(-sine * step_x * per_flat),
+        );
+        let mut bytes = vec![0_u8; columns * rows * 4];
+        let half = rows.div_ceil(2);
+        let (upper, lower) = bytes.split_at_mut(half * columns * 4);
+        std::thread::scope(|scope| {
+            scope.spawn(|| self.fill_lines(upper, columns, step, start));
+            self.fill_lines(lower, columns, step, |row| start(row + half));
+        });
         let (columns, rows) = (u32::try_from(columns).ok()?, u32::try_from(rows).ok()?);
         let buffer = RgbaImage::from_raw(columns, rows, bytes)?;
         let picture = Arc::new(RenderImage::new(vec![Frame::new(buffer)]));
         Some((area, picture))
     }
 
-    #[inline]
-    fn sample(&self, x: i64, y: i64) -> [u8; 4] {
-        let (column, row) = (x >> 16, y >> 16);
-        let (last_column, last_row) = (self.columns as i64 - 1, self.rows as i64 - 1);
-        if column < -1 || row < -1 || column > last_column || row > last_row {
-            return [0; 4];
-        }
-        let (across, down) = ((x & 0xffff) as u32 >> 8, (y & 0xffff) as u32 >> 8);
-        let at = |column: i64, row: i64| {
-            if column < 0 || row < 0 || column > last_column || row > last_row {
-                return [0; 4];
+    fn fill_lines(
+        &self,
+        bytes: &mut [u8],
+        columns: usize,
+        step: (i64, i64),
+        start: impl Fn(usize) -> (i64, i64),
+    ) {
+        let stride = self.columns + 2;
+        let (pixels, _) = bytes.as_chunks_mut::<4>();
+        for (row, line) in pixels.chunks_exact_mut(columns).enumerate() {
+            let (left, top) = start(row);
+            let across = inside(left, step.0, self.columns, columns);
+            let down = inside(top, step.1, self.rows, columns);
+            let (from, to) = (across.start.max(down.start), across.end.min(down.end));
+            if from >= to {
+                continue;
             }
-            self.pixels[row as usize * self.columns + column as usize]
-        };
-        let (upper_left, upper_right) = (at(column, row), at(column + 1, row));
-        let (lower_left, lower_right) = (at(column, row + 1), at(column + 1, row + 1));
-        std::array::from_fn(|channel| {
-            let upper = u32::from(upper_left[channel]) * (256 - across)
-                + u32::from(upper_right[channel]) * across;
-            let lower = u32::from(lower_left[channel]) * (256 - across)
-                + u32::from(lower_right[channel]) * across;
-            ((upper * (256 - down) + lower * down) >> 16) as u8
-        })
+            let (mut x, mut y) = (left + step.0 * from as i64, top + step.1 * from as i64);
+            for pixel in &mut line[from..to] {
+                let at = (y >> 16) as usize * stride + (x >> 16) as usize;
+                let (along, below) = ((x & 0xffff) as u32 >> 8, (y & 0xffff) as u32 >> 8);
+                let upper = &self.pixels[at..at + 2];
+                let lower = &self.pixels[at + stride..at + stride + 2];
+                let blended = mixed(
+                    mixed(upper[0], upper[1], along),
+                    mixed(lower[0], lower[1], along),
+                    below,
+                );
+                *pixel = blended.to_ne_bytes();
+                x += step.0;
+                y += step.1;
+            }
+        }
     }
+}
+
+fn fixed(value: f32) -> i64 {
+    (f64::from(value) * FRACTION as f64) as i64
+}
+
+fn inside(start: i64, step: i64, cells: usize, count: usize) -> Range<usize> {
+    let limit = (cells as i64 + 1) << 16;
+    let (from, to) = match step {
+        0 if (0..limit).contains(&start) => (0, count as i64),
+        0 => (0, 0),
+        1.. => (
+            (-start).div_euclid(step) + 1,
+            (limit - 1 - start).div_euclid(step) + 1,
+        ),
+        _ => (
+            (start - limit).div_euclid(-step) + 1,
+            start.div_euclid(-step) + 1,
+        ),
+    };
+    let within = |value: i64| value.clamp(0, count as i64) as usize;
+    within(from)..within(to)
+}
+
+fn mixed(one: u32, other: u32, share: u32) -> u32 {
+    const EVEN: u32 = 0x00ff_00ff;
+    let rest = 256 - share;
+    let low = (((one & EVEN) * rest + (other & EVEN) * share) >> 8) & EVEN;
+    let high = (((one >> 8) & EVEN) * rest + ((other >> 8) & EVEN) * share) & !EVEN;
+    low | high
 }
 
 impl Whirl {
@@ -279,6 +329,27 @@ mod tests {
             .expect("a picture");
         assert_eq!(pixel(&slanted, 0.02, 0.02)[3], 0);
         assert_eq!(pixel(&slanted, 0.5, 0.5)[3], 255);
+    }
+
+    #[test]
+    fn only_places_on_the_page_are_read() {
+        for step in [-70_000, -65_536, -3, 0, 1, 40_000, 65_536, 90_000] {
+            for start in [
+                -900_000, -1, 0, 1, 65_535, 300_000, 655_359, 655_360, 900_000,
+            ] {
+                let found = inside(start, step, 9, 40);
+                for index in 0..40 {
+                    let place = start + step * index as i64;
+                    let is_on_page = (0..10 << 16).contains(&place);
+                    let is_found = found.contains(&index);
+                    let is_at_the_border = place == 0 || place == 10 << 16;
+                    assert!(
+                        is_found == is_on_page || is_at_the_border && !is_found,
+                        "{start} {step} {index}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
