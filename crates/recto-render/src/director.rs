@@ -457,12 +457,15 @@ impl<I: Clone> Director<I> {
             End::Crashed => Failure::Damaged,
         };
         self.crashes += 1;
-        for running in lost {
-            let kills = self.kills.entry(running.page).or_default();
-            if end == End::KilledFromOutside {
-                *kills += 1;
+        if was_quarantine && end == End::KilledFromOutside {
+            let pages: HashSet<usize> = lost.iter().map(|running| running.page).collect();
+            for page in pages {
+                *self.kills.entry(page).or_default() += 1;
             }
-            let forgiven = end == End::KilledFromOutside && *kills < BLAMED_AFTER_KILLS;
+        }
+        for running in lost {
+            let kills = self.kills.get(&running.page).copied().unwrap_or(0);
+            let forgiven = end == End::KilledFromOutside && kills < BLAMED_AFTER_KILLS;
             if was_quarantine && !forgiven {
                 self.give_up(running, reason);
             } else {
@@ -895,4 +898,106 @@ fn scales_differ(former: &[PageArea], current: &[PageArea]) -> bool {
 
 fn take_post(slot: &mut Option<Post>, id: StationId) -> bool {
     slot.take_if(|post| post.id == id).is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sample::Sample;
+
+    const PAGE: usize = 1;
+
+    fn director() -> Director<()> {
+        let mut sample = Sample::new();
+        for _ in 0..3 {
+            sample.add_page(100, 100, "", "");
+        }
+        let shared = Arc::new(Shared {
+            board: Mutex::new(Board {
+                view: View::default(),
+                colors: None,
+                annotations: Annotations::default(),
+                budget: 0,
+                store: Store::new(0),
+                failures: HashMap::new(),
+                library: Arc::new(Library::new(sample.document())),
+            }),
+        });
+        let equipment = Equipment {
+            password: None,
+            painters: 1,
+            memory_limit: 0,
+            listener: Arc::new(|_, _| {}),
+        };
+        let limits = Limits {
+            painters: 1,
+            time: Duration::from_secs(1),
+            renewal_growth: 0,
+        };
+        Director::new(
+            shared,
+            equipment,
+            limits,
+            Box::new(|_| ()),
+            Box::new(|_| {}),
+        )
+    }
+
+    fn give_job(director: &mut Director<()>, station: StationId) {
+        director.next_job += 1;
+        director.running.insert(
+            director.next_job,
+            Running {
+                station,
+                page: PAGE,
+                purpose: Purpose::Pictures(Vec::new()),
+                since: Instant::now(),
+                stale: false,
+                dropped: false,
+            },
+        );
+    }
+
+    fn killed_among_others(director: &mut Director<()>) {
+        let post = director.open_post();
+        let id = post.id;
+        director.main = Some(post);
+        give_job(director, id);
+        give_job(director, id);
+        director.station_ended(id, End::KilledFromOutside);
+    }
+
+    fn killed_alone(director: &mut Director<()>) {
+        let post = director.open_post();
+        let id = post.id;
+        director.quarantine = Some(post);
+        give_job(director, id);
+        give_job(director, id);
+        director.station_ended(id, End::KilledFromOutside);
+    }
+
+    fn failure(director: &Director<()>) -> Option<Failure> {
+        director.shared.board().failures.get(&PAGE).copied()
+    }
+
+    #[test]
+    fn a_page_is_not_blamed_for_kills_that_hit_it_among_others() {
+        let mut director = director();
+        for _ in 0..BLAMED_AFTER_KILLS {
+            killed_among_others(&mut director);
+        }
+        killed_alone(&mut director);
+        assert_eq!(failure(&director), None);
+    }
+
+    #[test]
+    fn several_jobs_of_a_page_count_as_one_kill() {
+        let mut director = director();
+        for _ in 1..BLAMED_AFTER_KILLS {
+            killed_alone(&mut director);
+        }
+        assert_eq!(failure(&director), None);
+        killed_alone(&mut director);
+        assert_eq!(failure(&director), Some(Failure::NeededTooMuchMemory));
+    }
 }
