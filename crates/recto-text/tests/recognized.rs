@@ -381,6 +381,16 @@ fn a_selection_stays_on_its_words_when_a_page_was_read() {
     let with_more = layers.get(0).expect("the page exists");
     at_the_end.follow(0, &before, &with_more);
     assert_eq!(at_the_end.text(&layers, LineBreaks::KeepLines), "Wort");
+    let mut from_the_start = Selection::of_range(0, 0..last);
+    let text = from_the_start.text(
+        &TextLayers::new(layers.document().clone()),
+        LineBreaks::KeepLines,
+    );
+    from_the_start.follow(0, &before, &after);
+    assert_eq!(
+        from_the_start.range_on(0, &after).start,
+        offset_of(&after, &text[..4])
+    );
 
     let kept = selection.clone();
     selection.follow(1, &before, &after);
