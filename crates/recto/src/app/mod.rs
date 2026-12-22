@@ -49,7 +49,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-pub use casing::Pretended;
+pub use casing::WindowFrame;
 pub(crate) use edit::display::Facts;
 pub use edit::keys as edit_actions;
 pub(crate) use edit::messages::Hints;
@@ -107,7 +107,7 @@ pub struct Recto {
     rail: rail::Rail,
     casing: casing::Casing,
     shape: Option<WindowShape>,
-    pretended_frame: Option<Pretended>,
+    pretended_frame: Option<WindowFrame>,
     moves_window_from: Option<gpui::Point<Pixels>>,
     held_tab: Option<ordering::HeldTab>,
     tabs_left: f32,

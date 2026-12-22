@@ -6,9 +6,9 @@ use crate::icons::{Icon, Stamp};
 use crate::motion::mix;
 use crate::theme::{Palette, faded, laid_over};
 use gpui::{
-    AnyElement, App, Bounds, BoxShadow, Context, Corners, CursorStyle, Decorations, MouseButton,
-    MouseDownEvent, MouseMoveEvent, Pixels, Point, ResizeEdge, Window, WindowButton,
-    WindowButtonLayout, WindowControlArea, fill, point, prelude::*, px,
+    AnyElement, App, Bounds, BoxShadow, Context, Corners, CursorStyle, Decorations, Div,
+    MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, ResizeEdge, Stateful, Tiling,
+    Window, WindowButton, WindowButtonLayout, WindowControlArea, fill, point, prelude::*, px,
 };
 
 const SHADOW_ROOM: f32 = 16.0;
@@ -20,10 +20,39 @@ const INNER_GRIP: f32 = 3.0;
 const MOVES_FROM: f32 = 3.0;
 const ROOM_FOR_LIGHTS: f32 = 74.0;
 const BELOW_LIGHTS: f32 = 30.0;
-const IS_MAC: bool = cfg!(target_os = "macos");
-const IS_WINDOWS: bool = cfg!(windows);
 
-pub type Pretended = (Decorations, Option<WindowButtonLayout>);
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum WindowFrame {
+    Desktop(Decorations, Option<WindowButtonLayout>),
+    Mac,
+    Windows,
+}
+
+impl From<(Decorations, Option<WindowButtonLayout>)> for WindowFrame {
+    fn from((decorations, buttons): (Decorations, Option<WindowButtonLayout>)) -> Self {
+        Self::Desktop(decorations, buttons)
+    }
+}
+
+impl WindowFrame {
+    fn of_this_system(window: &Window, cx: &App) -> Self {
+        if cfg!(target_os = "macos") {
+            Self::Mac
+        } else if cfg!(windows) {
+            Self::Windows
+        } else {
+            Self::Desktop(window.window_decorations(), cx.button_layout())
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Host {
+    #[default]
+    Desktop,
+    Mac,
+    Windows,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(super) struct Casing {
@@ -38,37 +67,40 @@ pub(super) struct Casing {
     pub last_buttons: [Option<WindowButton>; 3],
     pub can_be_moved: bool,
     can_be_resized: bool,
+    host: Host,
 }
 
 impl Casing {
-    pub fn find(window: &Window, pretended: Option<Pretended>, cx: &App) -> Self {
+    pub fn find(window: &Window, pretended: Option<WindowFrame>, cx: &App) -> Self {
         if window.is_fullscreen() || crate::launch::own_frame() == Some(false) {
             return Self::default();
         }
-        if IS_MAC {
-            return Self {
+        match pretended.unwrap_or_else(|| WindowFrame::of_this_system(window, cx)) {
+            WindowFrame::Mac => Self {
                 lead: ROOM_FOR_LIGHTS,
                 below_lights: BELOW_LIGHTS,
                 can_be_moved: true,
+                host: Host::Mac,
                 ..Self::default()
-            };
-        }
-        if IS_WINDOWS {
-            return Self {
+            },
+            WindowFrame::Windows => Self {
                 last_buttons: [
                     Some(WindowButton::Minimize),
                     Some(WindowButton::Maximize),
                     Some(WindowButton::Close),
                 ],
                 can_be_moved: true,
+                host: Host::Windows,
                 ..Self::default()
-            };
+            },
+            WindowFrame::Desktop(Decorations::Client { tiling }, layout) => {
+                Self::around(window, tiling, layout)
+            }
+            WindowFrame::Desktop(Decorations::Server, _) => Self::default(),
         }
-        let (decorations, layout) =
-            pretended.unwrap_or_else(|| (window.window_decorations(), cx.button_layout()));
-        let Decorations::Client { tiling } = decorations else {
-            return Self::default();
-        };
+    }
+
+    fn around(window: &Window, tiling: Tiling, layout: Option<WindowButtonLayout>) -> Self {
         let is_maximized = window.is_maximized();
         let room = |is_tiled: bool| {
             if is_tiled || is_maximized {
@@ -116,7 +148,12 @@ impl Casing {
             last_buttons: layout.map_or([None; 3], |layout| usable(layout.right)),
             can_be_moved: true,
             can_be_resized: !is_maximized && window.is_resizable(),
+            host: Host::Desktop,
         }
+    }
+
+    pub fn leaves_the_mouse_to_the_system(&self) -> bool {
+        self.host == Host::Windows
     }
 
     pub fn is_floating(&self) -> bool {
@@ -194,8 +231,12 @@ impl Casing {
 }
 
 impl Recto {
-    pub fn pretend_decorations(&mut self, pretended: Pretended, cx: &mut Context<Self>) {
-        self.pretended_frame = Some(pretended);
+    pub fn pretend_decorations(
+        &mut self,
+        pretended: impl Into<WindowFrame>,
+        cx: &mut Context<Self>,
+    ) {
+        self.pretended_frame = Some(pretended.into());
         cx.notify();
     }
 
@@ -304,10 +345,18 @@ impl Recto {
             window,
             cx,
         );
-        if IS_WINDOWS {
-            element.window_control_area(area).into_any_element()
+        self.leave_to_the_system(element, area).into_any_element()
+    }
+
+    pub(super) fn leave_to_the_system(
+        &self,
+        element: Stateful<Div>,
+        area: WindowControlArea,
+    ) -> Stateful<Div> {
+        if self.casing.leaves_the_mouse_to_the_system() {
+            element.window_control_area(area)
         } else {
-            element.into_any_element()
+            element
         }
     }
 
@@ -345,13 +394,8 @@ impl Recto {
             .on_mouse_down(MouseButton::Right, |event: &MouseDownEvent, window, _| {
                 window.show_window_menu(event.position);
             });
-        Some(if IS_WINDOWS {
-            strip
-                .window_control_area(WindowControlArea::Drag)
-                .into_any_element()
-        } else {
-            strip.into_any_element()
-        })
+        let strip = self.leave_to_the_system(strip, WindowControlArea::Drag);
+        Some(strip.into_any_element())
     }
 
     pub(super) fn is_on_handle(&self, position: Point<Pixels>) -> bool {
@@ -360,7 +404,7 @@ impl Recto {
     }
 
     pub(super) fn drag_area(&self) -> Option<AnyElement> {
-        (IS_WINDOWS && self.casing.can_be_moved).then(|| {
+        self.casing.leaves_the_mouse_to_the_system().then(|| {
             gpui::div()
                 .id("drag")
                 .absolute()
@@ -380,12 +424,12 @@ impl Recto {
             return;
         }
         self.close_menu(cx);
-        if IS_WINDOWS {
+        if self.casing.leaves_the_mouse_to_the_system() {
             return;
         }
         if event.click_count == 2 {
             self.moves_window_from = None;
-            if IS_MAC {
+            if self.casing.host == Host::Mac {
                 window.titlebar_double_click();
             } else if window.is_resizable() {
                 window.zoom_window();
