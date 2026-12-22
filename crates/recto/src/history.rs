@@ -92,6 +92,12 @@ impl Reading {
                 page: usize::try_from(entry.get("page")?.as_u64()?)
                     .ok()?
                     .checked_sub(1)?,
+                fitted: entry
+                    .get("fitted")
+                    .or(entry.get("page"))
+                    .and_then(Value::as_u64)
+                    .and_then(|page| usize::try_from(page).ok())
+                    .map_or(0, |page| page.saturating_sub(1)),
                 down: number("down").unwrap_or(0.0),
                 across: number("across").unwrap_or(0.5),
                 fit,
@@ -125,6 +131,11 @@ impl Reading {
         ] {
             entry.insert(key.to_owned(), value);
         }
+        if place.fitted == place.page {
+            entry.shift_remove("fitted");
+        } else {
+            entry.insert("fitted".to_owned(), json!(place.fitted + 1));
+        }
     }
 }
 
@@ -156,6 +167,21 @@ fn entry_of<'a>(entries: &'a mut Entries, path: &Path) -> Option<&'a mut Map<Str
 }
 
 impl Change {
+    pub fn replaces(&self, known: &Self) -> bool {
+        match (self, known) {
+            (Self::Clear, known) => !matches!(known, Self::Window(_)),
+            (Self::Window(_), Self::Window(_)) | (Self::Session(_), Self::Session(_)) => true,
+            (Self::Read { path, .. }, Self::Read { path: known, .. }) => path == known,
+            (
+                Self::Forget(path),
+                Self::Opened { path: known, .. }
+                | Self::Read { path: known, .. }
+                | Self::Forget(known),
+            ) => path == known,
+            _ => false,
+        }
+    }
+
     pub fn apply(&self, entries: &mut Entries) {
         match self {
             Self::Opened { path, at } => {
@@ -279,6 +305,7 @@ mod tests {
     fn reading(page: usize) -> Reading {
         Reading {
             place: ReadingPlace {
+                fitted: 2,
                 page,
                 down: 0.25,
                 across: 0.5,

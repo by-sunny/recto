@@ -6,7 +6,8 @@ use crate::motion::{Beat, Spring};
 use std::ops::Range;
 use std::time::Instant;
 
-pub const LOWEST_ZOOM: f64 = 0.1;
+pub const FARTHEST_SHARE: f64 = 1000.0;
+const LOWEST_ZOOM: f64 = 0.1;
 pub const HIGHEST_ZOOM: f64 = 16.0;
 pub const ZOOM_STEP: f64 = 1.2;
 const SCROLL_ROOM: f64 = 40.0;
@@ -46,6 +47,7 @@ pub struct ReadingPlace {
     pub down: f64,
     pub across: f64,
     pub fit: Fit,
+    pub fitted: usize,
     pub zoom: f64,
 }
 
@@ -78,6 +80,7 @@ struct Screens {
 pub struct Viewport {
     frame: Frame,
     fit: Fit,
+    fitted: usize,
     zoom: Spring,
     position: Spot,
     hold: Option<Hold>,
@@ -104,6 +107,7 @@ impl Viewport {
         let mut viewport = Self {
             frame,
             fit,
+            fitted: 0,
             zoom: Spring::with_tolerance(0.0, ZOOM_RESPONSE, ZOOM_TOLERANCE),
             position: Spot::new(0.0, 0.0),
             hold: None,
@@ -126,20 +130,22 @@ impl Viewport {
     pub fn resuming(frame: Frame, place: ReadingPlace, pages: &Arrangement) -> Self {
         let mut viewport = Self::fitting(frame, place.fit, pages);
         let page = place.page.min(pages.last_page());
-        let zoom = viewport
-            .fitting_zoom(page, pages)
-            .unwrap_or(if place.zoom.is_finite() {
-                place.zoom
-            } else {
-                1.0
-            });
+        viewport.fitted = place.fitted.min(pages.last_page());
+        let zoom =
+            viewport
+                .fitting_zoom(viewport.fitted, pages)
+                .unwrap_or(if place.zoom.is_finite() {
+                    place.zoom
+                } else {
+                    1.0
+                });
         viewport.zoom.jump(level(zoom));
         viewport.stack_screens(pages);
         let is_the_same_page = page == place.page;
         let extent = pages.page(page);
         let share = |share: f64, edge: Option<f64>| {
             let share = if share.is_finite() { share } else { 0.0 };
-            share.clamp(-1.0, 2.0) * edge.unwrap_or_default()
+            share.clamp(-FARTHEST_SHARE, FARTHEST_SHARE) * edge.unwrap_or_default()
         };
         let at = if is_the_same_page {
             Spot::new(
@@ -164,13 +170,20 @@ impl Viewport {
         let hold = self.held_top(pages);
         let page = hold.anchor.page;
         let extent = pages.page(page);
-        let share =
-            |at: f64, edge: Option<f64>| (at / edge.unwrap_or(1.0).max(1.0)).clamp(-1.0, 2.0);
+        let share = |at: f64, edge: Option<f64>| {
+            (at / edge.unwrap_or(1.0).max(1.0)).clamp(-FARTHEST_SHARE, FARTHEST_SHARE)
+        };
+        let fits_one_page = match self.fit {
+            Fit::Page => true,
+            Fit::Automatic => pages.layout() == PageLayout::Single,
+            Fit::Width | Fit::Free => false,
+        };
         ReadingPlace {
             page,
             down: share(hold.anchor.at.y, extent.map(|extent| extent.height)),
             across: share(hold.anchor.at.x, extent.map(|extent| extent.width)),
             fit: self.fit,
+            fitted: if fits_one_page { self.fitted } else { page },
             zoom: self.target_zoom(),
         }
     }
@@ -502,12 +515,11 @@ impl Viewport {
         let hold = self.held_top(pages);
         let was_at_top = self.position.y <= 0.0;
         let zoom_before = self.zoom();
-        let page = self.current_page(pages);
         if let Some(hold) = &mut self.hold {
             hold.view.x += (frame.width - self.frame.width) / 2.0;
         }
         self.frame = frame;
-        if let Some(zoom) = self.fitting_zoom(page, pages) {
+        if let Some(zoom) = self.fitting_zoom(self.fitted, pages) {
             if self.zoom.is_moving() {
                 self.zoom.aim(level(zoom));
             } else {
@@ -519,7 +531,10 @@ impl Viewport {
         let view = Spot::new(frame.width / 2.0, frame.top);
         self.restore(Hold { view, ..hold }, pages);
         match glide {
-            Some(glide) => self.carry_on(glide, self.zoom() / zoom_before, pages),
+            Some(glide) if self.screens.is_none() => {
+                self.carry_on(glide, self.zoom() / zoom_before, pages);
+            }
+            Some(_) => {}
             None if was_at_top => self.position.y = 0.0,
             None => {}
         }
@@ -529,9 +544,6 @@ impl Viewport {
     }
 
     fn carry_on(&mut self, mut glide: Glide, stretch: f64, pages: &Arrangement) {
-        if self.screens.is_some() {
-            return;
-        }
         glide.across.stretch(stretch as f32);
         glide.down.stretch(stretch as f32);
         let across = self.position.x + f64::from(glide.across.value());
@@ -550,6 +562,7 @@ impl Viewport {
         let share = depth / from.page(page).map_or(1.0, |extent| extent.height);
         self.stop();
         self.hold = None;
+        self.fitted = page;
         let zoom = self
             .fitting_zoom(page, to)
             .unwrap_or_else(|| self.target_zoom());
@@ -660,6 +673,7 @@ impl Viewport {
         self.stop();
         self.fit = fit;
         let page = self.current_page(pages);
+        self.fitted = page;
         if fit == Fit::Page {
             let width = pages.page(page).map_or(0.0, |extent| extent.width);
             self.hold = Some(Hold {
@@ -690,9 +704,53 @@ impl Viewport {
 
     fn release_zoom(&mut self, pages: &Arrangement) {
         self.hold = None;
-        if self.zoom.is_moving() {
+        if self.zoom.is_moving() && self.fit == Fit::Free {
             self.zoom.jump(self.zoom.value());
             self.stack_screens(pages);
+        }
+    }
+
+    fn finish_zoom(&mut self, pages: &Arrangement) {
+        self.release_zoom(pages);
+        if self.zoom.is_moving() {
+            self.zoom.jump(self.zoom.target());
+            self.stack_screens(pages);
+        }
+    }
+
+    fn zoom_a_step(&mut self, beat: Beat, pages: &Arrangement) -> bool {
+        if !self.zoom.is_moving() {
+            return self.zoom.advance(beat);
+        }
+        let hold = self.hold.unwrap_or_else(|| self.held_top(pages));
+        let before = self.zoom();
+        let landing = self.landing(pages);
+        self.zoom.advance(beat);
+        self.stack_screens(pages);
+        let glide = self.glide.take();
+        self.restore(hold, pages);
+        match (glide, landing) {
+            (Some(glide), Some((page, below))) => self.land_on(page, below, glide),
+            (Some(glide), None) => self.carry_on(glide, self.zoom() / before, pages),
+            (None, _) => {}
+        }
+        if !self.zoom.is_moving() {
+            self.hold = None;
+        }
+        true
+    }
+
+    fn landing(&self, pages: &Arrangement) -> Option<(usize, f64)> {
+        let goal = self.glide.as_ref()?.goal.y;
+        let page = self.page_near(goal + AT_THE_EDGE, pages);
+        Some((page, goal - self.resting_range(page)?.start))
+    }
+
+    fn land_on(&mut self, page: usize, below: f64, mut glide: Glide) {
+        if let Some(rest) = self.resting_range(page) {
+            glide.goal.y = (rest.start + below).min(rest.end.max(rest.start));
+            glide.goal.x = self.position.x + f64::from(glide.across.value());
+            self.glide = Some(glide);
         }
     }
 
@@ -798,11 +856,12 @@ impl Viewport {
     }
 
     pub fn scroll_on_page(&mut self, page: usize, goal: Spot, pages: &Arrangement) {
+        let grown = self.zoom() / self.target_zoom();
         self.release_zoom(pages);
         self.momentum.stop();
         let down = self
             .resting_range(page)
-            .map_or(goal.y, |rest| goal.y.clamp(rest.start, rest.end));
+            .map_or(goal.y * grown, |rest| goal.y.clamp(rest.start, rest.end));
         self.glide_to(Spot::new(goal.x, down), GLIDE_RESPONSE, pages);
     }
 
@@ -831,13 +890,14 @@ impl Viewport {
 
     pub fn jump_to(&mut self, goal: Spot, pages: &Arrangement) {
         self.stop();
-        self.release_zoom(pages);
+        self.finish_zoom(pages);
         self.position = self.within(goal, pages);
     }
 
     pub fn show_page(&mut self, page: usize, pages: &Arrangement) {
         self.stop();
         self.hold = None;
+        self.fitted = page;
         if let Some(zoom) = self.fitting_zoom(page, pages) {
             self.zoom.jump(level(zoom));
             self.stack_screens(pages);
@@ -872,16 +932,7 @@ impl Viewport {
 
     pub fn advance(&mut self, beat: Beat, now: Instant, pages: &Arrangement) -> bool {
         let mut moved = self.drifts.advance(beat);
-        if self.zoom.advance(beat) {
-            moved = true;
-            self.stack_screens(pages);
-            if let Some(hold) = self.hold {
-                self.restore(hold, pages);
-            }
-            if !self.zoom.is_moving() {
-                self.hold = None;
-            }
-        }
+        moved |= self.zoom_a_step(beat, pages);
         if let Some(mut glide) = self.glide.take() {
             moved = true;
             glide.across.advance(beat);
@@ -1243,6 +1294,7 @@ mod tests {
         let pages = book(3);
         for value in [f64::NAN, f64::INFINITY, -1e300, 1e300] {
             let place = ReadingPlace {
+                fitted: 0,
                 page: usize::MAX,
                 down: value,
                 across: value,
@@ -1267,6 +1319,79 @@ mod tests {
             assert!((origin.y - 76.0).abs() < 0.5, "{layout:?} {origin:?}");
             let bottom = origin.y + 842.0 * 4.0 / 3.0 * viewport.zoom();
             assert!(bottom <= 724.5, "{layout:?} {bottom}");
+        }
+    }
+
+    fn mixed_book() -> Arrangement {
+        let sizes = (0..12).map(|page| PageSize {
+            width: 300.0 + 90.0 * (page % 5) as f32,
+            height: 250.0 + 210.0 * (page % 4) as f32,
+        });
+        Arrangement::new(sizes.collect(), PageLayout::Continuous, Turns::None)
+    }
+
+    #[test]
+    fn a_fit_is_finished_when_somebody_scrolls_on() {
+        for layout in PageLayout::ALL {
+            let pages = book_in(9, layout);
+            let mut viewport = Viewport::new(wide(), &pages);
+            viewport.zoom_to(1.6, None, &pages);
+            settle(&mut viewport, &pages);
+            viewport.show_page(3, &pages);
+            viewport.fit_to(Fit::Page, &pages);
+            let goal = viewport.target_zoom();
+            play(&mut viewport, &pages, 5);
+            let (mut before, zoom) = (viewport.page_origin(3, &pages).y, viewport.zoom());
+            viewport.roll_by(Spot::new(0.0, 40.0), &pages);
+            assert_eq!(viewport.zoom(), zoom);
+            let now = Instant::now();
+            for _ in 0..80 {
+                viewport.advance(FRAME, now, &pages);
+                let place = viewport.page_origin(3, &pages).y;
+                assert!((place - before).abs() < 60.0, "{layout:?} {place} {before}");
+                before = place;
+            }
+            settle(&mut viewport, &pages);
+            assert_eq!(viewport.fit(), Fit::Page);
+            assert!((viewport.zoom() - goal).abs() < 1e-3, "{layout:?}");
+        }
+    }
+
+    #[test]
+    fn a_page_that_is_called_during_a_fit_is_reached() {
+        for layout in PageLayout::ALL {
+            let pages = book_in(9, layout);
+            let mut viewport = Viewport::new(wide(), &pages);
+            viewport.zoom_to(1.6, None, &pages);
+            settle(&mut viewport, &pages);
+            viewport.fit_to(Fit::Width, &pages);
+            play(&mut viewport, &pages, 5);
+            let goal = viewport.page_position(6, &pages);
+            viewport.scroll_on_page(6, goal, &pages);
+            settle(&mut viewport, &pages);
+            let top = viewport.page_origin(6, &pages).y;
+            assert!((top - 76.0).abs() < 1.5, "{layout:?} {top}");
+        }
+    }
+
+    #[test]
+    fn mixed_pages_are_found_again_exactly() {
+        let single = mixed_book();
+        for layout in PageLayout::ALL {
+            let pages = single.rearranged(layout, Turns::None);
+            for fit in [Fit::Automatic, Fit::Width, Fit::Page, Fit::Free] {
+                let mut viewport = Viewport::new(wide(), &pages);
+                viewport.show_page(2, &pages);
+                viewport.fit_to(fit, &pages);
+                settle(&mut viewport, &pages);
+                viewport.scroll_to(Spot::new(0.0, viewport.limits(&pages).y * 0.6), &pages);
+                settle(&mut viewport, &pages);
+                let place = viewport.reading_place(&pages);
+                let again = Viewport::resuming(wide(), place, &pages);
+                assert!((again.zoom() - viewport.zoom()).abs() < 1e-3);
+                let way = again.position().y - viewport.position().y;
+                assert!(way.abs() < 1.0, "{layout:?} {fit:?} {way}");
+            }
         }
     }
 }
