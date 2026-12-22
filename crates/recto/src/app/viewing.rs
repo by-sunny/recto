@@ -3,6 +3,10 @@ use crate::arrangement::PageLayout;
 use crate::viewport::Fit;
 use crate::whirl::Whirl;
 use gpui::{Context, Task, Window};
+use std::time::Duration;
+
+const MOST_WAITS: usize = 40;
+const BETWEEN_LOOKS: Duration = Duration::from_millis(8);
 
 pub(super) struct WaitingTurns {
     turns: Vec<bool>,
@@ -43,7 +47,7 @@ impl Recto {
         cx.notify();
     }
 
-    pub fn turn_view(&mut self, to_the_right: bool, window: &Window, cx: &mut Context<Self>) {
+    pub fn turn_view(&mut self, to_the_right: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_presenting() {
             return;
         }
@@ -58,27 +62,38 @@ impl Recto {
             .current_tab()
             .and_then(super::Tab::reader)
             .is_some_and(|reader| reader.whirl.is_some());
-        let unturned = if self.still || is_whirling {
-            None
-        } else {
-            self.pages_to_turn(window)
-        };
-        let Some(unturned) = unturned else {
+        self.leave_document(window, cx);
+        if self.still || is_whirling {
             self.turn_now(to_the_right, None, cx);
             return;
-        };
-        let flattening = cx
-            .background_executor()
-            .spawn(async move { unturned.flattened() });
+        }
         let tab = self.current;
-        let task = cx.spawn(async move |app, cx| {
-            let whirl = flattening.await;
+        let task = cx.spawn_in(window, async move |app, cx| {
+            for _ in 0..MOST_WAITS {
+                let is_settled = app.read_with(cx, |app, _| app.is_settled_on_pages());
+                if is_settled.unwrap_or(true) {
+                    break;
+                }
+                cx.background_executor().timer(BETWEEN_LOOKS).await;
+            }
+            let unturned = app
+                .update_in(cx, |app, window, _| app.pages_to_turn(window))
+                .ok()
+                .flatten();
+            let mut whirl = match unturned {
+                Some(unturned) => {
+                    let flattening = cx
+                        .background_executor()
+                        .spawn(async move { unturned.flattened() });
+                    Some(flattening.await)
+                }
+                None => None,
+            };
             let _ = app.update(cx, |app, cx| {
                 let turns = app.turning.take().map(|waiting| waiting.turns);
                 if app.current != tab {
                     return;
                 }
-                let mut whirl = Some(whirl);
                 for to_the_right in turns.unwrap_or_default() {
                     app.turn_now(to_the_right, whirl.take(), cx);
                 }

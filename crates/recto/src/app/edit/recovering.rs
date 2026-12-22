@@ -62,6 +62,22 @@ impl Storing {
 }
 
 impl Reader {
+    fn storing_in(&mut self, folder: PathBuf, state: &Sheltered) -> Option<Storing> {
+        let on_disk = match &self.watch.content {
+            Content::Saved(print) => Some(*print),
+            Content::Opened => self.rescued_print,
+        };
+        let work = self.edits.as_mut()?.work_in_progress(state.draft.clone());
+        Some(Storing {
+            folder,
+            path: self.path.clone(),
+            password: self.password.clone(),
+            on_disk,
+            document: self.document.clone(),
+            work,
+        })
+    }
+
     pub(super) fn leave_shelter(&mut self) -> Option<Shelter> {
         self.sheltered = None;
         self.shelter.take()
@@ -164,20 +180,9 @@ impl Recto {
             if reader.sheltered.as_ref() == Some(&state) {
                 continue;
             }
-            let Some(edits) = &mut reader.edits else {
+            let storing = reader.storing_in(folder.clone(), &state);
+            let Some(storing) = storing else {
                 continue;
-            };
-            let on_disk = match &reader.watch.content {
-                Content::Saved(print) => Some(*print),
-                Content::Opened => reader.rescued_print,
-            };
-            let storing = Storing {
-                folder: folder.clone(),
-                path: reader.path.clone(),
-                password: reader.password.clone(),
-                on_disk,
-                document: reader.document.clone(),
-                work: edits.work_in_progress(state.draft.clone()),
             };
             let shelter = reader.shelter.take();
             reader.is_sheltering = true;
@@ -191,6 +196,31 @@ impl Recto {
                 });
             })
             .detach();
+        }
+    }
+
+    pub(in crate::app) fn keep_unsaved_now(&mut self, cx: &Context<Self>) {
+        let Some(folder) = self.desk.safety.folder.clone() else {
+            return;
+        };
+        if self.desk.safety.leaves {
+            return;
+        }
+        let ids: Vec<TabId> = self.tabs.iter().map(|tab| tab.id).collect();
+        for id in ids {
+            let Some(state) = self.state_to_shelter(id, cx) else {
+                continue;
+            };
+            let Some(reader) = self.reader_of(id) else {
+                continue;
+            };
+            if reader.is_sheltering || reader.sheltered.as_ref() == Some(&state) {
+                continue;
+            }
+            if let Some(storing) = reader.storing_in(folder.clone(), &state) {
+                let (shelter, _) = storing.run(reader.shelter.take());
+                reader.shelter = shelter;
+            }
         }
     }
 

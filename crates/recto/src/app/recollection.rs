@@ -102,6 +102,7 @@ impl Recto {
     }
 
     pub(super) fn quitting(&mut self, cx: &mut Context<Self>) -> std::future::Ready<()> {
+        self.keep_unsaved_now(cx);
         self.note_reading(cx);
         self.note_shape(cx);
         cx.global_mut::<Memory>().write_now();

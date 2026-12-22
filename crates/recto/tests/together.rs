@@ -584,3 +584,44 @@ fn a_file_changed_elsewhere_keeps_layout_and_rotation(cx: &mut TestAppContext) {
     mark_words(&mut stage, 0);
     assert_eq!(stage.read(|recto| recto.annotations().len()), 1);
 }
+
+#[gpui::test]
+fn an_end_from_outside_keeps_the_last_change(cx: &mut TestAppContext) {
+    let folder = std::env::temp_dir().join(format!("recto-logout-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    let path = Sample::of_pages(1).file("Logout.pdf");
+    let mut stage = open_file(cx, &path);
+    let kept = folder.clone();
+    stage.change(|recto, _, _| recto.keep_recovery_copies_in(kept));
+    let (from, to) = (
+        on(&mut stage, 0, 68.0, 136.0),
+        on(&mut stage, 0, 262.0, 136.0),
+    );
+    stage.drag(from, to);
+    stage.settle();
+    stage.click(Control::MarkWith(Shade::Yellow));
+    stage.frame();
+    assert!(!folder.exists());
+    stage.cx.cx.quit();
+    assert_eq!(std::fs::read_dir(&folder).expect("the folder").count(), 1);
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[gpui::test]
+fn a_picked_drawing_turns_with_its_page(cx: &mut TestAppContext) {
+    let path = Sample::of_pages(2).file("Turning.pdf");
+    let mut stage = open_file(cx, &path);
+    use_tool(&mut stage, Tool::Draw);
+    drag_on(&mut stage, 0, (120.0, 300.0), (260.0, 360.0));
+    use_tool(&mut stage, Tool::Text);
+    click_on(&mut stage, 0, 190.0, 330.0);
+    assert!(stage.read(|recto| recto.picked_annotation().is_some()));
+    stage.keys("secondary-r");
+    stage.keys("secondary-r");
+    assert!(stage.read(|recto| recto.picked_annotation().is_none()));
+    stage.settle();
+    assert_eq!(stage.read(|recto| recto.quarter_turns()), Some(2));
+    assert!(stage.read(|recto| recto.is_settled_on_pages()));
+    click_on(&mut stage, 0, 190.0, 330.0);
+    assert!(stage.read(|recto| recto.picked_annotation().is_some()));
+}
