@@ -95,7 +95,7 @@ pub struct Recto {
     panel: panel::Panel,
     rail: rail::Rail,
     casing: casing::Casing,
-    pretended_frame: Option<casing::Pretended>,
+    pretended_frame: Option<Pretended>,
     moves_window_from: Option<gpui::Point<Pixels>>,
     held_tab: Option<ordering::HeldTab>,
     tabs_left: f32,

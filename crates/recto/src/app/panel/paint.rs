@@ -34,6 +34,17 @@ const GLASS_KNOB: f32 = 18.0;
 const TRACK_HEIGHT: f32 = 4.0;
 const NAME_HEIGHT: f32 = 26.0;
 const BACK_BUTTON: f32 = 28.0;
+const THUMB_WIDTH: f32 = 4.0;
+const THUMB_SHORTEST: f32 = 30.0;
+const THUMB_END: f32 = 12.0;
+
+#[derive(Clone, Copy)]
+struct Easel {
+    palette: Palette,
+    live: bool,
+    is_menu: bool,
+    fact_column: f32,
+}
 
 fn hairline(window: &Window) -> Pixels {
     px(1.0 / window.scale_factor())
@@ -84,14 +95,14 @@ impl Recto {
             leaving.stretch_to(bounds.width);
             let opacity = content * unit(1.0 - slide / GONE_AT);
             let at = -shift * slide;
-            sheets.push(self.sheet(&leaving, at, opacity, false, scene, window, cx));
+            sheets.push(self.sheet(&leaving, (at, opacity), false, scene, window, cx));
         }
         if let Some(mut sheet) = self.panel.sheet.clone() {
             sheet.stretch_to(bounds.width);
             sheet.scrolled = self.panel.scroller.position() as f32;
             let opacity = content * unit((slide - SHOWS_FROM) / (1.0 - SHOWS_FROM) * 1.25);
             let at = shift * (1.0 - slide);
-            sheets.push(self.sheet(&sheet, at, opacity, live, scene, window, cx));
+            sheets.push(self.sheet(&sheet, (at, opacity), live, scene, window, cx));
         }
         let opacity = unit(show * 2.2);
         let radius = RADIUS.min(bounds.width / 2.0).min(bounds.height / 2.0);
@@ -188,12 +199,10 @@ impl Recto {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn sheet(
         &mut self,
         sheet: &Sheet,
-        x: f32,
-        opacity: f32,
+        (x, opacity): (f32, f32),
         live: bool,
         scene: &Scene,
         window: &mut Window,
@@ -203,6 +212,13 @@ impl Recto {
         let height = self.panel.bounds().height.max(1.0);
         let header = if sheet.title.is_some() { HEADER } else { 0.0 };
         let view = (height - header).max(0.0);
+        let (whole, scrolled) = (sheet.height, sheet.scrolled);
+        let easel = Easel {
+            palette,
+            live,
+            is_menu: sheet.page.is_menu(),
+            fact_column: sheet.fact_column,
+        };
         let mut rows = Vec::new();
         for (index, (item, rect)) in sheet.items.iter().zip(&sheet.places).enumerate() {
             let y = rect.y - header - sheet.scrolled;
@@ -210,7 +226,7 @@ impl Recto {
                 continue;
             }
             let rect = Rect { y, ..*rect };
-            rows.push(self.item(index, item, rect, sheet, live, palette, window, cx));
+            rows.push(self.item(index, item, rect, &easel, window, cx));
         }
         let title = sheet
             .title
@@ -224,6 +240,23 @@ impl Recto {
                     .children(rows),
             )
             .children(title)
+            .child(drawing(move |bounds, window, _| {
+                let hidden = whole - height;
+                if hidden < 1.0 {
+                    return;
+                }
+                let track = height - header - THUMB_END;
+                let thumb = (track * height / whole).max(THUMB_SHORTEST);
+                let at = header + (track - thumb) * unit(scrolled / hidden);
+                let mark = Bounds {
+                    origin: bounds.origin
+                        + point(bounds.size.width - px(THUMB_WIDTH + 3.0), px(at)),
+                    size: size(px(THUMB_WIDTH), px(thumb)),
+                };
+                window.paint_quad(
+                    fill(mark, faded(palette.ink, 0.26)).corner_radii(px(THUMB_WIDTH / 2.0)),
+                );
+            }))
             .into_any_element()
     }
 
@@ -280,20 +313,22 @@ impl Recto {
             .into_any_element()
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn item(
         &mut self,
         index: usize,
         item: &Item,
         rect: Rect,
-        sheet: &Sheet,
-        live: bool,
-        palette: Palette,
+        easel: &Easel,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let Easel {
+            palette,
+            live,
+            is_menu,
+            fact_column,
+        } = *easel;
         let is_chosen = live && item.is_choosable() && self.panel.chosen == Some(index);
-        let is_menu = sheet.page.is_menu();
         let by_keyboard = self.panel.by_keyboard;
         let element = place(rect)
             .id(("entry", index))
@@ -323,6 +358,7 @@ impl Recto {
             (palette.ink, palette.second)
         };
         let element = match &item.kind {
+            Kind::Space(_) => element,
             Kind::Rule => element.child(drawing(move |bounds, window, _| {
                 let line = Bounds {
                     origin: point(bounds.left() + px(INSET), bounds.center().y),
@@ -402,13 +438,7 @@ impl Recto {
                     paint_knob(point(track.left() + px(x), middle), KNOB, &palette, window);
                 }))
             }
-            Kind::Segments {
-                label,
-                options,
-                chosen,
-            } => self.segments(
-                index, element, label, options, *chosen, rect, live, palette, window, cx,
-            ),
+            Kind::Segments { .. } => self.segments((index, item), element, rect, easel, window, cx),
             Kind::Slider {
                 label,
                 from,
@@ -483,7 +513,7 @@ impl Recto {
                     .iter()
                     .map(|line| Lettering::shape(line.clone(), FACE, window))
                     .collect();
-                let column = sheet.fact_column;
+                let column = fact_column;
                 element.child(drawing(move |bounds, window, _| {
                     let left = bounds.left() + px(INSET);
                     let mut middle = bounds.top() + px(FACT_LINE / 2.0);
@@ -583,7 +613,9 @@ impl Recto {
             Kind::Fact { lines, .. } => element.role(Role::Label).aria_value(lines.join(" ")),
             Kind::Keys { keys, .. } => element.role(Role::Label).aria_value(keys.clone()),
             Kind::Heading(_) => element.role(Role::Heading),
-            Kind::Row { .. } | Kind::Text { .. } | Kind::Rule => element.role(Role::Label),
+            Kind::Row { .. } | Kind::Text { .. } | Kind::Rule | Kind::Space(_) => {
+                element.role(Role::Label)
+            }
         };
         if !item.is_choosable() {
             return element.into_any_element();
@@ -624,20 +656,25 @@ impl Recto {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn segments(
         &mut self,
-        index: usize,
+        (index, item): (usize, &Item),
         element: Stateful<Div>,
-        label: &gpui::SharedString,
-        options: &[(gpui::SharedString, super::items::Act)],
-        chosen: usize,
         rect: Rect,
-        live: bool,
-        palette: Palette,
+        easel: &Easel,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let Easel { palette, live, .. } = *easel;
+        let Kind::Segments {
+            label,
+            options,
+            chosen,
+        } = &item.kind
+        else {
+            return element;
+        };
+        let chosen = *chosen;
         let label = Lettering::shape(label.clone(), FACE, window);
         let widths: Vec<f32> = options
             .iter()

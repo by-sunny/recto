@@ -36,4 +36,4 @@ pub mod theme;
 
 pub use app::{Page, Pretended, Recto, SideView, prepare};
 pub use controls::Control;
-pub use launch::{launch, remember_in};
+pub use launch::{launch, remember_in, remembered_session};

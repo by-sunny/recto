@@ -490,7 +490,7 @@ impl Recto {
             Slot::ZoomValue => self.zoom_value(area, share, palette, window),
             Slot::PageNumber => self.page_number(area, share, live, palette, window, cx),
             Slot::Window(button) => {
-                self.window_slot(button, placed, x, middle, palette, window, cx)
+                self.window_slot(button, placed, (x, middle), palette, window, cx)
             }
             Slot::Tool(tool) => self.tool_button(
                 tool,

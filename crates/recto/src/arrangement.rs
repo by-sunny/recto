@@ -117,11 +117,11 @@ impl Arrangement {
                 height += GAP;
             }
             let mut tallest = 0.0_f64;
-            for page in next..end {
-                tallest = tallest.max(pages[page].height);
+            for (page, extent) in pages.iter().enumerate().take(end).skip(next) {
+                tallest = tallest.max(extent.height);
                 width = width.max(match layout.side_of(page) {
-                    Side::Middle => pages[page].width,
-                    Side::Left | Side::Right => pages[page].width * 2.0 + BETWEEN_PAIR,
+                    Side::Middle => extent.width,
+                    Side::Left | Side::Right => extent.width * 2.0 + BETWEEN_PAIR,
                 });
             }
             rows.push(Row {

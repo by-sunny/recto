@@ -84,6 +84,10 @@ pub fn remember_in(folder: &Path, cx: &mut App) {
     shelves.put_to_use(&settings, memory, cx);
 }
 
+pub fn remembered_session(folder: &Path) -> Session {
+    History::read(&Shelf::new(folder, "history").read()).session
+}
+
 pub fn visit_from(arguments: impl IntoIterator<Item = PathBuf>) -> Visit {
     let mut visit = Visit::default();
     for argument in arguments {

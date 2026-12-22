@@ -112,10 +112,6 @@ impl Ink {
         Self { opacity, ..self }
     }
 
-    pub fn scaled(self, scale: f32) -> Self {
-        Self { scale, ..self }
-    }
-
     pub fn fading(self, ends_at: f32, length: f32) -> Self {
         Self {
             fade: Some(Fade { ends_at, length }),

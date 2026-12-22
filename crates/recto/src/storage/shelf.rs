@@ -29,10 +29,6 @@ impl Shelf {
         }
     }
 
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
     pub fn read(&self) -> Entries {
         match self.contents() {
             Ok(Contents::Whole(entries)) => entries,
@@ -174,7 +170,7 @@ pub mod tests {
     #[test]
     fn keeps_what_it_does_not_know() {
         let shelf = Shelf::new(&empty_folder(), "settings");
-        fs::write(shelf.path(), r#"{"future":{"a":[1,2]},"glass":0.5}"#).expect("a file");
+        fs::write(&shelf.path, r#"{"future":{"a":[1,2]},"glass":0.5}"#).expect("a file");
         put(&shelf, "glass", 0.25);
         let entries = shelf.read();
         assert_eq!(entries["future"]["a"][1], 2);
@@ -185,11 +181,11 @@ pub mod tests {
     fn a_damaged_file_is_put_aside_and_not_lost() {
         let shelf = Shelf::new(&empty_folder(), "settings");
         for damage in ["{\"glass\": 0.", "", "[1,2]", "\u{0}\u{0}"] {
-            fs::write(shelf.path(), damage).expect("a file");
+            fs::write(&shelf.path, damage).expect("a file");
             assert!(shelf.read().is_empty());
             put(&shelf, "glass", 0.3);
             assert_eq!(shelf.read()["glass"], 0.3);
-            let aside = shelf.path().with_extension("damaged.json");
+            let aside = shelf.path.with_extension("damaged.json");
             assert_eq!(fs::read_to_string(aside).expect("the old file"), damage);
         }
     }
@@ -226,9 +222,9 @@ pub mod tests {
         let real = folder.join("elsewhere.json");
         fs::write(&real, "{}").expect("a file");
         let shelf = Shelf::new(&folder, "settings");
-        std::os::unix::fs::symlink(&real, shelf.path()).expect("a link");
+        std::os::unix::fs::symlink(&real, &shelf.path).expect("a link");
         put(&shelf, "glass", 0.4);
-        assert!(shelf.path().is_symlink());
+        assert!(shelf.path.is_symlink());
         assert!(fs::read_to_string(real).expect("the file").contains("0.4"));
     }
 

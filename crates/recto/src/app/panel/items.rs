@@ -59,6 +59,7 @@ pub enum Act {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
     Rule,
+    Space(f32),
     Row {
         label: SharedString,
         hint: SharedString,
@@ -120,6 +121,10 @@ impl Item {
 
     pub fn rule() -> Self {
         Self::new(Kind::Rule, None)
+    }
+
+    pub fn space(height: f32) -> Self {
+        Self::new(Kind::Space(height), None)
     }
 
     pub fn row(label: impl Into<SharedString>, hint: impl Into<SharedString>, act: Act) -> Self {
@@ -262,6 +267,7 @@ impl Item {
     pub fn height(&self) -> f32 {
         match &self.kind {
             Kind::Rule => RULE,
+            Kind::Space(height) => *height,
             Kind::Row { .. }
             | Kind::Switch { .. }
             | Kind::Segments { .. }
@@ -284,7 +290,7 @@ impl Item {
         let width =
             |text: &SharedString, face| Lettering::shape(text.clone(), face, window).width();
         let content = match &self.kind {
-            Kind::Rule | Kind::Fact { .. } => 0.0,
+            Kind::Rule | Kind::Space(_) | Kind::Fact { .. } => 0.0,
             Kind::Row {
                 label,
                 hint,
@@ -330,7 +336,7 @@ impl Item {
             | Kind::Keys { label, .. }
             | Kind::Heading(label) => Some(label.clone()),
             Kind::Text { text, .. } => Some(text.clone()),
-            Kind::Rule => None,
+            Kind::Rule | Kind::Space(_) => None,
         }
     }
 }

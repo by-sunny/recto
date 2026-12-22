@@ -62,14 +62,6 @@ impl Scroller {
         self.glide_to(goal, WHEEL_RESPONSE);
     }
 
-    pub fn is_moving(&self) -> bool {
-        self.glide.is_some() || self.momentum.is_active()
-    }
-
-    pub fn length(&self) -> f64 {
-        self.length
-    }
-
     pub fn scroll_to(&mut self, goal: f64) {
         self.glide_to(goal, GLIDE_RESPONSE);
     }

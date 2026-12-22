@@ -34,7 +34,16 @@ const fn pressing(
     }
 }
 
-const PHASES: [Phase; 11] = [
+const fn scrolling(name: &'static str, frames: usize, scroll: f32) -> Phase {
+    Phase {
+        name,
+        frames,
+        keys: &[],
+        scroll,
+    }
+}
+
+const PHASES: [Phase; 22] = [
     pressing("resting", 60, &[]),
     Phase {
         name: "scrolling down",
@@ -88,6 +97,44 @@ const PHASES: [Phase; 11] = [
         &[(0, "right"), (100, "right"), (200, "left")],
     ),
     pressing("far jump", 200, &[(0, "end"), (100, "home")]),
+    pressing(
+        "layouts change",
+        400,
+        &[
+            (0, "ctrl-6"),
+            (100, "ctrl-5"),
+            (200, "ctrl-7"),
+            (300, "ctrl-6"),
+        ],
+    ),
+    scrolling("scrolling two pages", 600, SCROLLED_PIXELS),
+    pressing("one page", 120, &[(0, "ctrl-5")]),
+    pressing(
+        "single pages turn",
+        300,
+        &[(0, "right"), (80, "right"), (160, "right"), (240, "left")],
+    ),
+    pressing("continuous again", 120, &[(0, "ctrl-4")]),
+    pressing("the view turns", 200, &[(0, "ctrl-r"), (100, "ctrl-r")]),
+    pressing("the view turns on", 120, &[(0, "ctrl-r")]),
+    scrolling("scrolling turned pages", 600, SCROLLED_PIXELS),
+    pressing("the view turns back", 120, &[(0, "ctrl-r")]),
+    pressing(
+        "settings open and close",
+        240,
+        &[(0, "ctrl-,"), (120, "ctrl-,")],
+    ),
+    pressing(
+        "presentation",
+        400,
+        &[
+            (0, "f5"),
+            (160, "pagedown"),
+            (200, "pagedown"),
+            (240, "pageup"),
+            (280, "escape"),
+        ],
+    ),
 ];
 
 struct Run {

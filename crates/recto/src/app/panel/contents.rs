@@ -447,7 +447,7 @@ impl Recto {
         let mut items = vec![
             Item::text("Recto", NAME_FACE, false).centered(),
             Item::text(version, Face::PLAIN, true).centered(),
-            Item::rule(),
+            Item::space(10.0),
         ];
         items.extend(
             wrapped(texts.about_license(), room, Face::PLAIN, 4, window)
@@ -455,6 +455,7 @@ impl Recto {
                 .map(|line| Item::text(line, Face::PLAIN, true).centered()),
         );
         items.extend([
+            Item::space(8.0),
             Item::rule(),
             Item::row(texts.about_components(), "", Act::Show(Page::Components)),
             Item::row(texts.about_source(), "", Act::Visit(REPOSITORY)),
