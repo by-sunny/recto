@@ -1,0 +1,54 @@
+name: Check
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/**"
+      - "Cargo.*"
+      - "clippy.toml"
+      - "rust-toolchain.toml"
+      - ".github/workflows/check.yml"
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: Also check on macOS
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+jobs:
+  test:
+    name: Test on ${{ matrix.system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ${{ fromJSON(inputs.macos && '["ubuntu-24.04", "windows-2025", "macos-15"]' || '["ubuntu-24.04", "windows-2025"]') }}
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Install the PDF checker
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install --yes qpdf
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Check formatting
+        if: runner.os == 'Linux'
+        run: cargo fmt --check
+      - name: Check lints
+        run: cargo clippy --workspace --all-targets --locked -- --deny warnings
+      - name: Run tests
+        run: cargo test --workspace --locked
