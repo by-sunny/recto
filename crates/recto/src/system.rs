@@ -1,5 +1,6 @@
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 mod portal {
+    use crate::keeper::Keeper;
     use ashpd::desktop::settings::{ReducedMotion, Settings};
     use futures_channel::mpsc::{UnboundedSender, unbounded};
     use futures_util::StreamExt;
@@ -17,7 +18,7 @@ mod portal {
             .detach();
         cx.spawn(async move |cx| {
             while let Some(reduced) = inbox.next().await {
-                cx.update(|cx| cx.set_reduce_motion(reduced));
+                cx.update(|cx| Keeper::hear_system_motion(reduced, cx));
             }
         })
         .detach();

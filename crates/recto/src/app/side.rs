@@ -142,6 +142,13 @@ fn thumbs_of(sizes: impl Iterator<Item = PageSize>) -> Vec<Thumb> {
         .collect()
 }
 
+fn thumbs_in(reader: &crate::session::Reader) -> Vec<Thumb> {
+    let turns = reader.pages.turns();
+    let sizes =
+        (0..reader.document.page_count()).filter_map(|page| reader.document.page_size(page));
+    thumbs_of(sizes.map(|size| turns.size(size)))
+}
+
 impl Side {
     pub fn shows(&self, page: usize) -> bool {
         self.view == SideView::Pages && self.shown_pages.contains(&page)
@@ -253,15 +260,23 @@ impl Recto {
             self.side.contents = Contents::default();
             return;
         };
-        let count = reader.document.page_count();
-        let turns = reader.pages.turns();
-        let sizes = (0..count).filter_map(|page| reader.document.page_size(page));
-        self.side.thumbs = thumbs_of(sizes.map(|size| turns.size(size)));
+        self.side.thumbs = thumbs_in(reader);
         self.side.contents = Contents::of(&reader.contents);
         self.side.ring = Marker::default();
         self.side.slab = Marker::default();
         if !self.side.has_contents() {
             self.side.view = SideView::Pages;
+        }
+    }
+
+    pub(super) fn refresh_thumbnails(&mut self) {
+        if let Some(thumbs) = self
+            .current_tab()
+            .and_then(super::Tab::reader)
+            .map(thumbs_in)
+        {
+            self.side.thumbs = thumbs;
+            self.side.ring = Marker::default();
         }
     }
 

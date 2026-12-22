@@ -54,6 +54,8 @@ impl Recto {
                 path: path.to_owned(),
                 title: title_of(path),
                 stage: Stage::Opening,
+                is_protected: false,
+                leaves_trace: true,
             },
         );
         self.activate(id, window, cx);

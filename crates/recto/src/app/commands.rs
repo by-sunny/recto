@@ -1,11 +1,14 @@
+use super::Page;
 use super::Recto;
 use crate::actions::{
-    ActualSize, CloseTab, CopySelection, Escape, Find, FindNext, FindPrevious, FirstPage, FitWidth,
-    FocusNext, FocusPrevious, GoToPage, LastPage, NextPage, NextTab, OpenFile, PreviousPage,
-    PreviousTab, Quit, ReopenTab, ScreenDown, ScreenUp, ScrollDown, ScrollLeft, ScrollRight,
-    ScrollUp, SelectAllText, ToggleControls, ToggleFullScreen, ToggleMarkup, ToggleSidebar, ZoomIn,
-    ZoomOut,
+    ActualSize, CloseTab, CopySelection, Escape, Find, FindNext, FindPrevious, FirstPage, FitPage,
+    FitWidth, FocusNext, FocusPrevious, GoToPage, LastPage, NextPage, NextTab, OpenFile, Present,
+    PreviousPage, PreviousTab, Quit, ReopenTab, ScreenDown, ScreenUp, ScrollDown, ScrollLeft,
+    ScrollRight, ScrollUp, SelectAllText, ShowContinuous, ShowInfo, ShowSettings, ShowShortcuts,
+    ShowSinglePage, ShowTwoPages, ShowTwoPagesWithCover, ToggleControls, ToggleFullScreen,
+    ToggleMarkup, ToggleSidebar, TurnLeft, TurnRight, ZoomIn, ZoomOut,
 };
+use crate::arrangement::PageLayout;
 use crate::chrome::Mode;
 use crate::controls::Control;
 use crate::field::{Field, FieldEvent};
@@ -34,6 +37,37 @@ impl Recto {
             .on_action(cx.listener(|app, _: &ZoomOut, _, cx| app.zoom_by(1.0 / ZOOM_STEP, cx)))
             .on_action(cx.listener(|app, _: &ActualSize, _, cx| app.actual_size(cx)))
             .on_action(cx.listener(|app, _: &FitWidth, _, cx| app.fit_width(cx)))
+            .on_action(cx.listener(|app, _: &FitPage, _, cx| app.fit(Fit::Page, cx)))
+            .on_action(cx.listener(|app, _: &ShowContinuous, _, cx| {
+                app.arrange_pages(PageLayout::Continuous, cx);
+            }))
+            .on_action(cx.listener(|app, _: &ShowSinglePage, _, cx| {
+                app.arrange_pages(PageLayout::Single, cx);
+            }))
+            .on_action(cx.listener(|app, _: &ShowTwoPages, _, cx| {
+                app.arrange_pages(PageLayout::Pairs, cx);
+            }))
+            .on_action(cx.listener(|app, _: &ShowTwoPagesWithCover, _, cx| {
+                app.arrange_pages(PageLayout::PairsWithCover, cx);
+            }))
+            .on_action(
+                cx.listener(|app, _: &TurnLeft, window, cx| app.turn_view(false, window, cx)),
+            )
+            .on_action(
+                cx.listener(|app, _: &TurnRight, window, cx| app.turn_view(true, window, cx)),
+            )
+            .on_action(cx.listener(|app, _: &Present, window, cx| app.present(window, cx)))
+            .on_action(cx.listener(|app, _: &ShowSettings, window, cx| {
+                app.toggle_panel(Page::Settings, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &ShowShortcuts, window, cx| {
+                app.toggle_panel(Page::Shortcuts, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &ShowInfo, window, cx| {
+                if app.has_document() {
+                    app.toggle_panel(Page::Info, window, cx);
+                }
+            }))
             .on_action(cx.listener(|app, _: &NextPage, _, cx| app.turn_pages(1, cx)))
             .on_action(cx.listener(|app, _: &PreviousPage, _, cx| app.turn_pages(-1, cx)))
             .on_action(cx.listener(|app, _: &FirstPage, _, cx| app.go_to_page(0, cx)))
@@ -72,7 +106,7 @@ impl Recto {
 
     pub(super) fn press(&mut self, control: Control, window: &mut Window, cx: &mut Context<Self>) {
         self.stir(cx);
-        if control != Control::More && !matches!(control, Control::Entry(_)) {
+        if !Self::is_panel_control(control) {
             self.close_menu(cx);
         }
         match control {
@@ -98,6 +132,8 @@ impl Recto {
             }
             Control::Undo => self.undo(cx),
             Control::Entry(index) => self.choose_entry(index, window, cx),
+            Control::Segment(index, option) => self.choose_segment(index, option, window, cx),
+            Control::Back => self.step_back(window, cx),
             Control::MarkWith(_) | Control::UnderlineSelection => self.mark_selection(cx),
             Control::CopySelection => self.copy_selection(cx),
             Control::ShowPages => self.show_side(super::SideView::Pages, cx),
@@ -177,9 +213,8 @@ impl Recto {
     }
 
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.menu.is_some() {
-            self.close_menu(cx);
-            self.focus.focus(window, cx);
+        if self.panel.is_open() {
+            self.step_back(window, cx);
         } else if self.close_link(cx) {
             self.focus.focus(window, cx);
         } else if self.controls_hidden {

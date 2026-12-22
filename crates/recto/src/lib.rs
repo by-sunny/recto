@@ -1,9 +1,9 @@
 mod address;
 mod app;
-mod arrangement;
 mod contents;
 mod controls;
 mod drift;
+mod facts;
 mod field;
 mod history;
 mod icons;
@@ -11,6 +11,7 @@ mod keeper;
 mod keys;
 mod launch;
 mod lettering;
+mod licences;
 mod look;
 mod meeting;
 mod memory;
@@ -23,14 +24,16 @@ mod system;
 mod turned;
 mod turns;
 mod viewport;
+mod whirl;
 
 pub mod actions;
+pub mod arrangement;
 pub mod chrome;
 pub mod glass;
 pub mod motion;
 pub mod preferences;
 pub mod theme;
 
-pub use app::{Recto, SideView, prepare};
+pub use app::{Page, Recto, SideView, prepare};
 pub use controls::Control;
 pub use launch::launch;

@@ -23,6 +23,8 @@ pub enum Control {
     Shade(Shade),
     Undo,
     Entry(usize),
+    Segment(usize, usize),
+    Back,
     MarkWith(Shade),
     UnderlineSelection,
     CopySelection,

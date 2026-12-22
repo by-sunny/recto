@@ -127,7 +127,7 @@ impl Recto {
         };
         let share = |on: bool| if on { 1.0 } else { 0.0 };
 
-        let dark = self.preferences.appearance.is_dark(window.appearance());
+        let dark = self.is_dark(window);
         self.chrome.dark.aim(share(dark));
         self.chrome
             .paper
@@ -171,13 +171,15 @@ impl Recto {
         self.chrome.foot.aim(share(
             has_document && !bar && (!self.resting || foot_in_use),
         ));
-        self.chrome.menu.aim(share(self.menu.is_some()));
+        self.settle_panel(room, resized, window, cx);
+        self.chrome.menu.aim(share(self.panel.is_open()));
         self.settle_kit(marking && !bar, room, resized);
         self.settle_notices();
 
         let mut moving = self.chrome.advance(beat);
         moving |= self.controls.advance(beat);
         moving |= self.side.advance(beat);
+        moving |= self.panel.advance(beat, now);
         moving |= self.advance_side(beat, now);
         moving |= self.scroll_while_selecting(beat.seconds);
 
@@ -186,6 +188,12 @@ impl Recto {
             reader.viewport.resize(frame, &reader.pages);
             if reader.viewport.advance(beat, now, &reader.pages) {
                 moving = true;
+            }
+            if let Some(whirl) = &mut reader.whirl {
+                moving = true;
+                if !whirl.advance(beat) {
+                    reader.whirl = None;
+                }
             }
         });
         moving |= self.settle_side(first, window);
@@ -285,7 +293,7 @@ impl Render for Recto {
         let top = self.top(&scene, &backdrop, window, cx);
         let kit = self.kit(&scene, &backdrop, window, cx);
         let foot = self.foot(&scene, &backdrop, window, cx);
-        let menu = self.menu(&scene, &backdrop, window, cx);
+        let panel = self.panel(&scene, &backdrop, window, cx);
         let notices = self.notices(&scene, &backdrop, window, cx);
         let canvas = scene.palette.canvas;
         let drop_frame = self.drop_frame(&scene);
@@ -312,10 +320,10 @@ impl Render for Recto {
             .child(pages)
             .children(side)
             .children(kit)
-            .children(top)
             .children(foot)
             .children(notices)
-            .children(menu)
+            .children(panel)
+            .children(top)
             .children(drop_frame)
     }
 }

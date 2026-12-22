@@ -10,6 +10,7 @@ use crate::theme::{DARK, LIGHT, Palette, blend, faded};
 use crate::turned::Seen;
 use crate::turns::Turns;
 use crate::viewport::Spot;
+use crate::whirl::{Flat, density_for};
 use gpui::{
     AnyElement, Bounds, BoxShadow, Context, Corners, MouseMoveEvent, MouseUpEvent, PathBuilder,
     Pixels, Role, ScrollDelta, TouchPhase, Window, fill, point, prelude::*, px, size,
@@ -50,6 +51,7 @@ pub(super) struct PageSheet {
     slanted: Vec<[gpui::Point<Pixels>; 4]>,
     failure: Option<Failure>,
     complete: bool,
+    whirling: Option<Option<(Bounds<Pixels>, Picture)>>,
 }
 
 fn rgb_of(color: gpui::Rgba) -> Rgb {
@@ -221,8 +223,8 @@ impl Recto {
             let width = PALETTE_WIDTH + 14.0;
             places.push(Rect::new(room.width - width, 0.0, width, room.height));
         }
-        if self.menu.is_some() || self.chrome.menu.value() > 0.0 {
-            places.push(Rect::new(room.width - 240.0, 40.0, 240.0, 300.0));
+        if self.panel.is_open() || self.chrome.menu.value() > 0.0 {
+            places.push(self.panel.goal());
         }
         if self.quick_open
             && let Some(anchor) = self.quick
@@ -265,7 +267,7 @@ impl Recto {
                 evicted.into_iter().chain(turned)
             })
             .collect();
-        for image in evicted {
+        for image in evicted.into_iter().chain(self.whirled.drain(..)) {
             cx.drop_image(image, Some(window));
         }
         let now = cx.background_executor().now();
@@ -367,10 +369,67 @@ impl Recto {
         if waits {
             window.request_animation_frame();
         }
+        self.whirled = sheets
+            .iter()
+            .filter_map(|sheet| Some(sheet.whirling.as_ref()?.as_ref()?.1.clone()))
+            .collect();
         self.turn_missing_pictures(cx);
         self.prepare_text(visible, cx);
         self.fully_drawn = !sheets.is_empty() && sheets.iter().all(|sheet| sheet.complete);
         sheets
+    }
+
+    pub(super) fn flats(&self, window: &Window) -> Vec<Flat> {
+        let Some(reader) = self.current_tab().and_then(Tab::reader) else {
+            return Vec::new();
+        };
+        let placing = Placing {
+            side: self.chrome.side.value(),
+            scale: window.scale_factor(),
+        };
+        let frame = reader.viewport.frame();
+        let view = Bounds {
+            origin: point(px(placing.side), px(0.0)),
+            size: size(px(frame.width as f32), px(frame.height as f32)),
+        };
+        let density = density_for(view);
+        let paper = Palette::between(self.chrome.paper.value()).paper;
+        let shown = reader.viewport.shown_pages(&reader.pages);
+        let (Some(first), Some(last)) = (shown.first(), shown.last()) else {
+            return Vec::new();
+        };
+        let around = first.saturating_sub(1)..=(last + 1).min(reader.pages.last_page());
+        let gathered: Vec<_> = around
+            .filter_map(|page| {
+                let standing = placing.standing(reader, page)?;
+                let seen = reader.renderer.pictures(PageArea {
+                    page,
+                    area: standing.page_area(standing.bounds),
+                    scale: (reader.drawn_zoom * PIXELS_PER_POINT) as f32 * placing.scale,
+                });
+                let pictures: Vec<_> = seen
+                    .placements
+                    .into_iter()
+                    .filter_map(|placement| {
+                        let picture = reader.turned_picture(&placement.image)?;
+                        Some((standing.window_area(placement.area), picture))
+                    })
+                    .collect();
+                Some((page, standing.bounds, pictures))
+            })
+            .collect();
+        std::thread::scope(|scope| {
+            let flattening: Vec<_> = gathered
+                .iter()
+                .map(|(page, bounds, pictures)| {
+                    scope.spawn(move || Flat::of(*page, *bounds, density, paper, pictures))
+                })
+                .collect();
+            flattening
+                .into_iter()
+                .filter_map(|flat| flat.join().ok().flatten())
+                .collect()
+        })
     }
 
     pub(super) fn turn_missing_pictures(&self, cx: &mut Context<Self>) {
@@ -710,6 +769,17 @@ fn page_sheet(
         slanted,
         failure,
         complete: shown.state == PageState::Complete,
+        whirling: reader
+            .whirl
+            .as_ref()
+            .filter(|whirl| whirl.concerns(page))
+            .map(|whirl| {
+                let view = Bounds {
+                    origin: point(px(placing.side), px(0.0)),
+                    size: size(px(frame.width as f32), px(frame.height as f32)),
+                };
+                whirl.picture_of(page, bounds, view)
+            }),
     })
 }
 
@@ -723,6 +793,13 @@ fn paint_page(
     window: &mut Window,
 ) {
     let bounds = sheet.bounds;
+    if let Some(whirling) = &sheet.whirling {
+        if let Some((place, picture)) = whirling {
+            let square = Corners::default();
+            let _ = window.paint_image(*place, *place, square, picture.clone(), 0, false);
+        }
+        return;
+    }
     let hairline = px(1.0 / window.scale_factor());
     let square = Corners::default();
     let edge = (0.5 * window.scale_factor()).min(1.0);

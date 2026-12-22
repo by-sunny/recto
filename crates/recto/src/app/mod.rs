@@ -4,25 +4,29 @@ mod foot;
 mod frame;
 mod kit;
 mod links;
-mod menu;
 mod notices;
 mod pages;
+mod panel;
 mod parts;
 mod reading;
+mod shortcuts;
 mod side;
 mod top;
+mod viewing;
 
 use crate::actions;
 use crate::chrome::{Chrome, Mode, Rect, Shade, TabId, Tool};
 use crate::controls::{Control, Controls};
 use crate::field::{Field, Kind};
 use crate::glass::Pane;
+use crate::keeper::Keeper;
 use crate::lettering::Face;
 use crate::look::Look;
+use crate::memory::Memory;
 use crate::motion::Metronome;
 use crate::patches::Patches;
 use crate::preferences::Preferences;
-use crate::session::{Stage, Tab};
+use crate::session::{Picture, Stage, Tab};
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, Pixels, SharedString, Size, Subscription, Task,
     Window, prelude::*,
@@ -34,6 +38,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+pub use panel::Page;
 pub(crate) use reading::Finding;
 pub use side::SideView;
 
@@ -76,11 +81,13 @@ pub struct Recto {
     metronome: Metronome,
     panes: Panes,
     patches: Rc<RefCell<Patches>>,
+    whirled: Vec<Picture>,
     shows_page_focus: bool,
-    menu: Option<menu::OpenMenu>,
+    panel: panel::Panel,
     search_field: Entity<Field>,
     page_field: Entity<Field>,
     password_field: Entity<Field>,
+    author_field: Entity<Field>,
     editing_page: bool,
     unseen_focus: Option<FocusHandle>,
     foot_hovered: bool,
@@ -120,24 +127,24 @@ impl Recto {
                 .centered()
         });
         let password_field = cx.new(|cx| Field::new(Kind::Secret, cx));
-        search_field.update(cx, |field, _| {
-            field.describe(texts.search_field(), texts.search_open());
-        });
-        page_field.update(cx, |field, _| field.describe(texts.page_number(), ""));
-        password_field.update(cx, |field, _| {
-            field.describe(texts.password_field(), texts.password_field());
-        });
+        let author_field = cx.new(|cx| Field::new(Kind::Plain, cx));
+        let preferences = Keeper::preferences(cx).clone();
+        author_field.update(cx, |field, cx| field.set_text(&preferences.author, cx));
         let focus = cx.focus_handle().tab_stop(true);
         let subscriptions = vec![
             cx.subscribe_in(&search_field, window, Self::search_changed),
             cx.subscribe_in(&page_field, window, Self::page_number_changed),
             cx.subscribe_in(&password_field, window, Self::password_changed),
+            cx.subscribe_in(&author_field, window, Self::author_changed),
             cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
+            cx.observe_global_in::<Keeper>(window, Self::follow_preferences),
+            cx.observe_global_in::<Memory>(window, |_, _, cx| cx.notify()),
+            cx.observe_window_activation(window, Self::window_activated),
         ];
         focus.focus(window, cx);
-        Self {
+        let app = Self {
             texts,
-            preferences: Preferences::default(),
+            preferences,
             tabs: Vec::new(),
             current: None,
             next_tab: 0,
@@ -155,11 +162,13 @@ impl Recto {
             metronome: Metronome::default(),
             panes: Panes::default(),
             patches: Rc::default(),
+            whirled: Vec::new(),
             shows_page_focus: false,
-            menu: None,
+            panel: panel::Panel::default(),
             search_field,
             page_field,
             password_field,
+            author_field,
             editing_page: false,
             unseen_focus: None,
             foot_hovered: false,
@@ -182,6 +191,53 @@ impl Recto {
             window_title: SharedString::default(),
             focus,
             _subscriptions: subscriptions,
+        };
+        app.describe_fields(cx);
+        app
+    }
+
+    fn describe_fields(&self, cx: &mut Context<Self>) {
+        let texts = self.texts;
+        for (field, label, placeholder) in [
+            (
+                &self.search_field,
+                texts.search_field(),
+                texts.search_open(),
+            ),
+            (&self.page_field, texts.page_number(), ""),
+            (
+                &self.password_field,
+                texts.password_field(),
+                texts.password_field(),
+            ),
+            (
+                &self.author_field,
+                texts.settings_author(),
+                texts.settings_author_none(),
+            ),
+        ] {
+            field.update(cx, |field, _| field.describe(label, placeholder));
+        }
+    }
+
+    fn follow_preferences(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let now = Keeper::preferences(cx).clone();
+        if now.language != self.preferences.language {
+            self.texts = texts_of(&now);
+            self.describe_fields(cx);
+        }
+        let written = self.author_field.read(cx).text().trim().to_owned();
+        if now.author != written {
+            self.author_field
+                .update(cx, |field, cx| field.set_text(&now.author, cx));
+        }
+        self.preferences = now;
+        cx.notify();
+    }
+
+    fn window_activated(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.is_window_active() {
+            Keeper::look_for_changes(cx);
         }
     }
 
@@ -239,8 +295,7 @@ impl Recto {
     }
 
     pub fn set_preferences(&mut self, preferences: Preferences, cx: &mut Context<Self>) {
-        self.preferences = preferences;
-        cx.notify();
+        Keeper::change(cx, |known| *known = preferences);
     }
 
     fn position_of(&self, id: TabId) -> Option<usize> {
@@ -316,9 +371,17 @@ impl Recto {
     }
 }
 
+pub fn texts_of(preferences: &Preferences) -> Texts {
+    preferences
+        .language
+        .map_or_else(Texts::for_system, Texts::new)
+}
+
 pub fn prepare(cx: &mut App) -> gpui::Result<()> {
     crate::lettering::load_fonts(cx)?;
     Look::install(cx);
+    Keeper::install(cx);
+    Memory::install(cx);
     actions::bind_keys(cx);
     crate::field::bind_keys(cx);
     Ok(())

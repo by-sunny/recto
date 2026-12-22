@@ -1,3 +1,6 @@
+#[path = "comfort.rs"]
+mod comfort;
+
 use gpui::{
     AnyWindowHandle, AppContext, HeadlessAppContext, Keystroke, Modifiers, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, WindowHandle,
@@ -624,7 +627,7 @@ fn films(set: &Set, target: &Path) -> Outcome<()> {
 pub fn run() -> Outcome<()> {
     recto_render::initialize();
     let mut arguments = std::env::args().skip(1);
-    let usage = "usage: studio <states|narrow|notices|details|languages|seams|failing|widths|switching|films> <folder> <file.pdf>...";
+    let usage = "usage: studio <states|narrow|notices|details|languages|seams|failing|widths|switching|films|panel|panel-films|layouts> <folder> <file.pdf>...";
     let (Some(kind), Some(target)) = (arguments.next(), arguments.next()) else {
         return Err(usage.into());
     };
@@ -668,6 +671,24 @@ pub fn run() -> Outcome<()> {
         "widths" => widths(&set(1200.0, 1.25, false), &target),
         "switching" => switching(&set(900.0, 2.0, false), &target),
         "films" => films(&set(1280.0, 2.0, false), &target),
+        "panel" => {
+            comfort::pages(&set(1280.0, 1.5, false), "panel-light", &target)?;
+            comfort::pages(&set(1280.0, 1.5, true), "panel-dark", &target)?;
+            let german = Set {
+                language: Language::De,
+                ..set(1280.0, 1.5, false)
+            };
+            comfort::pages(&german, "panel-german", &target)?;
+            comfort::pages(&set(520.0, 1.5, false), "panel-narrow", &target)
+        }
+        "panel-films" => {
+            comfort::films(&set(1280.0, 1.5, false), "light", &target)?;
+            comfort::films(&set(1280.0, 1.5, true), "dark", &target)
+        }
+        "layouts" => {
+            comfort::layouts(&set(1280.0, 1.0, false), "layout-light", &target)?;
+            comfort::layouts(&set(1280.0, 1.0, true), "layout-dark", &target)
+        }
         _ => Err(usage.into()),
     }
 }

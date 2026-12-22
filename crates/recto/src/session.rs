@@ -6,6 +6,7 @@ use crate::preferences::{OpeningZoom, Preferences};
 use crate::turned::TurnedPictures;
 use crate::turns::Turns;
 use crate::viewport::{Fit, Frame, Spot, Viewport};
+use crate::whirl::Whirl;
 use futures_channel::mpsc::{UnboundedReceiver, unbounded};
 use gpui::{RenderImage, SharedString};
 use image::RgbaImage;
@@ -160,6 +161,7 @@ pub struct Reader {
     pub renderer: Renderer<Picture>,
     pub turned: TurnedPictures,
     pub unturned: RefCell<Vec<Picture>>,
+    pub whirl: Option<Whirl>,
     pub contents: Vec<OutlineItem>,
     pub texts: TextLayers,
     pub links: HashMap<usize, Vec<Link>>,
@@ -219,6 +221,7 @@ impl Reader {
             renderer,
             turned,
             unturned: RefCell::default(),
+            whirl: None,
             contents: Vec::new(),
             links: HashMap::new(),
             known: HashSet::new(),
@@ -262,6 +265,19 @@ impl Reader {
         let next = self.pages.rearranged(layout, self.pages.turns());
         self.viewport.rearrange(&self.pages, &next);
         self.pages = next;
+    }
+
+    pub fn turn(&mut self, to_the_right: bool) -> Vec<Picture> {
+        let turns = self.pages.turns();
+        let turns = if to_the_right {
+            turns.to_the_right()
+        } else {
+            turns.to_the_left()
+        };
+        let next = self.pages.rearranged(self.pages.layout(), turns);
+        self.viewport.rearrange(&self.pages, &next);
+        self.pages = next;
+        self.turned.begin(turns)
     }
 
     pub fn shown_point(&self, page: usize, point: PagePoint) -> PagePoint {
@@ -320,6 +336,8 @@ pub struct Tab {
     pub path: PathBuf,
     pub title: SharedString,
     pub stage: Stage,
+    pub is_protected: bool,
+    pub leaves_trace: bool,
 }
 
 impl Tab {

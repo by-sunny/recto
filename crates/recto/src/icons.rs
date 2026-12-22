@@ -36,6 +36,8 @@ pub enum Icon {
     Down,
     Copy,
     Chevron,
+    Back,
+    Check,
     Leaf,
     Lock,
     Broken,
@@ -85,7 +87,7 @@ const fn inked(outline: &'static str) -> Line {
 
 use Presence::{Always, Arrives, Fills, Leaves};
 
-const SHAPES: [(Icon, &[Line]); 21] = [
+const SHAPES: [(Icon, &[Line]); 23] = [
     (
         Icon::Sidebar,
         &[
@@ -209,6 +211,8 @@ const SHAPES: [(Icon, &[Line]); 21] = [
         ],
     ),
     (Icon::Chevron, &[line("M8 6.4 11.6 10 8 13.6", Always)]),
+    (Icon::Back, &[line("M11.9 5.2 7.1 10 11.9 14.8", Always)]),
+    (Icon::Check, &[line("M4.6 10.6 8.4 14.2 15.6 6.2", Arrives)]),
     (
         Icon::Leaf,
         &[
