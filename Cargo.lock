@@ -4804,6 +4804,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "recto-ocr"
+version = "0.1.0"
+
+[[package]]
+name = "recto-print"
+version = "0.1.0"
+
+[[package]]
 name = "recto-render"
 version = "0.1.0"
 dependencies = [
