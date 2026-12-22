@@ -1,4 +1,4 @@
-use super::{News, Stage, finish, reason_of};
+use super::{Attempt, News, Stage, finish, reason_of};
 use crate::actions::{Escape, FocusNext, FocusPrevious};
 use crate::app::{Recto, TabId};
 use crate::controls::Control;
@@ -127,6 +127,7 @@ pub(super) struct Card {
     pub pictures: Option<Pictures>,
     pub inked: Spring,
     pub pane: Rc<RefCell<Pane>>,
+    pub sheet_height: f32,
     pub shown_pages: HashMap<usize, Spring>,
     control: Reins,
     news: UnboundedSender<News>,
@@ -268,7 +269,7 @@ impl Card {
         }
     }
 
-    fn arrange_sheets(&mut self, height: f32) {
+    fn arrange_sheets(&mut self) {
         let pages = self.choices.shown_pages();
         let settings = self.choices.layout();
         let job = &self.choices.job;
@@ -276,7 +277,7 @@ impl Card {
         let plan = Plan {
             pages: &pages,
             is_double_sided: settings.double_sided,
-            room: (SHEET_ROOM.0, height),
+            room: (SHEET_ROOM.0, self.sheet_height),
             view: &view,
         };
         self.sheets.arrange(&plan);
@@ -426,7 +427,10 @@ impl Recto {
             return;
         };
         run.stage = Stage::Over;
-        let wishes = self.printing.again.take().unwrap_or_default();
+        let last = self.printing.last.as_ref();
+        let wishes = last
+            .and_then(|last| last.wishes.clone())
+            .unwrap_or_default();
         let copies = cx.new(|cx| {
             Field::new(Kind::Number, cx)
                 .with_face(Face::NUMBER)
@@ -495,6 +499,7 @@ impl Recto {
             pictures: None,
             inked: share(1.0, UNFOLDS_IN),
             pane: Rc::default(),
+            sheet_height: SHEET_ROOM.1,
             shown_pages: HashMap::new(),
             control: run.control.clone(),
             news: run.news.clone(),
@@ -521,6 +526,10 @@ impl Recto {
     }
 
     fn open_print_card(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_presenting() || self.is_asking() || self.is_signing() {
+            self.dismiss_card(cx);
+            return;
+        }
         let before = window.focused(cx);
         let now = cx.background_executor().now();
         let texts = self.texts;
@@ -591,6 +600,7 @@ impl Recto {
             Vec::new()
         });
         card.choices.receive_installed(printers, habits);
+        self.lower_copies(cx);
         self.open_print_card(number, window, cx);
     }
 
@@ -602,6 +612,7 @@ impl Recto {
     ) {
         if let Some(card) = self.card_of(number) {
             card.choices.receive_nearby(printers);
+            self.lower_copies(cx);
             self.connect_chosen_printer(cx);
         }
     }
@@ -659,10 +670,11 @@ impl Recto {
             Err(failure) if is_chosen => card.trouble = Some(reason_of(&failure, texts)),
             Ok(None) | Err(_) => {}
         }
+        self.lower_copies(cx);
         cx.notify();
     }
 
-    pub(super) fn receive_preview(&mut self, number: u64, page: usize, preview: Preview) {
+    pub(super) fn receive_preview(&mut self, number: u64, page: usize, preview: Option<Preview>) {
         let unneeded = match self.card_of(number).and_then(|card| card.pictures.as_mut()) {
             Some(pictures) => pictures.receive(page, preview),
             None => return,
@@ -679,23 +691,27 @@ impl Recto {
         let now = cx.background_executor().now();
         let mut moving = self.settle_strip(beat, window, now);
         let texts = self.texts;
-        let sheet_height = self.height_of_sheets(window);
         let Some(card) = &mut self.printing.card else {
             return moving;
         };
         if card.is_open {
             card.aim(texts, now);
-            card.arrange_sheets(sheet_height);
+            card.arrange_sheets();
         }
         moving |= card.advance(beat, now);
         if card.is_leaving && !card.share.is_moving() {
-            let pictures = card.pictures.take();
-            self.printing.card = None;
-            self.unneeded
-                .extend(pictures.into_iter().flat_map(Pictures::into_all));
+            self.remove_card();
             moving = true;
         }
         moving
+    }
+
+    pub(super) fn remove_card(&mut self) {
+        if let Some(mut card) = self.printing.card.take()
+            && let Some(pictures) = &mut card.pictures
+        {
+            self.unneeded.extend(pictures.take_all());
+        }
     }
 
     fn copies_changed(
@@ -789,20 +805,36 @@ impl Recto {
         true
     }
 
-    fn write_numbers(&self, cx: &mut Context<Self>) {
+    fn lower_copies(&self, cx: &mut Context<Self>) {
         let Some(card) = &self.printing.card else {
             return;
         };
+        let copies = card.choices.copies();
+        if number_in(&card.copies, cx).is_some_and(|written| written > copies) {
+            let text = copies.to_string();
+            card.copies
+                .update(cx, |field, cx| field.correct_text(&text, cx));
+        }
+    }
+
+    fn write_numbers(&self, cx: &mut Context<Self>) -> bool {
+        let Some(card) = &self.printing.card else {
+            return false;
+        };
+        let wishes = card.choices.wishes();
         let numbers = [
-            (&card.copies, card.choices.copies()),
-            (&card.percent, card.choices.wishes().percent),
+            (&card.copies, card.choices.copies(), true),
+            (&card.percent, wishes.percent, !wishes.fits),
         ];
-        for (field, number) in numbers {
-            let text = number.to_string();
-            if field.read(cx).text() != text {
+        let mut has_corrected = false;
+        for (field, number, counts) in numbers {
+            if number_in(field, cx) != Some(number) {
+                let text = number.to_string();
                 field.update(cx, |field, cx| field.correct_text(&text, cx));
+                has_corrected |= counts;
             }
         }
+        has_corrected
     }
 
     pub(super) fn press_on_card(
@@ -1036,6 +1068,10 @@ impl Recto {
     }
 
     fn start_printing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.write_numbers(cx) {
+            cx.notify();
+            return;
+        }
         let order = self.printing.card.as_ref().and_then(|card| {
             let (printer, settings) = card.choices.order()?;
             Some((card.choices.job.clone(), printer, settings, card.tab))
@@ -1046,11 +1082,16 @@ impl Recto {
             return;
         };
         let card = self.printing.card.as_ref();
-        self.printing.again = card.map(|card| card.choices.wishes().clone());
+        let wishes = card.map(|card| card.choices.wishes().clone());
         let habits = card.map(|card| card.choices.new_habits());
         self.close_print_card(window, cx);
         let stage = Stage::Sending(cx.background_executor().now());
         let (news, control) = self.begin_run(tab, stage, job.opened_with_password, window, cx);
+        self.printing.last = Some(Attempt {
+            number: self.printing.attempts,
+            tab,
+            wishes,
+        });
         let shelf = self.printing.shelf.clone();
         self.work_apart(cx, move || {
             let result = office.print(&job, &printer, &settings, &control);

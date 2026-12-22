@@ -44,6 +44,7 @@ pub struct Order {
 #[derive(Default)]
 struct State {
     has_desktop_dialog: bool,
+    hesitates: bool,
     desktop: Option<Answer>,
     installed: Vec<Printer>,
     has_no_service: bool,
@@ -153,6 +154,14 @@ impl PretendedOffice {
         self.state().has_no_service = true;
     }
 
+    pub fn hesitates(&self) {
+        self.state().hesitates = true;
+    }
+
+    pub fn makes_up_its_mind(&self) {
+        self.state().hesitates = false;
+    }
+
     pub fn falls_asleep(&self) {
         self.state().is_asleep = true;
     }
@@ -206,6 +215,7 @@ impl Office for PretendedOffice {
             state.asked += 1;
             state.has_desktop_dialog
         };
+        self.wait_for(control, |state| (!state.hesitates).then_some(()));
         if !has_dialog {
             return Err(Failure::NoSystemDialog);
         }

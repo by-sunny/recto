@@ -136,10 +136,14 @@ impl Recto {
             );
         }
         if let Some((text, share)) = ending {
+            let spoken = if share > 0.0 { text } else { "" };
             let text = Lettering::shape(text, Face::PLAIN, window);
             let y = content - LISTED - scrolled;
             rows.push(
                 place(Rect::new(0.0, y, easel.width, LISTED))
+                    .id("print-search")
+                    .role(Role::Status)
+                    .aria_label(spoken)
                     .opacity(share)
                     .child(drawing(move |bounds, window, _| {
                         let left = bounds.left() + px(INSET + 22.0);

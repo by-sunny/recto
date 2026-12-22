@@ -1,5 +1,5 @@
 use super::card::SHEET_ROOM;
-use super::view::{ABOVE_FOOTER, BUTTON, EDGE, LABEL, PADDING};
+use super::view::LABEL;
 use crate::app::Recto;
 use crate::app::parts::{Touchable, drawing, place};
 use crate::chrome::Rect;
@@ -18,7 +18,6 @@ use gpui::{
 
 const GROUND_RADIUS: f32 = 12.0;
 const LEAF: f32 = 28.0;
-const LEAST_SHEETS: f32 = 80.0;
 
 fn paint_paper(
     paper: ShownPaper,
@@ -74,12 +73,6 @@ fn paint_paper(
 }
 
 impl Recto {
-    pub(super) fn height_of_sheets(&self, window: &Window) -> f32 {
-        let room = self.room(window).height - EDGE * 2.0;
-        let rest = PADDING * 2.0 + ABOVE_FOOTER + BUTTON + LABEL + 16.0;
-        (room - rest).clamp(LEAST_SHEETS, SHEET_ROOM.1)
-    }
-
     pub(super) fn print_preview(
         &mut self,
         ground: Rect,
@@ -111,7 +104,7 @@ impl Recto {
                 (paper, picture)
             })
             .collect();
-        let (across, down) = (SHEET_ROOM.0, self.height_of_sheets(window));
+        let (across, down) = (SHEET_ROOM.0, card.sheet_height);
         let area = Rect::new(
             (ground.width - across) / 2.0,
             (ground.height - LABEL - down) / 2.0 + 4.0,

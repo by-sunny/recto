@@ -922,6 +922,159 @@ fn a_small_window_scrolls_to_what_is_focused(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_keyboard_stays_with_the_dialog_when_the_focused_part_leaves(cx: &mut TestAppContext) {
+    let office = PretendedOffice::without_desktop_dialog(two_printers());
+    let mut stage = open_dialog(cx, &Sample::of_pages(2).file("Keys.pdf"), &office);
+    press(&mut stage, PrintControl::Pages(2));
+    stage.cx.simulate_input("1");
+    press(&mut stage, PrintControl::Pages(0));
+    stage.keys("tab");
+    assert_eq!(stage.focused(), Some(at(PrintControl::Printers)));
+    press(&mut stage, PrintControl::Pages(2));
+    press(&mut stage, PrintControl::Pages(0));
+    stage.keys("escape");
+    stage.settle();
+    assert!(!stage.read(|recto| recto.is_choosing_print()));
+    stage.keys("secondary-p");
+    stage.wait_for("the own dialog", Recto::is_choosing_print);
+    stage.settle();
+    while stage.focused() != Some(at(PrintControl::NextSheet)) {
+        stage.keys("tab");
+    }
+    stage.press_and_release("enter");
+    stage.settle();
+    assert_eq!(stage.read(|recto| recto.previewed_sheet()), Some((1, 2)));
+    stage.keys("left");
+    stage.settle();
+    assert_eq!(stage.read(|recto| recto.previewed_sheet()), Some((0, 2)));
+    stage.keys("escape");
+    stage.settle();
+    assert!(!stage.read(|recto| recto.is_choosing_print()));
+    stage.keys("pagedown");
+    stage.settle();
+    assert_eq!(stage.read(|recto| recto.page_position()), Some((1, 2)));
+}
+
+#[gpui::test]
+fn a_number_that_cannot_be_used_is_corrected_before_anything_is_printed(cx: &mut TestAppContext) {
+    let office = PretendedOffice::without_desktop_dialog(two_printers());
+    let mut stage = open_dialog(cx, &Sample::of_pages(2).file("Numbers.pdf"), &office);
+    press(&mut stage, PrintControl::FitToPaper);
+    for _ in 0..7 {
+        stage.keys("tab");
+    }
+    stage.cx.simulate_input("5");
+    stage.keys("enter");
+    stage.settle();
+    assert!(office.orders().is_empty());
+    assert!(stage.read(|recto| recto.is_choosing_print()));
+    stage.keys("shift-tab");
+    for _ in 0..4 {
+        stage.keys("shift-tab");
+    }
+    stage.cx.simulate_input("0");
+    stage.keys("enter");
+    stage.settle();
+    assert!(office.orders().is_empty());
+    office.prints(Answer::Sent);
+    stage.keys("enter");
+    stage.wait_for("the message", |recto| recto.message().is_some());
+    let settings = printed_settings(&office);
+    assert_eq!(settings.copies, 1);
+    assert_eq!(settings.scaling, Scaling::Percent(10.0));
+}
+
+#[gpui::test]
+fn trying_again_prints_the_same_document_even_from_another_tab(cx: &mut TestAppContext) {
+    let office = PretendedOffice::without_desktop_dialog(two_printers());
+    let files = ["First.pdf", "Second.pdf"].map(|name| Sample::of_pages(6).file(name));
+    let mut stage = open(cx, &files[1], &office);
+    stage.show(&files[..1]);
+    stage.keys("secondary-p");
+    stage.wait_for("the own dialog", Recto::is_choosing_print);
+    stage.settle();
+    press(&mut stage, PrintControl::Pages(2));
+    stage.cx.simulate_input("4-5");
+    press(&mut stage, PrintControl::Start);
+    stage.wait_for("the order", |_| office.orders().len() == 1);
+    stage.click(Control::Tab(TabId(1)));
+    stage.settle();
+    office.prints(Answer::Gone);
+    stage.wait_for("the message", |recto| recto.message().is_some());
+    stage.settle();
+    stage.click(Control::Edit(recto::markup::beads::EditControl::Strip));
+    stage.wait_for("the own dialog", Recto::is_choosing_print);
+    stage.settle();
+    let title = stage.read(|recto| recto.current_title());
+    assert_eq!(title.as_deref(), Some("First"));
+    office.prints(Answer::Sent);
+    press(&mut stage, PrintControl::Start);
+    stage.wait_for("the second order", |_| office.orders().len() == 2);
+    let again = office.orders()[1].clone();
+    assert_eq!(again.job.title, "First");
+    assert!(matches!(
+        again.settings.expect("settings").pages,
+        Pages::Ranges(_)
+    ));
+}
+
+#[gpui::test]
+fn a_dialog_that_comes_too_late_stays_away_from_the_stage(cx: &mut TestAppContext) {
+    let office = PretendedOffice::without_desktop_dialog(two_printers());
+    office.hesitates();
+    let mut stage = open(cx, &Sample::of_pages(3).file("Late.pdf"), &office);
+    stage.keys("secondary-p");
+    stage.wait_for("the question", |_| office.times_asked() == 1);
+    stage.keys("f5");
+    stage.settle();
+    office.makes_up_its_mind();
+    for _ in 0..40 {
+        stage.frame();
+        std::thread::sleep(Duration::from_millis(3));
+    }
+    assert!(stage.read(|recto| recto.is_presenting() && !recto.is_choosing_print()));
+    stage.keys("escape");
+    stage.settle();
+    stage.keys("secondary-p");
+    stage.wait_for("the own dialog", Recto::is_choosing_print);
+}
+
+#[gpui::test]
+fn the_preview_begins_with_the_page_that_is_read(cx: &mut TestAppContext) {
+    let usual = Abilities {
+        usually_double_sided: true,
+        ..abilities()
+    };
+    let office =
+        PretendedOffice::without_desktop_dialog(vec![Printer::pretended("Both", true, usual)]);
+    let mut stage = open(cx, &Sample::of_pages(10).file("Reading.pdf"), &office);
+    for _ in 0..4 {
+        stage.keys("pagedown");
+        stage.settle();
+    }
+    stage.keys("secondary-p");
+    stage.wait_for("the own dialog", Recto::is_choosing_print);
+    stage.settle();
+    assert_eq!(stage.read(|recto| recto.previewed_sheet()), Some((2, 5)));
+}
+
+#[gpui::test]
+fn what_stops_printing_is_spoken(cx: &mut TestAppContext) {
+    let office = PretendedOffice::without_desktop_dialog(two_printers());
+    let mut stage = open_dialog(cx, &Sample::of_pages(4).file("Spoken.pdf"), &office);
+    stage.cx.simulate_accessibility_activation();
+    press(&mut stage, PrintControl::Pages(2));
+    stage.cx.simulate_input("2-9");
+    stage.settle();
+    stage.settle();
+    assert!(spoken(&mut stage).contains("The document has only 4 pages."));
+    press(&mut stage, PrintControl::Printers);
+    assert!(spoken(&mut stage).contains("Looking for printers…"));
+    press(&mut stage, PrintControl::Listed(0));
+    assert!(spoken(&mut stage).contains("The printer is paused."));
+}
+
+#[gpui::test]
 fn random_printing_never_breaks_anything(cx: &mut TestAppContext) {
     const KEYS: [&str; 22] = [
         "secondary-p",

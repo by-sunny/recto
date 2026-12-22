@@ -23,6 +23,7 @@ use recto_document::Document;
 use recto_edit::EditSession;
 use recto_i18n::Texts;
 use recto_print::{Control, Failure, Hint, Job, Outcome, OwnerWindow, Printer, Progress};
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -41,7 +42,7 @@ enum News {
     Installed(Result<Vec<Printer>, Failure>, Habits),
     Nearby(Vec<Printer>),
     Connected(String, Result<Option<Printer>, Failure>),
-    Picture(usize, Preview),
+    Picture(usize, Option<Preview>),
     Finished(Result<Outcome, Failure>),
     GivenUp(Failure),
 }
@@ -82,7 +83,14 @@ pub(super) struct Printing {
     waiting: Option<Task<()>>,
     strip: Strip,
     card: Option<Box<Card>>,
-    again: Option<Wishes>,
+    last: Option<Attempt>,
+    withdrawn: HashSet<u64>,
+}
+
+struct Attempt {
+    number: u64,
+    tab: TabId,
+    wishes: Option<Wishes>,
 }
 
 struct Paperwork {
@@ -226,21 +234,45 @@ impl Recto {
     }
 
     pub(super) fn print_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.printing.again = None;
-        self.print_again(window, cx);
+        if let Some(id) = self.current {
+            self.begin_printing(id, None, window, cx);
+        }
     }
 
     pub(super) fn print_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Attempt { tab, wishes, .. }) = self.printing.last.take() else {
+            return;
+        };
+        if self.tab_of(tab).is_some() {
+            self.activate(tab, window, cx);
+            self.begin_printing(tab, wishes, window, cx);
+        }
+    }
+
+    fn begin_printing(
+        &mut self,
+        id: TabId,
+        wishes: Option<Wishes>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let is_running = |run: &Run| !run.control.is_cancelled();
         let is_occupied = self.printing.run.as_ref().is_some_and(is_running);
-        if is_occupied
-            || self.printing.card.is_some()
-            || self.is_presenting()
-            || self.waits_for_an_answer()
-        {
+        if is_occupied || self.is_presenting() || self.waits_for_an_answer() {
             return;
         }
-        let (Some(id), Some(office)) = (self.current, self.printing.office.clone()) else {
+        if self
+            .printing
+            .card
+            .as_ref()
+            .is_some_and(|card| card.is_leaving)
+        {
+            self.remove_card();
+        }
+        if self.printing.card.is_some() {
+            return;
+        }
+        let Some(office) = self.printing.office.clone() else {
             return;
         };
         let Some(paperwork) = self.paperwork(id, cx) else {
@@ -251,6 +283,11 @@ impl Recto {
         let owner = office.owner(window);
         let is_protected = paperwork.password.is_some();
         let (news, control) = self.begin_run(id, Stage::Asking, is_protected, window, cx);
+        self.printing.last = Some(Attempt {
+            number: self.printing.attempts,
+            tab: id,
+            wishes,
+        });
         let shelf = self.printing.shelf.clone();
         self.work_apart(cx, move || {
             ask_and_print(paperwork, &*office, &owner, shelf.as_ref(), &control, &news);
@@ -265,6 +302,11 @@ impl Recto {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (UnboundedSender<News>, Control) {
+        if let Some(former) = self.printing.run.take()
+            && matches!(former.stage, Stage::Sending(_))
+        {
+            self.printing.withdrawn.insert(former.number);
+        }
         self.printing.attempts += 1;
         let number = self.printing.attempts;
         let (news, inbox) = unbounded();
@@ -371,7 +413,7 @@ impl Recto {
             News::Connected(id, result) => self.receive_connected(number, &id, result, cx),
             News::Picture(page, preview) => self.receive_preview(number, page, preview),
             News::Finished(result) => self.finish_run(number, result, cx),
-            News::GivenUp(failure) => self.explain_print_failure(&failure, cx),
+            News::GivenUp(failure) => self.explain_print_failure(number, &failure, cx),
         }
         cx.notify();
     }
@@ -383,15 +425,12 @@ impl Recto {
         cx: &mut Context<Self>,
     ) {
         let run = self.printing.run.take_if(|run| run.number == number);
+        self.printing.withdrawn.remove(&number);
         let texts = self.texts;
         let is_protected = run.as_ref().is_some_and(|run| run.is_protected);
         match result {
-            Ok(Outcome::Sent(_)) => {
-                self.printing.again = None;
-                self.say(texts.print_done(), cx);
-            }
+            Ok(Outcome::Sent(_)) => self.say(texts.print_done(), cx),
             Ok(Outcome::Saved(path)) => {
-                self.printing.again = None;
                 let saved = texts.file_saved_as(&title_of(&path));
                 if is_protected {
                     let text = format!("{saved}. {}", texts.print_saved_unprotected());
@@ -401,25 +440,29 @@ impl Recto {
                 }
             }
             Ok(Outcome::Cancelled) => {}
-            Err(failure) => self.explain_print_failure(&failure, cx),
+            Err(failure) => self.explain_print_failure(number, &failure, cx),
         }
         drop(run);
         self.leave_once_written(cx);
         cx.notify();
     }
 
-    fn explain_print_failure(&mut self, failure: &Failure, cx: &mut Context<Self>) {
+    fn explain_print_failure(&mut self, number: u64, failure: &Failure, cx: &mut Context<Self>) {
         let texts = self.texts;
         let text = texts.print_failed(&reason_of(failure, texts));
-        let action = self
-            .has_document()
-            .then(|| (texts.common_retry().into(), MessageAction::PrintAgain));
+        let can_repeat = self
+            .printing
+            .last
+            .as_ref()
+            .is_some_and(|last| last.number == number && self.tab_of(last.tab).is_some());
+        let action = can_repeat.then(|| (texts.common_retry().into(), MessageAction::PrintAgain));
         self.tell(text, action, cx);
     }
 
     pub(super) fn is_sending_pages(&self) -> bool {
         let run = self.printing.run.as_ref();
-        run.is_some_and(|run| matches!(run.stage, Stage::Sending(_)))
+        !self.printing.withdrawn.is_empty()
+            || run.is_some_and(|run| matches!(run.stage, Stage::Sending(_)))
     }
 
     pub(super) fn leave_print_dialog(&mut self, tab: Option<TabId>, cx: &mut Context<Self>) {

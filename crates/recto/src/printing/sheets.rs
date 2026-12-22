@@ -111,6 +111,7 @@ pub struct Sheets {
     count: usize,
     turned_by: f32,
     is_double_sided: bool,
+    starts_at: Option<usize>,
 }
 
 fn scale_in(room: (f32, f32), paper: (f32, f32)) -> f32 {
@@ -192,8 +193,8 @@ impl Sheets {
         (self.sheet, self.count)
     }
 
-    pub fn start_at(&mut self, sheet: usize) {
-        self.sheet = sheet;
+    pub fn start_at(&mut self, position: usize) {
+        self.starts_at = Some(position);
     }
 
     pub fn turn(&mut self, step: isize) -> bool {
@@ -229,6 +230,9 @@ impl Sheets {
             } else {
                 self.sheet * 2
             };
+        }
+        if let Some(position) = self.starts_at.take() {
+            self.sheet = position / plan.sides();
         }
         self.is_double_sided = plan.is_double_sided;
         self.count = plan.pages.len().div_ceil(plan.sides());
@@ -434,6 +438,19 @@ mod tests {
         settle(&mut sheets);
         assert_eq!(sheets.position(), (2, 3));
         assert_eq!(sheets.shown().len(), 1);
+    }
+
+    #[test]
+    fn the_first_sheet_shown_is_the_one_with_the_wanted_page() {
+        let pages: Vec<usize> = (0..10).collect();
+        for (is_double_sided, sheet) in [(false, 4), (true, 2)] {
+            let mut sheets = Sheets::default();
+            sheets.start_at(4);
+            sheets.arrange(&plan(&pages, is_double_sided, &upright));
+            assert_eq!(sheets.position().0, sheet);
+            sheets.arrange(&plan(&pages, is_double_sided, &upright));
+            assert_eq!(sheets.position().0, sheet);
+        }
     }
 
     #[test]

@@ -16,27 +16,29 @@ use crate::motion::unit;
 use crate::printing::PrintControl;
 use crate::theme::{Palette, faded};
 use gpui::{
-    AnyElement, Bounds, Context, Pixels, Role, ScrollDelta, Window, fill, point, prelude::*, px,
-    size,
+    AnyElement, Bounds, Context, Pixels, Role, ScrollDelta, SharedString, Window, fill, point,
+    prelude::*, px, size,
 };
 use recto_i18n::Texts;
 use std::rc::Rc;
 use std::time::Instant;
 
-pub(super) const PADDING: f32 = 20.0;
+const PADDING: f32 = 20.0;
 const FORM_PADDING: f32 = 8.0;
 const RADIUS: f32 = 20.0;
 const FROST: f32 = 0.8;
 const DIM: f32 = 0.12;
-pub(super) const EDGE: f32 = 12.0;
+const EDGE: f32 = 12.0;
 const GROUND_WIDTH: f32 = 216.0;
 pub(super) const LABEL: f32 = 38.0;
-const GROUND_LEAST: f32 = SHEET_ROOM.1 + 16.0 + LABEL;
+const AROUND_SHEET: f32 = 16.0;
+const LEAST_SHEET: f32 = 60.0;
+const GROUND_LEAST: f32 = SHEET_ROOM.1 + AROUND_SHEET + LABEL;
 const COLUMN_GAP: f32 = 10.0;
 const NARROWEST_FORM: f32 = 348.0;
 const WIDEST_FORM: f32 = 440.0;
-pub(super) const ABOVE_FOOTER: f32 = 16.0;
-pub(super) const BUTTON: f32 = 34.0;
+const ABOVE_FOOTER: f32 = 16.0;
+const BUTTON: f32 = 34.0;
 const BETWEEN_BUTTONS: f32 = 8.0;
 const LINE: f32 = 18.0;
 const SMALL: Face = Face::PLAIN.sized(12.0);
@@ -90,6 +92,12 @@ fn orientation_texts(texts: Texts) -> [(&'static str, &'static str, PrintControl
         named(texts.print_portrait(), 1),
         named(texts.print_landscape(), 2),
     ]
+}
+
+impl Plan {
+    fn sheet_height(&self) -> f32 {
+        (self.ground.height - LABEL - AROUND_SHEET).clamp(LEAST_SHEET, SHEET_ROOM.1)
+    }
 }
 
 impl Card {
@@ -247,7 +255,7 @@ impl Recto {
     ) -> Option<AnyElement> {
         let texts = self.texts;
         let now = cx.background_executor().now();
-        let card = self.printing.card.as_ref()?;
+        let card = self.printing.card.as_mut()?;
         if !card.is_open && !card.is_leaving {
             return None;
         }
@@ -256,6 +264,7 @@ impl Recto {
         let focus = card.focus.clone();
         let pane = card.pane.clone();
         let plan = card.plan(scene, texts, now, window);
+        card.sheet_height = plan.sheet_height();
         let palette = scene.palette;
         let scale = if self.still { 1.0 } else { 0.96 + 0.04 * share };
         let height = plan.bounds.height;
@@ -458,6 +467,7 @@ impl Recto {
             .measure(f64::from(plan.content), f64::from(view));
         let scrolled = card.scroller.position() as f32;
         let note = card.note_lines(easel.width - INSET * 2.0, texts, now, window);
+        let spoken_note = card.note(texts, now).unwrap_or_default();
         let mut top = -scrolled;
         let mut rows = Vec::new();
         for row in Row::ALL {
@@ -488,7 +498,7 @@ impl Recto {
                 ..easel
             };
             let children = if row == Row::Note {
-                vec![Self::note_row(note.clone(), own)]
+                vec![Self::note_row(&note, spoken_note.clone(), own)]
             } else {
                 self.print_row(row, own, window, cx)
             };
@@ -520,17 +530,23 @@ impl Recto {
         element.into_any_element()
     }
 
-    fn note_row(lines: Vec<Lettering>, easel: Easel) -> AnyElement {
+    fn note_row(lines: &[Lettering], spoken: SharedString, easel: Easel) -> AnyElement {
         let palette = easel.palette;
-        drawing(move |bounds, window, _| {
-            let mut middle = bounds.top() + px(LINE / 2.0);
-            for line in &lines {
-                let left = bounds.left() + px(INSET);
-                line.paint(left, middle, Ink::new(palette.second), window);
-                middle += px(LINE);
-            }
-        })
-        .into_any_element()
+        let lines = lines.to_vec();
+        let height = lines.len() as f32 * LINE;
+        place(Rect::new(0.0, 0.0, easel.width, height))
+            .id("print-note")
+            .role(Role::Status)
+            .aria_label(spoken)
+            .child(drawing(move |bounds, window, _| {
+                let mut middle = bounds.top() + px(LINE / 2.0);
+                for line in &lines {
+                    let left = bounds.left() + px(INSET);
+                    line.paint(left, middle, Ink::new(palette.second), window);
+                    middle += px(LINE);
+                }
+            }))
+            .into_any_element()
     }
 
     fn print_row(
@@ -607,14 +623,19 @@ impl Recto {
             }
             Row::RangeNote => {
                 let note = card.range_note(texts).unwrap_or_default();
-                let text = Lettering::shape(note, SMALL, window);
+                let text = Lettering::shape(note.clone(), SMALL, window);
                 let line = drawing(move |bounds, window, _| {
                     let right = bounds.right() - px(INSET);
                     let left = right - px(text.width().max(RANGE_WIDTH));
                     let middle = bounds.top() + px(LINE / 2.0);
                     text.paint(left, middle, Ink::new(palette.alarm), window);
                 });
-                vec![line.into_any_element()]
+                let spoken = place(Rect::new(0.0, 0.0, easel.width, LINE))
+                    .id("print-range-note")
+                    .role(Role::Status)
+                    .aria_label(note)
+                    .child(line);
+                vec![spoken.into_any_element()]
             }
             Row::FirstRule | Row::SecondRule => {
                 let line = drawing(move |bounds, window, _| {

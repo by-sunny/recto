@@ -306,13 +306,18 @@ impl Recto {
         }
         let Some(focused) = window.focused(cx) else {
             self.focus.focus(window, cx);
+            self.focus_own_print_dialog(window, cx);
             return;
         };
+        if focused == self.focus {
+            self.focus_own_print_dialog(window, cx);
+        }
         if focused.is_rendered(window) {
             self.unseen_focus = None;
         } else if self.unseen_focus.as_ref() == Some(&focused) {
             self.unseen_focus = None;
             self.focus.focus(window, cx);
+            self.focus_own_print_dialog(window, cx);
         } else {
             self.unseen_focus = Some(focused);
             window.request_animation_frame();
