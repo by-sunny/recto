@@ -15,6 +15,11 @@ const PATIENCE: Duration = Duration::from_millis(1500);
 const BETWEEN_TRIES: Duration = Duration::from_millis(10);
 const LONGEST_MESSAGE: u64 = 1024 * 1024;
 const TAKEN: &str = "taken";
+const NAMES_OF_DISPLAYS: &[&str] = if cfg!(any(windows, target_os = "macos")) {
+    &[]
+} else {
+    &["WAYLAND_DISPLAY", "DISPLAY"]
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Visit {
@@ -72,9 +77,13 @@ impl Visit {
 }
 
 pub fn room_of_this_display() -> String {
-    let display = ["WAYLAND_DISPLAY", "DISPLAY"]
-        .into_iter()
-        .find_map(|name| std::env::var(name).ok().filter(|name| !name.is_empty()))
+    room_of(NAMES_OF_DISPLAYS, |name| std::env::var(name).ok())
+}
+
+fn room_of(names: &[&str], variable: impl Fn(&str) -> Option<String>) -> String {
+    let display = names
+        .iter()
+        .find_map(|name| variable(name).filter(|name| !name.is_empty()))
         .unwrap_or_default();
     display
         .chars()
@@ -296,6 +305,20 @@ mod tests {
         });
         let second = visit_from([PathBuf::from(name_that_is_no_text())]);
         assert!(matches!(meet(&folder, "test", &second), Meeting::Alone));
+    }
+
+    #[test]
+    fn only_a_display_server_divides_the_rooms() {
+        let desktop = |name: &str| match name {
+            "WAYLAND_DISPLAY" => Some(String::new()),
+            "DISPLAY" => Some("needs-to-be-defined:0".to_owned()),
+            _ => None,
+        };
+        let names = ["WAYLAND_DISPLAY", "DISPLAY"];
+        assert_eq!(room_of(&names, desktop), "needs-to-be-defined-0");
+        assert_eq!(room_of(&[], desktop), "");
+        let is_divided = cfg!(any(target_os = "linux", target_os = "freebsd"));
+        assert_eq!(!NAMES_OF_DISPLAYS.is_empty(), is_divided);
     }
 
     #[test]
