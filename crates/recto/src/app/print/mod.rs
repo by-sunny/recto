@@ -27,6 +27,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use strip::Strip;
 
+const HINTS_AFTER: Duration = Duration::from_millis(160);
 const PATIENCE: Duration = Duration::from_millis(500);
 const PRINTERS_ARE_LISTED_WITHIN: Duration = Duration::from_millis(80);
 const BETWEEN_REPORTS: Duration = Duration::from_millis(60);
@@ -279,8 +280,10 @@ impl Recto {
             is_protected,
         });
         self.printing.waiting = Some(cx.spawn(async move |app, cx| {
-            cx.background_executor().timer(PATIENCE).await;
-            let _ = app.update(cx, |_, cx| cx.notify());
+            for wait in [HINTS_AFTER, PATIENCE - HINTS_AFTER] {
+                cx.background_executor().timer(wait).await;
+                let _ = app.update(cx, |_, cx| cx.notify());
+            }
         }));
         cx.notify();
         (news, control)
@@ -413,9 +416,8 @@ impl Recto {
     }
 
     pub(super) fn is_sending_pages(&self) -> bool {
-        self.printing.run.as_ref().is_some_and(|run| {
-            matches!(run.stage, Stage::Sending(_)) && !run.control.is_cancelled()
-        })
+        let run = self.printing.run.as_ref();
+        run.is_some_and(|run| matches!(run.stage, Stage::Sending(_)))
     }
 
     pub(super) fn leave_print_dialog(&mut self, tab: Option<TabId>, cx: &mut Context<Self>) {

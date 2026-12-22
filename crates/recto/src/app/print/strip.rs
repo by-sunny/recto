@@ -1,4 +1,4 @@
-use super::{PATIENCE, Run, Stage, text_of};
+use super::{HINTS_AFTER, PATIENCE, Run, Stage, text_of};
 use crate::app::Recto;
 use crate::app::frame::Scene;
 use crate::app::parts::{Surface, Touchable, drawing, glass, place, snapped};
@@ -60,8 +60,12 @@ struct Lines {
 
 impl Run {
     fn is_worth_showing(&self, now: Instant) -> bool {
-        !self.control.is_cancelled()
-            && (!self.hints.is_empty() || now.saturating_duration_since(self.began) >= PATIENCE)
+        let patience = if self.hints.is_empty() {
+            PATIENCE
+        } else {
+            HINTS_AFTER
+        };
+        !self.control.is_cancelled() && now.saturating_duration_since(self.began) >= patience
     }
 
     fn describe(&self, texts: Texts, now: Instant) -> SharedString {
