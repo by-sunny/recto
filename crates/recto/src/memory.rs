@@ -1,0 +1,153 @@
+use crate::history::{Change, History, Reading, Session};
+use crate::storage::{Entries, Shelf};
+use gpui::{App, BorrowAppContext, Global, Task};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const WRITES_AFTER: Duration = Duration::from_millis(1200);
+
+#[derive(Default)]
+pub struct Memory {
+    shelf: Option<Shelf>,
+    entries: Entries,
+    history: History,
+    unwritten: Vec<Change>,
+    on_the_way: Vec<Change>,
+    writing: Option<Task<()>>,
+}
+
+impl Global for Memory {}
+
+impl Memory {
+    pub fn install(cx: &mut App) {
+        cx.set_global(Self::default());
+        cx.on_app_quit(|cx| {
+            cx.update_global(|memory: &mut Self, _| memory.write_now());
+            async {}
+        })
+        .detach();
+    }
+
+    pub fn use_shelf(shelf: Shelf, entries: Entries, cx: &mut App) {
+        cx.update_global(|memory: &mut Self, _| {
+            memory.history = History::read(&entries);
+            memory.entries = entries;
+            memory.shelf = Some(shelf);
+        });
+    }
+
+    pub fn history(cx: &App) -> &History {
+        &cx.global::<Self>().history
+    }
+
+    pub fn opened(path: &Path, cx: &mut App) {
+        let at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |time| time.as_secs());
+        let newest = Self::history(cx)
+            .documents
+            .first()
+            .map_or(0, |document| document.opened);
+        Self::note(
+            Change::Opened {
+                path: path.to_owned(),
+                at: at.max(newest.saturating_add(1).min(at.saturating_add(3600))),
+            },
+            cx,
+        );
+    }
+
+    pub fn read(path: &Path, reading: Reading, cx: &mut App) {
+        if Self::history(cx).reading_of(path) != Some(reading) {
+            let path = path.to_owned();
+            Self::note(Change::Read { path, reading }, cx);
+        }
+    }
+
+    pub fn forget(path: &Path, cx: &mut App) {
+        Self::note(Change::Forget(path.to_owned()), cx);
+    }
+
+    pub fn clear(cx: &mut App) {
+        Self::note(Change::Clear, cx);
+    }
+
+    pub fn session(paths: Vec<PathBuf>, current: usize, cx: &mut App) {
+        let session = Session { paths, current };
+        if Self::history(cx).session != session {
+            Self::note(Change::Session(session), cx);
+        }
+    }
+
+    fn note(change: Change, cx: &mut App) {
+        cx.update_global(|memory: &mut Self, _| {
+            change.apply(&mut memory.entries);
+            memory.history = History::read(&memory.entries);
+            memory.unwritten.push(change);
+        });
+        Self::write_soon(cx);
+    }
+
+    fn write_soon(cx: &mut App) {
+        let memory = cx.global::<Self>();
+        if memory.shelf.is_none() || memory.writing.is_some() {
+            return;
+        }
+        let writing = cx.spawn(async move |cx| {
+            cx.background_executor().timer(WRITES_AFTER).await;
+            let job = cx.update_global(|memory: &mut Self, _| memory.job());
+            let written = match job {
+                Some((shelf, changes)) => {
+                    cx.background_executor()
+                        .spawn(async move { write(&shelf, &changes) })
+                        .await
+                }
+                None => None,
+            };
+            cx.update_global(|memory: &mut Self, _| {
+                memory.writing = None;
+                memory.on_the_way.clear();
+                if let Some(entries) = written
+                    && memory.unwritten.is_empty()
+                {
+                    memory.history = History::read(&entries);
+                    memory.entries = entries;
+                }
+            });
+            cx.update(|cx| {
+                if !cx.global::<Self>().unwritten.is_empty() {
+                    Self::write_soon(cx);
+                }
+            });
+        });
+        cx.global_mut::<Self>().writing = Some(writing);
+    }
+
+    fn job(&mut self) -> Option<(Shelf, Vec<Change>)> {
+        let shelf = self.shelf.clone()?;
+        self.on_the_way.append(&mut self.unwritten);
+        (!self.on_the_way.is_empty()).then(|| (shelf, self.on_the_way.clone()))
+    }
+
+    fn write_now(&mut self) {
+        self.writing = None;
+        if let Some((shelf, changes)) = self.job() {
+            write(&shelf, &changes);
+        }
+    }
+}
+
+fn write(shelf: &Shelf, changes: &[Change]) -> Option<Entries> {
+    let written = shelf.change(|entries| {
+        for change in changes {
+            change.apply(entries);
+        }
+    });
+    match written {
+        Ok(entries) => Some(entries),
+        Err(error) => {
+            eprintln!("recto: {error}");
+            None
+        }
+    }
+}

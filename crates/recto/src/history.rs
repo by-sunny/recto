@@ -1,0 +1,339 @@
+use crate::arrangement::PageLayout;
+use crate::storage::Entries;
+use crate::turns::Turns;
+use crate::viewport::{Fit, ReadingPlace};
+use serde_json::{Map, Value, json};
+use std::path::{Path, PathBuf};
+
+const DOCUMENTS: &str = "documents";
+const SESSION: &str = "session";
+const CURRENT: &str = "current";
+const MOST_DOCUMENTS: usize = 200;
+const LONGEST_SESSION: usize = 60;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Reading {
+    pub place: ReadingPlace,
+    pub layout: PageLayout,
+    pub turns: Turns,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Remembered {
+    pub path: PathBuf,
+    pub opened: u64,
+    pub reading: Option<Reading>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Session {
+    pub paths: Vec<PathBuf>,
+    pub current: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct History {
+    pub documents: Vec<Remembered>,
+    pub session: Session,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Change {
+    Opened { path: PathBuf, at: u64 },
+    Read { path: PathBuf, reading: Reading },
+    Forget(PathBuf),
+    Clear,
+    Session(Session),
+}
+
+fn rounded(value: f64) -> Value {
+    json!((value * 100_000.0).round() / 100_000.0)
+}
+
+impl Reading {
+    fn read(entry: &Map<String, Value>) -> Option<Self> {
+        let number = |key: &str| entry.get(key).and_then(Value::as_f64);
+        let (fit, zoom) = match entry.get("zoom") {
+            Some(Value::String(fit)) if fit == "width" => (Fit::Width, 1.0),
+            Some(Value::String(fit)) if fit == "page" => (Fit::Page, 1.0),
+            Some(Value::Number(zoom)) => (Fit::Free, zoom.as_f64()?),
+            _ => (Fit::Automatic, 1.0),
+        };
+        let layout = entry.get("layout").and_then(Value::as_str);
+        Some(Self {
+            place: ReadingPlace {
+                page: usize::try_from(entry.get("page")?.as_u64()?)
+                    .ok()?
+                    .checked_sub(1)?,
+                down: number("down").unwrap_or(0.0),
+                across: number("across").unwrap_or(0.5),
+                fit,
+                zoom,
+            },
+            layout: PageLayout::ALL
+                .into_iter()
+                .find(|known| Some(known.tag()) == layout)
+                .unwrap_or_default(),
+            turns: Turns::from_quarters(
+                entry.get("turned").and_then(Value::as_i64).unwrap_or(0) / 90,
+            ),
+        })
+    }
+
+    fn write(&self, entry: &mut Map<String, Value>) {
+        let place = &self.place;
+        let zoom = match place.fit {
+            Fit::Automatic => json!("automatic"),
+            Fit::Width => json!("width"),
+            Fit::Page => json!("page"),
+            Fit::Free => rounded(place.zoom),
+        };
+        for (key, value) in [
+            ("page", json!(place.page + 1)),
+            ("down", rounded(place.down)),
+            ("across", rounded(place.across)),
+            ("zoom", zoom),
+            ("layout", json!(self.layout.tag())),
+            ("turned", json!(self.turns.quarters() * 90)),
+        ] {
+            entry.insert(key.to_owned(), value);
+        }
+    }
+}
+
+fn path_of(entry: &Value) -> Option<&str> {
+    entry.get("path")?.as_str()
+}
+
+fn opened_at(entry: &Value) -> u64 {
+    entry.get("opened").and_then(Value::as_u64).unwrap_or(0)
+}
+
+fn list<'a>(entries: &'a mut Entries, key: &str) -> Option<&'a mut Vec<Value>> {
+    let slot = entries
+        .entry(key.to_owned())
+        .or_insert_with(|| Value::Array(Vec::new()));
+    if !slot.is_array() {
+        *slot = Value::Array(Vec::new());
+    }
+    slot.as_array_mut()
+}
+
+fn entry_of<'a>(entries: &'a mut Entries, path: &Path) -> Option<&'a mut Map<String, Value>> {
+    let name = path.to_str()?;
+    let documents = list(entries, DOCUMENTS)?;
+    documents
+        .iter_mut()
+        .find(|entry| path_of(entry) == Some(name))?
+        .as_object_mut()
+}
+
+impl Change {
+    pub fn apply(&self, entries: &mut Entries) {
+        match self {
+            Self::Opened { path, at } => {
+                let Some(name) = path.to_str() else {
+                    return;
+                };
+                if entry_of(entries, path).is_none()
+                    && let Some(documents) = list(entries, DOCUMENTS)
+                {
+                    documents.push(json!({"path": name}));
+                }
+                if let Some(entry) = entry_of(entries, path) {
+                    entry.insert("opened".to_owned(), json!(at));
+                }
+                if let Some(documents) = list(entries, DOCUMENTS) {
+                    documents.sort_by_key(|entry| std::cmp::Reverse(opened_at(entry)));
+                    documents.truncate(MOST_DOCUMENTS);
+                }
+            }
+            Self::Read { path, reading } => {
+                if let Some(entry) = entry_of(entries, path) {
+                    reading.write(entry);
+                }
+            }
+            Self::Forget(path) => {
+                let name = path.to_str();
+                if let Some(documents) = list(entries, DOCUMENTS) {
+                    documents.retain(|entry| path_of(entry) != name);
+                }
+                if let Some(session) = list(entries, SESSION) {
+                    session.retain(|known| known.as_str() != name);
+                }
+            }
+            Self::Clear => {
+                for key in [DOCUMENTS, SESSION, CURRENT] {
+                    entries.shift_remove(key);
+                }
+            }
+            Self::Session(session) => {
+                let paths: Vec<_> = session
+                    .paths
+                    .iter()
+                    .filter_map(|path| path.to_str())
+                    .take(LONGEST_SESSION)
+                    .collect();
+                entries.insert(SESSION.to_owned(), json!(paths));
+                entries.insert(CURRENT.to_owned(), json!(session.current));
+            }
+        }
+    }
+}
+
+impl History {
+    pub fn read(entries: &Entries) -> Self {
+        let documents = entries
+            .get(DOCUMENTS)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| {
+                Some(Remembered {
+                    path: PathBuf::from(path_of(entry)?),
+                    opened: opened_at(entry),
+                    reading: entry.as_object().and_then(Reading::read),
+                })
+            })
+            .take(MOST_DOCUMENTS)
+            .collect();
+        let paths = entries
+            .get(SESSION)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|path| path.as_str().map(PathBuf::from))
+            .take(LONGEST_SESSION)
+            .collect();
+        let current = entries.get(CURRENT).and_then(Value::as_u64).unwrap_or(0);
+        Self {
+            documents,
+            session: Session {
+                paths,
+                current: usize::try_from(current).unwrap_or(0),
+            },
+        }
+    }
+
+    pub fn reading_of(&self, path: &Path) -> Option<Reading> {
+        self.documents
+            .iter()
+            .find(|document| document.path == path)?
+            .reading
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reading(page: usize) -> Reading {
+        Reading {
+            place: ReadingPlace {
+                page,
+                down: 0.25,
+                across: 0.5,
+                fit: Fit::Free,
+                zoom: 1.44,
+            },
+            layout: PageLayout::Pairs,
+            turns: Turns::Left,
+        }
+    }
+
+    fn opened(name: &str, at: u64) -> Change {
+        Change::Opened {
+            path: PathBuf::from(name),
+            at,
+        }
+    }
+
+    fn after(changes: &[Change]) -> (Entries, History) {
+        let mut entries = Entries::new();
+        for change in changes {
+            change.apply(&mut entries);
+        }
+        let history = History::read(&entries);
+        (entries, history)
+    }
+
+    #[test]
+    fn remembers_where_reading_stopped() {
+        let (_, history) = after(&[
+            opened("/a.pdf", 1),
+            opened("/b.pdf", 2),
+            Change::Read {
+                path: PathBuf::from("/a.pdf"),
+                reading: reading(6),
+            },
+        ]);
+        assert_eq!(history.reading_of(Path::new("/a.pdf")), Some(reading(6)));
+        assert_eq!(history.reading_of(Path::new("/b.pdf")), None);
+        assert_eq!(history.documents[0].path, Path::new("/b.pdf"));
+    }
+
+    #[test]
+    fn a_document_without_an_entry_leaves_no_trace() {
+        let (entries, _) = after(&[Change::Read {
+            path: PathBuf::from("/secret.pdf"),
+            reading: reading(3),
+        }]);
+        assert!(!Value::Object(entries).to_string().contains("secret"));
+    }
+
+    #[test]
+    fn forgetting_and_clearing_leave_nothing_behind() {
+        let session = Change::Session(Session {
+            paths: vec![PathBuf::from("/a.pdf"), PathBuf::from("/b.pdf")],
+            current: 1,
+        });
+        let (_, history) = after(&[
+            opened("/a.pdf", 1),
+            opened("/b.pdf", 2),
+            session.clone(),
+            Change::Forget(PathBuf::from("/a.pdf")),
+        ]);
+        assert_eq!(history.documents.len(), 1);
+        assert_eq!(history.session.paths, [PathBuf::from("/b.pdf")]);
+        let (entries, history) = after(&[opened("/a.pdf", 1), session, Change::Clear]);
+        assert_eq!(history, History::default());
+        assert!(entries.is_empty());
+    }
+
+    #[test]
+    fn the_oldest_documents_make_room() {
+        let changes: Vec<_> = (0..250)
+            .map(|index| opened(&format!("/{index}.pdf"), index))
+            .collect();
+        let (_, history) = after(&changes);
+        assert_eq!(history.documents.len(), MOST_DOCUMENTS);
+        assert_eq!(history.documents[0].path, Path::new("/249.pdf"));
+    }
+
+    #[test]
+    fn nonsense_in_the_file_is_skipped() {
+        let entries = json!({
+            "documents": [
+                3, null, {"path": 4}, {"path": "/a.pdf", "page": -3, "zoom": {}},
+                {"path": "/b.pdf", "page": 0},
+                {"path": "/c.pdf", "page": 2, "turned": 1e300, "layout": "circle", "new": true},
+            ],
+            "session": "none",
+            "current": -1,
+        });
+        let mut entries = entries.as_object().cloned().unwrap_or_default();
+        let history = History::read(&entries);
+        assert_eq!(history.documents.len(), 3);
+        assert_eq!(history.documents[0].reading, None);
+        assert_eq!(history.documents[1].reading, None);
+        let third = history.documents[2].reading.expect("a place");
+        assert_eq!(
+            (third.place.page, third.layout),
+            (1, PageLayout::Continuous)
+        );
+        opened("/c.pdf", 9).apply(&mut entries);
+        Change::Session(Session::default()).apply(&mut entries);
+        let whole = Value::Object(entries).to_string();
+        assert!(whole.contains("\"new\":true"), "{whole}");
+    }
+}

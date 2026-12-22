@@ -4762,6 +4762,8 @@ dependencies = [
  "recto-i18n",
  "recto-render",
  "recto-text",
+ "serde_json",
+ "uds_windows",
  "unicode-segmentation",
  "url",
 ]
