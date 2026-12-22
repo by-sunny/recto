@@ -85,6 +85,7 @@ file-copy-suffix = { $name } (Kopie)
 file-kind-pdf = PDF-Dokumente
 file-kind-image = Bilder
 file-kind-all = Alle Dateien
+file-recent-forget = Aus der Liste entfernen
 
 welcome-title = PDF öffnen
 welcome-hint = Datei hierher ziehen oder auswählen.
@@ -147,6 +148,7 @@ page-first = Erste Seite
 page-last = Letzte Seite
 page-back = Vorherige Ansicht
 page-forward = Nächste Ansicht
+page-in-document = Position im Dokument
 
 view-zoom = Zoom
 view-zoom-in = Vergrößern
@@ -169,6 +171,7 @@ view-end-presentation = Präsentation beenden
 view-hide-controls = Bedienelemente ausblenden
 view-show-controls = Bedienelemente einblenden
 view-controls-hidden = { $key } blendet die Bedienelemente wieder ein
+view-black-screen = Schwarzer Bildschirm
 
 search-open = Suchen
 search-field = Im Dokument suchen
@@ -355,11 +358,13 @@ open-failed-encryption = Die Datei ist auf eine Art verschlüsselt, die Recto ni
 open-failed-missing = Die Datei existiert nicht mehr oder wurde verschoben.
 open-failed-permission = Die Berechtigung zum Lesen der Datei fehlt.
 open-failed-other = Die Datei lässt sich nicht lesen: { $reason }
+open-running = Wird geöffnet …
 
 draw-failed-title = Diese Seite lässt sich nicht anzeigen
 draw-failed-damaged = Die Seite ist beschädigt.
 draw-failed-slow = Der Aufbau der Seite hat zu lange gedauert.
 draw-failed-memory = Die Seite braucht zu viel Arbeitsspeicher.
+draw-running = Seite wird gezeichnet …
 
 save-failed-title = „{ $name }“ wurde nicht gespeichert
 save-failed-read-only = Die Datei ist schreibgeschützt. Bitte unter einem anderen Namen speichern.
@@ -423,6 +428,7 @@ settings-dark-pages = Dunkle Seiten im Dunkelmodus
 settings-author = Name in Anmerkungen
 settings-restore = Auf Standard zurücksetzen
 settings-failed = Die Einstellungen wurden nicht gespeichert: { $reason }
+settings-author-none = Kein Name
 
 shortcuts-title = Tastenkürzel
 shortcuts-files = Dateien und Fenster

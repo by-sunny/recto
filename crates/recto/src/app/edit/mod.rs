@@ -25,6 +25,7 @@ use crate::markup::pen::Thickness;
 use crate::markup::sweep::Sweep;
 use crate::markup::tracing::Stamps;
 use crate::motion::{Beat, Spring};
+use crate::recovery::Rescued;
 use crate::signatures::Kept;
 use bar::{Bar, Tray, beads_of_tool};
 use forms::FormDesk;
@@ -111,7 +112,7 @@ pub(super) struct Desk {
     pub has_read_signatures: bool,
     pub safety: Safety,
     pub keeping: Option<Task<()>>,
-    pub rescued: Vec<(super::TabId, PathBuf)>,
+    pub rescued: Vec<(super::TabId, Rescued)>,
     unsaved: Vec<(super::TabId, Spring)>,
     pub stamps: Rc<RefCell<Stamps>>,
     pub panes: DeskPanes,
@@ -614,6 +615,22 @@ impl Recto {
         places
     }
 
+    pub(super) fn dialogs(
+        &mut self,
+        scene: &Scene,
+        backdrop: &Rc<Backdrop>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        [
+            self.signing_panel(scene, backdrop, window, cx),
+            self.question_element(scene, backdrop, window, cx),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
     pub(super) fn desk_elements(
         &mut self,
         scene: &Scene,
@@ -627,8 +644,6 @@ impl Recto {
             self.choices(scene, backdrop, window, cx),
             self.tray(scene, backdrop, window, cx),
             self.message_element(scene, backdrop, window, cx),
-            self.signing_panel(scene, backdrop, window, cx),
-            self.question_element(scene, backdrop, window, cx),
         ]
         .into_iter()
         .flatten()

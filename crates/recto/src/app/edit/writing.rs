@@ -7,6 +7,7 @@ use crate::lettering::{Lettering, Script};
 use crate::markup::inks::{Inkwell, on_page};
 use crate::motion::{Beat, Spring, mix, unit};
 use crate::theme::faded;
+use crate::turns::Turns;
 use crate::writer::{Form, Hand, Writer, WriterEvent, ascent, extent};
 use gpui::{
     AnyElement, BoxShadow, Context, Corners, Entity, Focusable, Role, Subscription, Window, fill,
@@ -70,7 +71,7 @@ impl TextDraft {
         })
     }
 
-    fn hand(&self, per_point: f32, dark: bool, window: &Window) -> Hand {
+    fn hand(&self, (per_point, turns): (f32, Turns), dark: bool, window: &Window) -> Hand {
         let script = script_of(self.family);
         Hand {
             script,
@@ -80,6 +81,7 @@ impl TextDraft {
             inset: TEXT_MARGIN * per_point,
             first_baseline: (TEXT_MARGIN + ascent(script, window) * self.size) * per_point,
             spacing: TEXT_SPACING * self.size * per_point,
+            turns,
         }
     }
 
@@ -152,6 +154,14 @@ impl Recto {
             .map_or(1.0, |reader| reader.pixels_per_point() as f32)
     }
 
+    pub(super) fn standing(&self) -> (f32, Turns) {
+        let turns = self
+            .current_tab()
+            .and_then(Tab::reader)
+            .map_or(Turns::None, |reader| reader.pages.turns());
+        (self.per_point(), turns)
+    }
+
     pub(super) fn begin_writing(
         &mut self,
         subject: Subject,
@@ -211,7 +221,7 @@ impl Recto {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let hand = draft.hand(self.per_point(), self.has_dark_pages(), window);
+        let hand = draft.hand(self.standing(), self.has_dark_pages(), window);
         let label = self.texts.annotate_text();
         let writer = self.begin_writing(
             Subject::Text(draft),
@@ -361,6 +371,7 @@ impl Recto {
             inset: 0.0,
             first_baseline: CARD_LETTERS,
             spacing: CARD_SPACING,
+            turns: Turns::None,
         }
     }
 
@@ -417,7 +428,7 @@ impl Recto {
     }
 
     pub(super) fn fit_text(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let (per_point, dark) = (self.per_point(), self.has_dark_pages());
+        let (standing, dark) = (self.standing(), self.has_dark_pages());
         let Some(writing) = &self.desk.writing else {
             return;
         };
@@ -430,7 +441,7 @@ impl Recto {
             .map_or(f32::MAX, |size| size.width);
         let text = writing.writer.read(cx).text().to_owned();
         draft.grow(&text, page_width, window);
-        let hand = draft.hand(per_point, dark, window);
+        let hand = draft.hand(standing, dark, window);
         writing
             .writer
             .clone()
@@ -657,17 +668,17 @@ impl Recto {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (per_point, dark) = (self.per_point(), self.has_dark_pages());
+        let (standing, dark) = (self.standing(), self.has_dark_pages());
         let writing = self.desk.writing.as_ref()?;
         let Subject::Text(draft) = &writing.subject else {
             return None;
         };
-        let hand = draft.hand(per_point, dark, window);
+        let hand = draft.hand(standing, dark, window);
         let (page, area, writer) = (draft.page, draft.area, writing.writer.clone());
         if writer.read(cx).hand() != hand {
             writer.update(cx, |writer, _| writer.set_hand(hand));
         }
-        let mut rect = self.window_rect(page, area)?;
+        let mut rect = self.room_rect(page, area)?;
         rect.x -= side;
         Some(place(rect).occlude().child(writer).into_any_element())
     }
@@ -683,7 +694,7 @@ impl Recto {
         let note = card.note.clone();
         let writer = card.text.clone();
         let live = card.share.target() > 0.5;
-        let anchor = self.window_rect(note.page, note.anchor)?;
+        let anchor = self.room_rect(note.page, note.anchor)?;
         let room = CARD_WIDTH - CARD_PADDING_ACROSS * 2.0;
         let text = writer.read(cx).text().to_owned();
         let lines = extent(&text, Script::Interface, CARD_LETTERS, room, window).lines;

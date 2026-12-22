@@ -11,10 +11,12 @@ use crate::lettering::{Face, Ink, Lettering, Script};
 use crate::markup::beads::EditControl;
 use crate::markup::inks::on_page;
 use crate::markup::pen::{Stroke, smooth_path};
-use crate::markup::tracing::{PageSpot, Placement, Stamps, paint_drawing, stroked};
+use crate::markup::spot::PageSpot;
+use crate::markup::tracing::{Placement, Stamps, paint_drawing, stroked};
 use crate::motion::{Beat, Spring, unit};
 use crate::signatures::{Kept, MOST_KEPT, PictureTrouble, Signature, keep, read_all};
 use crate::theme::{Palette, blend, faded, laid_over};
+use crate::turns::Turns;
 use crate::writer::{Form, Hand, Writer, WriterEvent};
 use gpui::{
     AnyElement, BorderStyle, Bounds, Context, Corners, Entity, FocusHandle, Focusable,
@@ -144,6 +146,7 @@ impl Recto {
             inset: PAD_MARGIN,
             first_baseline: PAD_HEIGHT * PAD_LINE - 6.0,
             spacing: NAME_SIZE,
+            turns: Turns::None,
         };
         let texts = self.texts;
         let name = cx.new(|cx| Writer::new("", Form::Line, hand, cx));
@@ -524,11 +527,7 @@ impl Recto {
             let width = room.0.min(room.1 / shape.aspect().max(0.01));
             let height = width * shape.aspect();
             let origin = bounds.center() - point(px(width / 2.0), px(height / 2.0));
-            let page = PageSpot {
-                origin,
-                per_point: 1.0,
-                dark,
-            };
+            let page = PageSpot::upright(origin, 1.0, dark);
             match shape.within(0.0, 0.0, width) {
                 AnnotationContent::Ink { strokes, .. } => {
                     for stroke in &strokes {
@@ -904,11 +903,7 @@ impl Recto {
                     window,
                 );
             }
-            let page = PageSpot {
-                origin: bounds.origin,
-                per_point: 1.0,
-                dark,
-            };
+            let page = PageSpot::upright(bounds.origin, 1.0, dark);
             match way {
                 Way::Draw => {
                     for stroke in &strokes {
@@ -1086,15 +1081,15 @@ fn paint_centered(
     );
     let width = room.0.min(room.1 / aspect.max(0.01));
     let height = width * aspect;
-    let page = PageSpot {
-        origin: pad.origin
+    let page = PageSpot::upright(
+        pad.origin
             + point(
                 px((pad.size.width.as_f32() - width) / 2.0),
                 px(14.0 + (room.1 - height) / 2.0),
             ),
-        per_point: 1.0,
+        1.0,
         dark,
-    };
+    );
     let drawing = Drawing {
         elements: vec![recto_edit::Element::Picture {
             picture: picture.clone(),

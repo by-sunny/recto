@@ -206,7 +206,7 @@ fn main() {
     }
     let steps = script(&kind);
     let opened = Instant::now();
-    recto::launch([target], move |recto, window, _| {
+    recto::launch_in(Some(trial_folders()), [target], move |recto, window, _| {
         let run = Run {
             steps: steps.into_iter(),
             phase: None,
@@ -559,4 +559,12 @@ fn large_form(pages: usize, fields: usize) -> Vec<u8> {
         objects.len() + 1
     ));
     file.into_bytes()
+}
+
+fn trial_folders() -> recto::Folders {
+    let own = std::env::var_os("RECTO_HOME").map(PathBuf::from);
+    let folder = own.unwrap_or_else(|| {
+        std::env::temp_dir().join(format!("recto-measure-{}", std::process::id()))
+    });
+    recto::Folders::inside(&folder)
 }

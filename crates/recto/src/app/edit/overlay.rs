@@ -6,8 +6,9 @@ use crate::app::Recto;
 use crate::app::pages::PageSheet;
 use crate::edits::Look;
 use crate::markup::inks::{DARK_INK, on_page};
+use crate::markup::spot::PageSpot;
 use crate::markup::sweep::Span;
-use crate::markup::tracing::{PageSpot, Placement, Stamps, paint_drawing};
+use crate::markup::tracing::{Placement, Stamps, paint_drawing};
 use crate::patches::{Inks, Patches};
 use crate::session::Picture;
 use crate::theme::{Palette, faded};
@@ -77,25 +78,13 @@ pub(in crate::app) struct PageOverlay {
 
 impl Recto {
     pub(in crate::app) fn overlays(&self, sheets: &[PageSheet]) -> Vec<PageOverlay> {
-        let dark = self.has_dark_pages();
-        let Some(per_point) = self
-            .current_tab()
-            .and_then(super::super::Tab::reader)
-            .map(|reader| reader.pixels_per_point() as f32)
-        else {
-            return Vec::new();
-        };
         sheets
             .iter()
             .filter_map(|sheet| {
                 let layers = self.layers_on(sheet.page);
                 let outlines = self.outlines_on(sheet.page);
                 (!layers.is_empty() || !outlines.is_empty()).then(|| PageOverlay {
-                    spot: PageSpot {
-                        origin: sheet.bounds.origin,
-                        per_point,
-                        dark,
-                    },
+                    spot: sheet.spot,
                     mask: sheet.bounds,
                     pictures: sheet.pictures.clone(),
                     layers,
@@ -347,7 +336,7 @@ impl Easel {
                 paint_drawing(drawing, placement, stamps, window);
             }
             Layer::Copy { source, offset } => {
-                let shift = point(px(offset.0 * spot.per_point), px(offset.1 * spot.per_point));
+                let shift = spot.window_way(offset.0, offset.1);
                 let mut target = spot.window_area(*source);
                 target.origin += shift;
                 window.with_content_mask(
@@ -398,8 +387,9 @@ impl Easel {
                 ));
             }
             Outline::Grip { at, outward, share } => {
+                let (across, down) = spot.turns.shown_way(outward.0, outward.1);
                 let center = spot.window_point(at.x, at.y)
-                    + point(px(outward.0 * FRAME_AWAY), px(outward.1 * FRAME_AWAY));
+                    + point(px(across * FRAME_AWAY), px(down * FRAME_AWAY));
                 let radius = px(GRIP / 2.0 * (0.6 + 0.4 * share));
                 let bounds = Bounds {
                     origin: center - point(radius, radius),

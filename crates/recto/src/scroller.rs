@@ -33,6 +33,10 @@ impl Scroller {
         self.position
     }
 
+    pub fn goal(&self) -> f64 {
+        self.glide.as_ref().map_or(self.position, |(goal, _)| *goal)
+    }
+
     pub fn view(&self) -> f64 {
         self.view
     }
@@ -56,6 +60,10 @@ impl Scroller {
     pub fn roll_by(&mut self, distance: f64) {
         let from = self.glide.as_ref().map_or(self.position, |(goal, _)| *goal);
         self.glide_to(from + distance, WHEEL_RESPONSE);
+    }
+
+    pub fn roll_to(&mut self, goal: f64) {
+        self.glide_to(goal, WHEEL_RESPONSE);
     }
 
     pub fn scroll_to(&mut self, goal: f64) {

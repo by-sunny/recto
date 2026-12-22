@@ -205,10 +205,18 @@ impl Recto {
         self.current_tab()?.reader()?.document.page_size(page)
     }
 
-    pub fn window_rect(&self, page: usize, area: PageRect) -> Option<Rect> {
+    pub(in crate::app) fn room_rect(&self, page: usize, area: PageRect) -> Option<Rect> {
         let reader = self.current_tab().and_then(Tab::reader)?;
         let mut rect = reader.view_rect(page, area);
         rect.x += self.chrome.side.value();
+        Some(rect)
+    }
+
+    pub fn window_rect(&self, page: usize, area: PageRect) -> Option<Rect> {
+        let mut rect = self.room_rect(page, area)?;
+        let origin = self.casing.origin();
+        rect.x += origin.x.as_f32();
+        rect.y += origin.y.as_f32();
         Some(rect)
     }
 
@@ -405,6 +413,10 @@ impl Recto {
             return false;
         }
         let (id, page) = (picked.id, picked.page);
+        let (x, y) = self
+            .current_tab()
+            .and_then(Tab::reader)
+            .map_or((x, y), |reader| reader.pages.turns().page_way(x, y));
         let area = picked.annotation.content.area();
         if let (Some(area), Some(size)) = (area, self.page_size(page)) {
             let offset = kept_on_page(area, (x, y), size);

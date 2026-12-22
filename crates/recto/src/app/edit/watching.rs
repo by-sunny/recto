@@ -190,7 +190,9 @@ impl Recto {
         };
         let pages: Vec<usize> = (0..document.page_count()).collect();
         reader.renderer.replace_document(document.clone(), &pages);
-        reader.pages = Arrangement::of(&document);
+        let (layout, turns) = (reader.pages.layout(), reader.pages.turns());
+        reader.pages = Arrangement::of(&document, layout, turns);
+        reader.whirl = None;
         reader.texts = TextLayers::new(document.clone());
         reader.document = document;
         reader.links.clear();

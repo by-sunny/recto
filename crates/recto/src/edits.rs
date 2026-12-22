@@ -377,9 +377,20 @@ pub struct Edits {
 }
 
 impl Edits {
-    pub fn new(document: Document, password: Option<&str>, stored_at: Option<&Path>) -> Self {
+    pub fn sign_as(&mut self, author: &str, document: &Document) {
+        let empty = EditSession::new(document.clone());
+        let session = std::mem::replace(&mut self.session, empty);
+        self.session = session.written_by(author);
+    }
+
+    pub fn new(
+        document: Document,
+        password: Option<&str>,
+        stored_at: Option<&Path>,
+        author: &str,
+    ) -> Self {
         let page_count = document.page_count();
-        let session = EditSession::unlocked_with(document, password);
+        let session = EditSession::unlocked_with(document, password).written_by(author);
         let session = match stored_at {
             Some(path) => session.stored_at(path),
             None => session,

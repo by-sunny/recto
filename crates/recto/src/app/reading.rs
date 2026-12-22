@@ -3,15 +3,16 @@ use super::foot::around_number;
 use crate::arrangement::PIXELS_PER_POINT;
 use crate::chrome::{Mode, Rect};
 use crate::field::{Field, FieldEvent};
+use crate::markup::spot::PageSpot;
 use crate::session::Reader;
 use crate::viewport::Spot;
 use futures_channel::mpsc::unbounded;
 use futures_util::StreamExt;
 use gpui::{
     ClipboardItem, Context, CursorStyle, Entity, MouseDownEvent, Pixels, Point, SharedString, Task,
-    Window,
+    Window, point, px,
 };
-use recto_document::{Link, PagePoint, PageRect};
+use recto_document::{Link, PagePoint, PageRect, PageSize};
 use recto_text::{
     LineBreaks, Search, SearchMatch, SearchOptions, SearchPattern, SearchState, SearchUpdate,
     Selection, SelectionUnit,
@@ -108,53 +109,72 @@ impl Reader {
         self.viewport.zoom() * PIXELS_PER_POINT
     }
 
-    pub fn place_at(&self, view: Spot) -> (usize, PagePoint) {
-        let last = self.pages.page_count().saturating_sub(1);
-        let near = self
-            .viewport
-            .pages_between(view.y, view.y + 1.0, &self.pages);
-        let page = near.start.min(last);
-        let page = if page > 0 {
-            let above = self.viewport.page_origin(page - 1, &self.pages).y
-                + self
-                    .pages
-                    .page(page - 1)
-                    .map_or(0.0, |extent| extent.height)
-                    * self.viewport.zoom();
-            let below = self.viewport.page_origin(page, &self.pages).y;
-            if below > view.y && view.y - above < below - view.y {
-                page - 1
-            } else {
-                page
-            }
-        } else {
-            page
-        };
+    pub(super) fn spot(&self, page: usize) -> PageSpot {
         let origin = self.viewport.page_origin(page, &self.pages);
-        let scale = self.pixels_per_point();
-        (
-            page,
-            PagePoint {
-                x: ((view.x - origin.x) / scale) as f32,
-                y: ((view.y - origin.y) / scale) as f32,
-            },
-        )
+        PageSpot {
+            turns: self.pages.turns(),
+            size: self.document.page_size(page).unwrap_or(PageSize {
+                width: 0.0,
+                height: 0.0,
+            }),
+            ..PageSpot::upright(
+                point(px(origin.x as f32), px(origin.y as f32)),
+                self.pixels_per_point() as f32,
+                false,
+            )
+        }
+    }
+
+    pub fn place_at(&self, view: Spot) -> (usize, PagePoint) {
+        let page = self.viewport.page_nearest(view, &self.pages);
+        (page, self.place_on_page(page, view))
+    }
+
+    pub fn place_on_page(&self, page: usize, view: Spot) -> PagePoint {
+        let position = point(px(view.x as f32), px(view.y as f32));
+        self.spot(page).page_point(position)
     }
 
     pub fn view_rect(&self, page: usize, area: PageRect) -> Rect {
-        let origin = self.viewport.page_origin(page, &self.pages);
-        let scale = self.pixels_per_point();
-        let place = |base: f64, points: f32| (base + f64::from(points) * scale) as f32;
-        let (x, y) = (place(origin.x, area.left), place(origin.y, area.top));
+        let area = self.spot(page).window_area(area);
         Rect::new(
-            x,
-            y,
-            place(origin.x, area.right) - x,
-            place(origin.y, area.bottom) - y,
+            area.left().as_f32(),
+            area.top().as_f32(),
+            area.size.width.as_f32(),
+            area.size.height.as_f32(),
         )
     }
 
-    fn link_at(&self, page: usize, point: PagePoint) -> Option<&Link> {
+    pub(super) fn reveal(&mut self, page: usize, area: PageRect, room: (f64, f64), place: f64) {
+        let zoom = self.viewport.target_zoom();
+        let on_page = self.shown_rect(page, area);
+        let pixels = PIXELS_PER_POINT * zoom;
+        let depth =
+            self.viewport.page_position(page, &self.pages).y + f64::from(on_page.top) * pixels;
+        let frame = self.viewport.frame();
+        let goal = self.viewport.goal();
+        let top = depth + frame.top - goal.y;
+        let bottom = top + f64::from(on_page.height()) * pixels;
+        let shown = self.view_rect(page, area);
+        let is_beside = shown.x < 0.0 || f64::from(shown.right()) > frame.width;
+        let is_hidden = top < room.0 || bottom > frame.height - room.1;
+        if is_beside || is_hidden {
+            let across = if is_beside {
+                goal.x + f64::from(shown.x) - frame.width * place
+            } else {
+                goal.x
+            };
+            let down = if is_hidden {
+                depth + frame.top - frame.height * place
+            } else {
+                goal.y
+            };
+            self.viewport
+                .scroll_on_page(page, Spot::new(across, down), &self.pages);
+        }
+    }
+
+    pub(super) fn link_at(&self, page: usize, point: PagePoint) -> Option<&Link> {
         self.links
             .get(&page)?
             .iter()
@@ -165,6 +185,7 @@ impl Reader {
 
 impl Recto {
     pub(super) fn view_spot(&self, position: Point<Pixels>) -> Spot {
+        let position = position - self.casing.origin();
         Spot::new(
             f64::from(position.x.as_f32() - self.chrome.side.value()),
             f64::from(position.y.as_f32()),
@@ -252,6 +273,11 @@ impl Recto {
     ) {
         self.shows_page_focus = false;
         self.focus.focus(window, cx);
+        window.prevent_default();
+        if self.is_presenting() {
+            self.click_slide(self.view_spot(event.position), cx);
+            return;
+        }
         self.close_menu(cx);
         self.close_link(cx);
         self.hide_selection_bar(cx);
@@ -615,24 +641,7 @@ impl Recto {
             else {
                 return;
             };
-            let zoom = reader.viewport.target_zoom();
-            let depth =
-                reader.pages.top(found.page) * zoom + f64::from(area.top) * PIXELS_PER_POINT * zoom;
-            let frame = reader.viewport.frame();
-            let goal = reader.viewport.goal();
-            let top = depth + frame.top - goal.y;
-            let shown = reader.view_rect(found.page, area);
-            let across = if f64::from(shown.right()) > frame.width || shown.x < 0.0 {
-                goal.x + f64::from(shown.x) - frame.width * HIT_PLACE
-            } else {
-                goal.x
-            };
-            if top < HIT_TOP || top > frame.height - HIT_BOTTOM || across != goal.x {
-                let down = depth + frame.top - frame.height * HIT_PLACE;
-                reader
-                    .viewport
-                    .scroll_to(Spot::new(across, down), &reader.pages);
-            }
+            reader.reveal(found.page, area, (HIT_TOP, HIT_BOTTOM), HIT_PLACE);
         });
     }
 

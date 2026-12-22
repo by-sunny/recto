@@ -3,9 +3,8 @@ use super::messages::{Answer, Asked, MessageAction};
 use super::recovering::Leaving;
 use crate::app::{Recto, Tab, TabId};
 use crate::disk::{Content, Fingerprint, Stamp, Watch};
-use crate::recovery::remove;
 use crate::session::title_of;
-use gpui::{Context, SharedString, Window};
+use gpui::{App, Context, SharedString, Window, WindowHandle};
 use recto_edit::{ChangeKind, SaveError, Saved, SignatureEffect, Snapshot, StorageError};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -99,6 +98,54 @@ fn with_extension(path: PathBuf) -> PathBuf {
     let mut name = path.into_os_string();
     name.push(".pdf");
     PathBuf::from(name)
+}
+
+fn windows_of(cx: &App) -> Vec<WindowHandle<Recto>> {
+    let mut windows: Vec<_> = cx.active_window().into_iter().collect();
+    for window in cx.windows() {
+        if !windows.contains(&window) {
+            windows.push(window);
+        }
+    }
+    windows
+        .into_iter()
+        .filter_map(|window| window.downcast::<Recto>())
+        .collect()
+}
+
+pub(crate) fn quit_when_all_agree(cx: &mut App) {
+    let windows = windows_of(cx);
+    for window in &windows {
+        let agrees = window.update(cx, |app, window, cx| {
+            let agrees = app.may_leave(true, window, cx);
+            if !agrees {
+                window.activate_window();
+            }
+            agrees
+        });
+        if matches!(agrees, Ok(false)) {
+            return;
+        }
+    }
+    let mut waits = false;
+    for window in &windows {
+        let _ = window.update(cx, |app, window, _| {
+            app.desk.safety.leaves = true;
+            waits |= app.parts_later(true, window);
+        });
+    }
+    if !waits {
+        cx.quit();
+    }
+}
+
+fn stay_after_all(cx: &mut App) {
+    for window in windows_of(cx) {
+        let _ = window.update(cx, |app, _, _| {
+            app.desk.safety.leaves = false;
+            app.desk.safety.leaving = None;
+        });
+    }
 }
 
 impl Recto {
@@ -384,7 +431,7 @@ impl Recto {
         let texts = self.texts;
         match how {
             How::To(path) => {
-                self.move_tab(id, path);
+                self.rename_tab(id, path, cx);
                 self.say(texts.file_saved_as(&title_of(path)), cx);
             }
             How::Copy(path) => {
@@ -398,7 +445,7 @@ impl Recto {
         }
     }
 
-    fn move_tab(&mut self, id: TabId, path: &Path) {
+    fn rename_tab(&mut self, id: TabId, path: &Path, cx: &mut Context<Self>) {
         if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
             path.clone_into(&mut tab.path);
             tab.title = title_of(path);
@@ -406,6 +453,9 @@ impl Recto {
                 path.clone_into(&mut reader.path);
             }
         }
+        let is_protected = self.tab_of(id).is_some_and(|tab| tab.is_protected);
+        self.remember_opening(id, is_protected, cx);
+        self.note_reading(cx);
     }
 
     fn mention_missing_fields(&mut self, cx: &mut Context<Self>) {
@@ -592,6 +642,9 @@ impl Recto {
                     reader.watch.accept();
                 }
             }
+            (Answer::Cancel, _) if matches!(after, After::Leave { .. }) => {
+                cx.defer(stay_after_all);
+            }
             _ => {}
         }
     }
@@ -638,8 +691,8 @@ impl Recto {
             .into_iter()
             .partition(|(tab, _)| *tab == id);
         self.desk.rescued = others;
-        for (_, folder) in own {
-            remove(&folder);
+        for (_, rescued) in own {
+            rescued.clear_away();
         }
         if let Some(reader) = self.reader_of(id) {
             reader.edits = None;
@@ -651,20 +704,36 @@ impl Recto {
     }
 
     fn leave_now(&mut self, quits: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.desk.safety.leaves = true;
+        if quits {
+            cx.defer(quit_when_all_agree);
+        } else if !self.parts_later(false, window) {
+            window.remove_window();
+        }
+    }
+
+    fn parts_later(&mut self, quits: bool, window: &Window) -> bool {
         for id in self.changed_tabs() {
             self.forget_changes(id);
         }
-        self.desk.safety.leaves = true;
-        if self.is_writing_files() {
+        let waits = self.is_writing_files();
+        if waits {
             self.desk.safety.leaving = Some(Leaving {
                 quits,
                 window: window.window_handle(),
             });
-        } else if quits {
-            cx.quit();
-        } else {
+        }
+        waits
+    }
+
+    pub(in crate::app) fn leave_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.may_leave(false, window, cx) {
             window.remove_window();
         }
+    }
+
+    pub fn waits_for_an_answer(&self) -> bool {
+        self.is_asking() || self.is_signing()
     }
 
     fn joins_running_save(&mut self, id: TabId, after: After) -> bool {
@@ -771,12 +840,6 @@ impl Recto {
             ],
         };
         self.ask(asked, window, cx);
-    }
-
-    pub(in crate::app) fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.may_leave(true, window, cx) {
-            cx.quit();
-        }
     }
 
     pub(in crate::app) fn explain_obstacle(&mut self, obstacle: &Obstacle, cx: &mut Context<Self>) {

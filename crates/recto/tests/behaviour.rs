@@ -5,7 +5,7 @@ use gpui::{
     TestAppContext, TouchPhase, point, px, size,
 };
 use recto::chrome::{Mode, Shade, TabId, Tool};
-use recto::{Control, SideView};
+use recto::{Control, Page, SideView};
 use std::time::Duration;
 use support::{Sample, Stage, encrypted, file_with};
 
@@ -439,10 +439,17 @@ fn the_menu_opens_works_by_keyboard_and_closes(cx: &mut TestAppContext) {
     stage.click(Control::More);
     stage.settle();
     assert_eq!(stage.read(|recto| recto.chrome().menu.value()), 1.0);
-    for _ in 0..5 {
+    for _ in 0..6 {
         stage.keys("down");
     }
     stage.keys("enter");
+    stage.settle();
+    assert_eq!(stage.read(|recto| recto.panel_page()), Some(Page::View));
+    stage.keys("up");
+    stage.keys("up");
+    stage.keys("enter");
+    stage.keys("escape");
+    stage.keys("escape");
     stage.settle();
     assert_eq!(stage.read(|recto| recto.chrome().menu.value()), 0.0);
     let zoom = stage.read(|recto| recto.zoom()).unwrap_or_default();

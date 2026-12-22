@@ -1,8 +1,9 @@
 use crate::disk::Fingerprint;
-use crate::folders::create_private;
+use crate::storage::create_private_folder;
 use std::fs::{self, File, TryLockError};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -19,15 +20,17 @@ pub struct Shelter {
     base_length: Option<usize>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
+pub struct Claim {
+    _lock: Arc<File>,
+}
+
+#[derive(Debug, Clone)]
 pub struct Rescued {
+    pub claim: Claim,
     pub folder: PathBuf,
     pub path: PathBuf,
     pub on_disk: Option<Fingerprint>,
-}
-
-pub fn system_folder() -> Option<PathBuf> {
-    crate::folders::for_state("recovery")
 }
 
 fn create_private_file(path: &Path) -> std::io::Result<File> {
@@ -57,14 +60,15 @@ fn write_safely(folder: &Path, name: &str, parts: &[&[u8]]) -> std::io::Result<(
 impl Shelter {
     pub fn build(parent: &Path) -> std::io::Result<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        create_private(parent)?;
+        create_private_folder(parent)?;
         let moment = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|elapsed| elapsed.as_nanos())
             .unwrap_or_default();
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         let folder = parent.join(format!("{moment:x}-{}-{number}", std::process::id()));
-        create_private(&folder)?;
+        let _gate = gate_of(parent)?;
+        create_private_folder(&folder)?;
         let lock = create_private_file(&folder.join(LOCK))?;
         lock.try_lock().map_err(|error| match error {
             TryLockError::Error(error) => error,
@@ -116,31 +120,53 @@ pub fn remove(folder: &Path) {
     let _ = fs::remove_dir(folder);
 }
 
+fn gate_of(parent: &Path) -> std::io::Result<File> {
+    let gate = create_private_file(&parent.with_extension("lock"))?;
+    match gate.lock() {
+        Err(error) if error.kind() != ErrorKind::Unsupported => Err(error),
+        _ => Ok(gate),
+    }
+}
+
 pub fn abandoned(parent: &Path) -> Vec<Rescued> {
     let Ok(entries) = fs::read_dir(parent) else {
+        return Vec::new();
+    };
+    let Ok(_gate) = gate_of(parent) else {
         return Vec::new();
     };
     let mut found: Vec<Rescued> = entries
         .flatten()
         .map(|entry| entry.path())
-        .filter(|folder| folder.is_dir() && !is_in_use(folder))
+        .filter(|folder| folder.is_dir())
         .filter_map(|folder| {
+            let claim = Claim::on(&folder)?;
             if is_unfinished(&folder) {
                 remove(&folder);
                 return None;
             }
-            read_about(&folder)
+            read_about(&folder, claim)
         })
         .collect();
     found.sort_by(|a, b| a.folder.cmp(&b.folder));
     found
 }
 
-fn is_in_use(folder: &Path) -> bool {
-    let Ok(lock) = File::options().write(true).open(folder.join(LOCK)) else {
-        return false;
-    };
-    matches!(lock.try_lock(), Err(TryLockError::WouldBlock))
+impl Claim {
+    fn on(folder: &Path) -> Option<Self> {
+        let lock = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(folder.join(LOCK))
+            .ok()?;
+        match lock.try_lock() {
+            Err(TryLockError::WouldBlock) => None,
+            _ => Some(Self {
+                _lock: Arc::new(lock),
+            }),
+        }
+    }
 }
 
 fn is_unfinished(folder: &Path) -> bool {
@@ -149,7 +175,7 @@ fn is_unfinished(folder: &Path) -> bool {
         .any(|name| matches!(folder.join(name).try_exists(), Ok(false)))
 }
 
-fn read_about(folder: &Path) -> Option<Rescued> {
+fn read_about(folder: &Path, claim: Claim) -> Option<Rescued> {
     let about = fs::read(folder.join(ABOUT)).ok()?;
     let mut lines = about.splitn(3, |byte| *byte == b'\n');
     let mut line = || lines.next();
@@ -164,6 +190,7 @@ fn read_about(folder: &Path) -> Option<Rescued> {
         })
     });
     Some(Rescued {
+        claim,
         folder: folder.to_owned(),
         path: path_from(line()?),
         on_disk,
@@ -182,6 +209,12 @@ fn path_from(bytes: &[u8]) -> PathBuf {
 }
 
 impl Rescued {
+    pub fn clear_away(self) {
+        let Self { claim, folder, .. } = self;
+        drop(claim);
+        remove(&folder);
+    }
+
     pub fn read(&self) -> std::io::Result<Vec<u8>> {
         let mut bytes = fs::read(self.folder.join(BASE))?;
         bytes.extend(fs::read(self.folder.join(CHANGES))?);
@@ -221,7 +254,11 @@ mod tests {
             (path, Some(print))
         );
         assert_eq!(found[0].read().expect("bytes"), b"base and even more");
-        remove(&found[0].folder);
+        assert!(abandoned(&parent).is_empty());
+        let folder = found[0].folder.clone();
+        drop(found);
+        assert_eq!(abandoned(&parent).len(), 1);
+        remove(&folder);
         assert!(abandoned(&parent).is_empty());
         let _ = fs::remove_dir_all(parent);
     }

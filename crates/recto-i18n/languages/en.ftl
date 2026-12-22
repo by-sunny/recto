@@ -89,6 +89,7 @@ file-copy-suffix = { $name } (copy)
 file-kind-pdf = PDF documents
 file-kind-image = Images
 file-kind-all = All files
+file-recent-forget = Remove from list
 
 welcome-title = Open a PDF
 welcome-hint = Drop a file here or choose one.
@@ -151,6 +152,7 @@ page-first = First page
 page-last = Last page
 page-back = Previous view
 page-forward = Next view
+page-in-document = Position in document
 
 view-zoom = Zoom
 view-zoom-in = Zoom in
@@ -173,6 +175,7 @@ view-end-presentation = End presentation
 view-hide-controls = Hide controls
 view-show-controls = Show controls
 view-controls-hidden = Press { $key } to show the controls
+view-black-screen = Black screen
 
 search-open = Search
 search-field = Search in document
@@ -359,11 +362,13 @@ open-failed-encryption = The file uses a type of encryption that Recto does not 
 open-failed-missing = The file no longer exists or was moved.
 open-failed-permission = Permission to read the file is missing.
 open-failed-other = The file cannot be read: { $reason }
+open-running = Opening…
 
 draw-failed-title = This page cannot be displayed
 draw-failed-damaged = The page is damaged.
 draw-failed-slow = Drawing the page took too long.
 draw-failed-memory = The page needs too much memory.
+draw-running = Drawing page…
 
 save-failed-title = “{ $name }” was not saved
 save-failed-read-only = The file is read only. Save it under a different name.
@@ -427,6 +432,7 @@ settings-dark-pages = Dark pages in dark mode
 settings-author = Name on annotations
 settings-restore = Restore defaults
 settings-failed = The settings were not saved: { $reason }
+settings-author-none = No name
 
 shortcuts-title = Keyboard shortcuts
 shortcuts-files = Files and windows

@@ -85,6 +85,7 @@ file-copy-suffix = { $name } (copia)
 file-kind-pdf = Documentos PDF
 file-kind-image = Imágenes
 file-kind-all = Todos los archivos
+file-recent-forget = Quitar de la lista
 
 welcome-title = Abrir un PDF
 welcome-hint = Basta con arrastrar un archivo aquí o elegirlo.
@@ -147,6 +148,7 @@ page-first = Primera página
 page-last = Última página
 page-back = Vista anterior
 page-forward = Vista siguiente
+page-in-document = Posición en el documento
 
 view-zoom = Zoom
 view-zoom-in = Ampliar
@@ -169,6 +171,7 @@ view-end-presentation = Terminar presentación
 view-hide-controls = Ocultar controles
 view-show-controls = Mostrar controles
 view-controls-hidden = { $key } vuelve a mostrar los controles
+view-black-screen = Pantalla en negro
 
 search-open = Buscar
 search-field = Buscar en el documento
@@ -355,11 +358,13 @@ open-failed-encryption = El archivo usa un tipo de cifrado que Recto no admite.
 open-failed-missing = El archivo ya no existe o se ha movido.
 open-failed-permission = No hay permiso para leer el archivo.
 open-failed-other = No se puede leer el archivo: { $reason }
+open-running = Abriendo…
 
 draw-failed-title = No se puede mostrar esta página
 draw-failed-damaged = La página está dañada.
 draw-failed-slow = La página ha tardado demasiado en mostrarse.
 draw-failed-memory = La página necesita demasiada memoria.
+draw-running = Dibujando la página…
 
 save-failed-title = “{ $name }” no se ha guardado
 save-failed-read-only = El archivo es de solo lectura. Guardarlo con otro nombre.
@@ -423,6 +428,7 @@ settings-dark-pages = Páginas oscuras en modo oscuro
 settings-author = Nombre en las anotaciones
 settings-restore = Restaurar valores predeterminados
 settings-failed = No se han guardado los ajustes: { $reason }
+settings-author-none = Sin nombre
 
 shortcuts-title = Atajos de teclado
 shortcuts-files = Archivos y ventanas

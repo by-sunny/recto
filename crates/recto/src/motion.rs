@@ -64,12 +64,20 @@ impl Spring {
         self.config = critically_damped(response);
     }
 
+    pub fn answer_in(&mut self, response: f32) {
+        self.config = critically_damped(response);
+    }
+
     pub fn jump(&mut self, value: f32) {
         self.target = value;
         self.state = SpringState {
             position: value,
             velocity: 0.0,
         };
+    }
+
+    pub fn jump_keeping_speed(&mut self, value: f32) {
+        self.state.position = value;
     }
 
     pub fn push(&mut self, velocity: f32) {

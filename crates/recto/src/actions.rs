@@ -9,6 +9,8 @@ actions!(
         ReopenTab,
         NextTab,
         PreviousTab,
+        MoveTabForward,
+        MoveTabBack,
         Quit,
         Find,
         FindNext,
@@ -37,19 +39,41 @@ actions!(
         Escape,
         FocusNext,
         FocusPrevious,
+        ToggleMenu,
         MenuDown,
         MenuUp,
+        MenuLeft,
+        MenuRight,
+        FitPage,
+        ShowContinuous,
+        ShowSinglePage,
+        ShowTwoPages,
+        ShowTwoPagesWithCover,
+        TurnLeft,
+        TurnRight,
+        Present,
+        ShowSettings,
+        ShowInfo,
+        ShowShortcuts,
+        NewWindow,
+        NextSlide,
+        PreviousSlide,
+        ToggleBlack,
+        HidePointer,
     ]
 );
 
 pub const WINDOW: &str = "Recto";
 pub const PAGES: &str = "Pages";
 pub const MENU: &str = "Menu";
+pub const STAGE: &str = "Stage";
+pub const POINTER_KEY: &str = "f24";
 
 pub fn bind_keys(cx: &mut App) {
     let everywhere = Some(WINDOW);
     let reading = Some(PAGES);
     let menu = Some(MENU);
+    let stage = Some(STAGE);
     cx.bind_keys([
         KeyBinding::new(main_key!("o"), OpenFile, everywhere),
         KeyBinding::new(main_key!("w"), CloseTab, everywhere),
@@ -59,6 +83,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-shift-tab", PreviousTab, everywhere),
         KeyBinding::new("ctrl-pagedown", NextTab, everywhere),
         KeyBinding::new("ctrl-pageup", PreviousTab, everywhere),
+        KeyBinding::new("ctrl-shift-pagedown", MoveTabForward, everywhere),
+        KeyBinding::new("ctrl-shift-pageup", MoveTabBack, everywhere),
         KeyBinding::new(main_key!("q"), Quit, everywhere),
         KeyBinding::new(main_key!("f"), Find, everywhere),
         KeyBinding::new(main_key!("g"), FindNext, everywhere),
@@ -71,6 +97,19 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(main_key!("1"), ActualSize, everywhere),
         KeyBinding::new(main_key!("0"), ActualSize, everywhere),
         KeyBinding::new(main_key!("2"), FitWidth, everywhere),
+        KeyBinding::new(main_key!("3"), FitPage, everywhere),
+        KeyBinding::new(main_key!("4"), ShowContinuous, everywhere),
+        KeyBinding::new(main_key!("5"), ShowSinglePage, everywhere),
+        KeyBinding::new(main_key!("6"), ShowTwoPages, everywhere),
+        KeyBinding::new(main_key!("7"), ShowTwoPagesWithCover, everywhere),
+        KeyBinding::new(main_key!("r"), TurnRight, everywhere),
+        KeyBinding::new(main_key!("shift-r"), TurnLeft, everywhere),
+        KeyBinding::new("f5", Present, everywhere),
+        KeyBinding::new(main_key!(","), ShowSettings, everywhere),
+        KeyBinding::new(main_key!("i"), ShowInfo, everywhere),
+        KeyBinding::new("f1", ShowShortcuts, everywhere),
+        KeyBinding::new("f10", ToggleMenu, everywhere),
+        KeyBinding::new(main_key!("n"), NewWindow, everywhere),
         KeyBinding::new(main_key!("home"), FirstPage, everywhere),
         KeyBinding::new(main_key!("end"), LastPage, everywhere),
         KeyBinding::new(main_key!("l"), GoToPage, everywhere),
@@ -99,5 +138,24 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-space", ScreenUp, reading),
         KeyBinding::new("down", MenuDown, menu),
         KeyBinding::new("up", MenuUp, menu),
+        KeyBinding::new("left", MenuLeft, menu),
+        KeyBinding::new("right", NextSlide, stage),
+        KeyBinding::new("down", NextSlide, stage),
+        KeyBinding::new("pagedown", NextSlide, stage),
+        KeyBinding::new("space", NextSlide, stage),
+        KeyBinding::new("enter", NextSlide, stage),
+        KeyBinding::new("n", NextSlide, stage),
+        KeyBinding::new("left", PreviousSlide, stage),
+        KeyBinding::new("up", PreviousSlide, stage),
+        KeyBinding::new("pageup", PreviousSlide, stage),
+        KeyBinding::new("shift-space", PreviousSlide, stage),
+        KeyBinding::new("backspace", PreviousSlide, stage),
+        KeyBinding::new("p", PreviousSlide, stage),
+        KeyBinding::new("home", FirstPage, stage),
+        KeyBinding::new("end", LastPage, stage),
+        KeyBinding::new("b", ToggleBlack, stage),
+        KeyBinding::new(".", ToggleBlack, stage),
+        KeyBinding::new(POINTER_KEY, HidePointer, everywhere),
+        KeyBinding::new("right", MenuRight, menu),
     ]);
 }

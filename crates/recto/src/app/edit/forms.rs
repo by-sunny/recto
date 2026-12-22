@@ -13,7 +13,6 @@ use crate::markup::inks::on_page;
 use crate::motion::{Beat, Spring, unit};
 use crate::scroller::Scroller;
 use crate::theme::{blend, faded};
-use crate::viewport::Spot;
 use crate::writer::{Form, Hand, Writer, WriterEvent, ascent, descent};
 use gpui::{
     AnyElement, BorderStyle, Bounds, Context, Corners, CursorStyle, Entity, FocusHandle, Pixels,
@@ -184,7 +183,7 @@ impl Recto {
     }
 
     pub(super) fn fields_take_pointer(&self) -> bool {
-        self.mode != Mode::Markup || self.tool.marks_text()
+        !self.is_presenting() && (self.mode != Mode::Markup || self.tool.marks_text())
     }
 
     pub(super) fn field_under(&self, page: usize, point: PagePoint) -> Option<(FieldId, usize)> {
@@ -302,7 +301,7 @@ impl Recto {
         } else {
             (area.height() + (above - below) * size) / 2.0
         };
-        let per_point = self.per_point();
+        let (per_point, turns) = self.standing();
         Some(Hand {
             script,
             size: size * per_point,
@@ -311,6 +310,7 @@ impl Recto {
             inset: PADDING * per_point,
             first_baseline: first_baseline * per_point,
             spacing: LINE_SPACING * size * per_point,
+            turns,
         })
     }
 
@@ -609,26 +609,7 @@ impl Recto {
     pub(super) fn reveal(&mut self, page: usize, area: PageRect, cx: &mut Context<Self>) {
         self.stir(cx);
         self.with_reader(|reader| {
-            let zoom = reader.viewport.target_zoom();
-            let pixels = crate::arrangement::PIXELS_PER_POINT * zoom;
-            let depth = reader.pages.top(page) * zoom + f64::from(area.top) * pixels;
-            let frame = reader.viewport.frame();
-            let goal = reader.viewport.goal();
-            let top = depth + frame.top - goal.y;
-            let bottom = top + f64::from(area.height()) * pixels;
-            let shown = reader.view_rect(page, area);
-            let is_beside = f64::from(shown.x) < 0.0 || f64::from(shown.x) > frame.width;
-            let across = if is_beside {
-                goal.x + f64::from(shown.x) - frame.width * FIELD_PLACE
-            } else {
-                goal.x
-            };
-            if top < FIELD_TOP || bottom > frame.height - FIELD_BOTTOM || is_beside {
-                let down = depth + frame.top - frame.height * FIELD_PLACE;
-                reader
-                    .viewport
-                    .scroll_to(Spot::new(across, down), &reader.pages);
-            }
+            reader.reveal(page, area, (FIELD_TOP, FIELD_BOTTOM), FIELD_PLACE);
         });
         cx.notify();
     }
@@ -934,7 +915,7 @@ impl Recto {
             .map(|drying| (drying.writer.clone(), drying.page, drying.area))
             .collect();
         for (writer, page, area) in dried {
-            if let Some(mut rect) = self.window_rect(page, area) {
+            if let Some(mut rect) = self.room_rect(page, area) {
                 rect.x -= side;
                 elements.push(place(rect).child(writer).into_any_element());
             }
@@ -958,7 +939,7 @@ impl Recto {
         {
             writer.update(cx, |writer, _| writer.set_hand(hand));
         }
-        if let Some(mut rect) = self.window_rect(draft.page, draft.area) {
+        if let Some(mut rect) = self.room_rect(draft.page, draft.area) {
             rect.x -= side;
             let paper = on_page(recto_edit::Color::WHITE, self.has_dark_pages());
             elements.push(
@@ -991,7 +972,7 @@ impl Recto {
             .filter_map(|(id, widget)| {
                 let (id, widget) = (*id, *widget);
                 let field = edits.field(id)?;
-                let mut rect = self.window_rect(page, field.widgets.get(widget)?.area)?;
+                let mut rect = self.room_rect(page, field.widgets.get(widget)?.area)?;
                 rect.x -= side;
                 let element = place(rect)
                     .id(SharedString::from(format!("field {id:?} {widget}")))
@@ -1035,7 +1016,7 @@ impl Recto {
 
     fn choices_place(&self, scene: &Scene, window: &Window) -> Option<(Rect, bool)> {
         let choices = self.desk.form.choices.as_ref()?;
-        let anchor = self.window_rect(choices.page, choices.area)?;
+        let anchor = self.room_rect(choices.page, choices.area)?;
         let widest = choices
             .options
             .iter()

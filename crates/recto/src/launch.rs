@@ -1,88 +1,404 @@
-use crate::app::{Recto, prepare};
+use crate::app::{Recto, prepare, texts_of};
+use crate::history::{History, Session, WindowShape};
+use crate::keeper::Keeper;
+use crate::meeting::{Answer, Meeting, Visit, meet, room_of_this_display};
+use crate::memory::Memory;
+use crate::preferences::Preferences;
 use crate::session::{Opened, Refusal, open_file};
+use crate::storage::{Entries, Folders, Shelf};
 use crate::system::follow_reduced_motion;
+use futures_channel::mpsc::{UnboundedReceiver, unbounded};
+use futures_util::StreamExt;
 use gpui::{
-    App, AppContext, Bounds, Entity, QuitMode, SharedString, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, px, size,
+    App, AppContext, AsyncApp, Bounds, Entity, Global, Pixels, QuitMode, SharedString, Size,
+    TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowHandle, WindowOptions, point,
+    px, size,
 };
-use recto_i18n::Texts;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
+use std::sync::LazyLock;
+use std::sync::mpsc::{Receiver, channel};
 use std::thread::{self, JoinHandle};
 
 const NAME: &str = "Recto";
 const APP_ID: &str = "recto";
+const LEAST: Size<Pixels> = size(px(480.0), px(360.0));
+const LARGEST: Size<Pixels> = size(px(8000.0), px(8000.0));
+const USUAL_SHAPE: WindowShape = WindowShape {
+    width: 1280.0,
+    height: 860.0,
+    is_maximized: false,
+};
+const OWN_FRAME: &str = "RECTO_OWN_FRAME";
+const CAN_COME_FORWARD: bool = cfg!(any(windows, target_os = "macos"));
+const DRAWS_ITS_TITLEBAR: bool = cfg!(any(windows, target_os = "macos"));
 
-type Opening = (PathBuf, JoinHandle<Result<Opened, Refusal>>);
+type FirstFile = (PathBuf, Result<Opened, Refusal>);
 
-fn start_opening(path: PathBuf) -> Option<Opening> {
-    let source = path.clone();
-    thread::Builder::new()
-        .name("recto-open".into())
-        .spawn(move || open_file(&source, None))
-        .ok()
-        .map(|opening| (path, opening))
+struct Shelves {
+    settings: Shelf,
+    memory: Shelf,
 }
+
+#[derive(Default)]
+struct Stored {
+    settings: Entries,
+    memory: Entries,
+    window: Option<WindowShape>,
+}
+
+#[derive(Default)]
+struct Beginning {
+    first: Option<FirstFile>,
+    asleep: Session,
+}
+
+impl Shelves {
+    fn in_folders(folders: &Folders) -> Self {
+        Self {
+            settings: Shelf::new(&folders.settings, "settings"),
+            memory: Shelf::new(&folders.memory, "history").without_copies(),
+        }
+    }
+
+    fn put_to_use(self, settings: &Entries, memory: Entries, cx: &mut App) {
+        Keeper::use_shelf(self.settings, settings, cx);
+        Memory::use_shelf(self.memory, memory, cx);
+    }
+}
+
+impl Stored {
+    fn read(shelves: Option<&Shelves>) -> (Self, Session) {
+        let Some(shelves) = shelves else {
+            return Default::default();
+        };
+        let (settings, memory) = (shelves.settings.read(), shelves.memory.read());
+        let History {
+            window, session, ..
+        } = History::read(&memory);
+        let session = if Preferences::read(&settings).reopens {
+            session
+        } else {
+            Session::default()
+        };
+        let stored = Self {
+            settings,
+            memory,
+            window,
+        };
+        (stored, session)
+    }
+}
+
+impl Beginning {
+    fn open(path: Option<PathBuf>, mut asleep: Session) -> Self {
+        asleep.paths.retain(|known| Some(known) != path.as_ref());
+        let path = path.or_else(|| {
+            let current = asleep.current.min(asleep.paths.len().saturating_sub(1));
+            asleep.paths.get(current).cloned()
+        });
+        let first = path.map(|path| {
+            let result = open_file(&path, None);
+            (path, result)
+        });
+        Self { first, asleep }
+    }
+}
+
+pub fn remember_in(folder: &Path, cx: &mut App) {
+    let shelves = Shelves::in_folders(&Folders::inside(folder));
+    let (settings, memory) = (shelves.settings.read(), shelves.memory.read());
+    shelves.put_to_use(&settings, memory, cx);
+}
+
+pub fn remembered_session(folder: &Path) -> Session {
+    History::read(&Shelf::new(folder, "history").read()).session
+}
+
+pub fn visit_from(arguments: impl IntoIterator<Item = PathBuf>) -> Visit {
+    let mut visit = Visit::default();
+    for argument in arguments {
+        if argument.as_os_str() == "--new-window" {
+            visit.new_window = true;
+        } else {
+            let path = std::path::absolute(&argument).unwrap_or(argument);
+            visit.paths.push(without_detours(path));
+        }
+    }
+    visit
+}
+
+fn without_detours(path: PathBuf) -> PathBuf {
+    if !path.components().any(|part| part == Component::ParentDir) {
+        return path;
+    }
+    let direct = path.parent().and_then(|folder| {
+        let folder = folder.canonicalize().ok()?;
+        Some(folder.join(path.file_name()?))
+    });
+    direct.unwrap_or(path)
+}
+
+#[derive(Default)]
+struct Homes(Option<Folders>);
+
+impl Global for Homes {}
 
 pub fn launch(
-    paths: impl IntoIterator<Item = PathBuf>,
+    arguments: impl IntoIterator<Item = PathBuf>,
     when_ready: impl FnOnce(&Entity<Recto>, &mut Window, &mut App) + 'static,
 ) {
-    let mut paths = paths
-        .into_iter()
-        .map(|path| std::path::absolute(&path).unwrap_or(path));
-    let first = paths.next().and_then(start_opening);
-    let rest: Vec<_> = paths.collect();
-    gpui_platform::application()
-        .with_quit_mode(QuitMode::LastWindowClosed)
-        .run(move |cx: &mut App| {
-            if let Err(error) = prepare(cx) {
-                eprintln!("recto: {error}");
-            }
-            follow_reduced_motion(cx);
-            open_window(Texts::for_system(), first, rest, when_ready, cx);
-        });
+    launch_in(Folders::of_this_user(), arguments, when_ready);
 }
 
-fn open_window(
-    texts: Texts,
-    first: Option<Opening>,
-    rest: Vec<PathBuf>,
+pub fn launch_in(
+    folders: Option<Folders>,
+    arguments: impl IntoIterator<Item = PathBuf>,
     when_ready: impl FnOnce(&Entity<Recto>, &mut Window, &mut App) + 'static,
-    cx: &mut App,
 ) {
-    let bounds = Bounds::centered(None, size(px(1280.0), px(860.0)), cx);
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
-        titlebar: Some(TitlebarOptions {
-            title: Some(SharedString::from(NAME)),
-            ..TitlebarOptions::default()
-        }),
-        app_id: Some(APP_ID.to_owned()),
-        window_min_size: Some(size(px(480.0), px(360.0))),
-        inactive_frame_interval: None,
-        ..WindowOptions::default()
-    };
-    let opened = cx.open_window(options, move |window, cx| {
-        let recto = cx.new(|cx| {
-            let mut recto = Recto::new(texts, window, cx);
-            if let Some((path, opening)) = first
-                && let Ok(result) = opening.join()
-            {
-                recto.open_ready(&path, result, window, cx);
-            }
-            for path in rest {
-                recto.open(path, window, cx);
-            }
+    let visit = visit_from(arguments);
+    let meeting = folders.as_ref().map_or(Meeting::Alone, |folders| {
+        meet(&folders.meeting, &room_of_this_display(), &visit)
+    });
+    if matches!(meeting, Meeting::HandedOver) {
+        return;
+    }
+    let shelves = folders.as_ref().map(Shelves::in_folders);
+    let mut paths = visit.paths.into_iter();
+    let first = paths.next();
+    let rest: Vec<_> = paths.collect();
+    let reading = Reading::start(shelves.as_ref(), first);
+    let (sender, visits) = unbounded::<(Visit, Option<Answer>)>();
+    let is_first = matches!(meeting, Meeting::First(_));
+    if let Meeting::First(host) = meeting {
+        let sender = sender.clone();
+        host.welcome(move |visit, answer| sender.unbounded_send((visit, Some(answer))).is_ok());
+    }
+    let application = gpui_platform::application().with_quit_mode(QuitMode::LastWindowClosed);
+    application.on_open_urls(move |addresses| {
+        let paths = addresses.iter().filter_map(|address| {
+            let address = url::Url::parse(address).ok()?;
+            address.to_file_path().ok()
+        });
+        let visit = visit_from(paths);
+        let _ = sender.unbounded_send((visit, None));
+    });
+    application.run(move |cx: &mut App| {
+        if let Err(error) = prepare(cx) {
+            eprintln!("recto: {error}");
+        }
+        cx.set_global(Homes(folders));
+        follow_reduced_motion(cx);
+        let stored = reading.stored();
+        let options = options(stored.window, cx);
+        if let Some(shelves) = shelves {
+            shelves.put_to_use(&stored.settings, stored.memory, cx);
+        }
+        let opened = cx.open_window(options, move |window, cx| {
+            let beginning = reading.beginning();
+            let recto = new_recto(window, cx);
+            recto.update(cx, |recto, cx| {
+                recto.lay_asleep(beginning.asleep, cx);
+                if let Some((path, result)) = beginning.first {
+                    recto.open_ready(&path, result, window, cx);
+                }
+                for path in rest {
+                    recto.open(path, window, cx);
+                }
+                if is_first {
+                    recto.restore_unsaved(window, cx);
+                }
+            });
+            when_ready(&recto, window, cx);
             recto
         });
-        when_ready(&recto, window, cx);
+        cx.spawn(async move |cx| {
+            if let Err(error) = opened.await {
+                eprintln!("recto: {error}");
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
+        cx.spawn(async move |cx| receive_visits(visits, cx).await)
+            .detach();
+    });
+}
+
+struct Reading {
+    stored: Receiver<Stored>,
+    beginning: Option<JoinHandle<Beginning>>,
+    path: Option<PathBuf>,
+}
+
+impl Reading {
+    fn start(shelves: Option<&Shelves>, first: Option<PathBuf>) -> Self {
+        let own = shelves.map(|shelves| Shelves {
+            settings: shelves.settings.clone(),
+            memory: shelves.memory.clone(),
+        });
+        let (sender, stored) = channel();
+        let path = first.clone();
+        let beginning = thread::Builder::new()
+            .name("recto-open".into())
+            .spawn(move || {
+                let (stored, session) = Stored::read(own.as_ref());
+                let _ = sender.send(stored);
+                Beginning::open(first, session)
+            })
+            .ok();
+        Self {
+            stored,
+            beginning,
+            path,
+        }
+    }
+
+    fn stored(&self) -> Stored {
+        self.stored.recv().unwrap_or_default()
+    }
+
+    fn beginning(self) -> Beginning {
+        self.beginning
+            .and_then(|beginning| beginning.join().ok())
+            .unwrap_or_else(|| Beginning::open(self.path, Session::default()))
+    }
+}
+
+pub fn own_frame() -> Option<bool> {
+    static WANTED: LazyLock<Option<bool>> =
+        LazyLock::new(|| std::env::var(OWN_FRAME).ok().map(|wanted| wanted != "0"));
+    *WANTED
+}
+
+fn options(shape: Option<WindowShape>, cx: &App) -> WindowOptions {
+    let shape = shape.unwrap_or(USUAL_SHAPE);
+    let whole = cx
+        .primary_display()
+        .map_or(LARGEST, |display| display.bounds().size);
+    let edge = |wanted: f32, least: Pixels, most: Pixels| px(wanted).min(most).max(least);
+    let wanted = size(
+        edge(shape.width, LEAST.width, whole.width),
+        edge(shape.height, LEAST.height, whole.height),
+    );
+    let bounds = Bounds::centered(None, wanted, cx);
+    WindowOptions {
+        window_bounds: Some(if shape.is_maximized {
+            WindowBounds::Maximized(bounds)
+        } else {
+            WindowBounds::Windowed(bounds)
+        }),
+        titlebar: Some(TitlebarOptions {
+            title: Some(SharedString::from(NAME)),
+            appears_transparent: DRAWS_ITS_TITLEBAR,
+            traffic_light_position: Some(point(px(22.0), px(29.0))),
+        }),
+        app_owns_titlebar_drag: cfg!(target_os = "macos"),
+        window_decorations: (own_frame() == Some(true)).then_some(WindowDecorations::Client),
+        app_id: Some(APP_ID.to_owned()),
+        window_min_size: Some(LEAST),
+        inactive_frame_interval: None,
+        ..WindowOptions::default()
+    }
+}
+
+fn new_recto(window: &mut Window, cx: &mut App) -> Entity<Recto> {
+    let texts = texts_of(Keeper::preferences(cx));
+    let homes = cx.try_global::<Homes>().and_then(|homes| homes.0.clone());
+    cx.new(|cx| {
+        let mut recto = Recto::new(texts, window, cx);
+        if let Some(folders) = homes {
+            recto.keep_signatures_in(folders.signatures);
+            recto.keep_recovery_copies_in(folders.recovery);
+        }
+        recto
+    })
+}
+
+pub fn open_new_window(paths: Vec<PathBuf>, cx: &mut App) {
+    let shape = Memory::history(cx).window;
+    let opened = cx.open_window(options(shape, cx), move |window, cx| {
+        let recto = new_recto(window, cx);
+        recto.update(cx, |recto, cx| {
+            for path in paths {
+                recto.open(path, window, cx);
+            }
+        });
         recto
     });
-    cx.spawn(async move |cx| {
+    cx.spawn(async move |_| {
         if let Err(error) = opened.await {
             eprintln!("recto: {error}");
-            cx.update(|cx| cx.quit());
         }
     })
     .detach();
+}
+
+async fn receive_visits(mut visits: UnboundedReceiver<(Visit, Option<Answer>)>, cx: &mut AsyncApp) {
+    while let Some((visit, answer)) = visits.next().await {
+        if answer.as_ref().is_some_and(|answer| !answer.is_awaited()) {
+            continue;
+        }
+        cx.update(|cx| welcome(visit, cx));
+        if let Some(answer) = answer {
+            answer.taken();
+        }
+    }
+}
+
+fn welcome(visit: Visit, cx: &mut App) {
+    let Visit { paths, new_window } = visit;
+    let window = (!new_window).then(|| seen_window(cx)).flatten();
+    let Some(window) = window else {
+        open_new_window(paths, cx);
+        return;
+    };
+    cx.activate(true);
+    let _ = window.update(cx, |recto, window, cx| {
+        for path in paths {
+            recto.open(path, window, cx);
+        }
+        window.activate_window();
+    });
+}
+
+fn seen_window(cx: &mut App) -> Option<WindowHandle<Recto>> {
+    let mut windows: Vec<_> = cx.active_window().into_iter().collect();
+    windows.extend(cx.window_stack().unwrap_or_default());
+    windows.extend(cx.windows());
+    windows
+        .into_iter()
+        .filter_map(|window| window.downcast::<Recto>())
+        .find(|window| {
+            window
+                .update(cx, |recto, window, _| {
+                    let is_seen = CAN_COME_FORWARD || window.visibility().is_visible();
+                    is_seen && !recto.waits_for_an_answer()
+                })
+                .unwrap_or(false)
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arguments_become_absolute_paths() {
+        let visit = visit_from(["a.pdf", "--new-window", "/b.pdf"].map(PathBuf::from));
+        assert!(visit.new_window);
+        assert_eq!(visit.paths.len(), 2);
+        assert!(visit.paths.iter().all(|path| path.is_absolute()));
+        assert!(visit.paths[0].ends_with("a.pdf"));
+    }
+
+    #[test]
+    fn a_way_back_in_a_path_is_taken_out() {
+        let folder = std::env::temp_dir().canonicalize().expect("a folder");
+        let around = folder
+            .join("..")
+            .join(folder.file_name().unwrap_or_default());
+        let visit = visit_from([around.join("a.pdf")]);
+        assert_eq!(visit.paths, [folder.join("a.pdf")]);
+        let missing = PathBuf::from("/nowhere/at/../all.pdf");
+        assert_eq!(visit_from([missing.clone()]).paths, [missing]);
+    }
 }

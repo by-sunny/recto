@@ -11,8 +11,8 @@ use crate::motion::{Beat, Spring, mix, unit};
 use crate::scroller::Scroller;
 use crate::theme::{Palette, blend, faded, laid_over};
 use gpui::{
-    AnyElement, BorderStyle, Bounds, BoxShadow, Context, Corners, Pixels, Role, ScrollDelta,
-    SharedString, Window, fill, point, prelude::*, px, quad, size, transparent_black,
+    AnyElement, BorderStyle, Bounds, BoxShadow, Context, Corners, MouseButton, Pixels, Role,
+    ScrollDelta, SharedString, Window, fill, point, prelude::*, px, quad, size, transparent_black,
 };
 use recto_document::PageSize;
 use std::ops::Range;
@@ -109,6 +109,7 @@ pub(super) struct Side {
     slab: Marker,
     shown_pages: Range<usize>,
     switch_top: f32,
+    below_lights: f32,
 }
 
 impl Default for Side {
@@ -125,6 +126,7 @@ impl Default for Side {
             slab: Marker::default(),
             shown_pages: 0..0,
             switch_top: SWITCH_TOP_BESIDE_GROUP,
+            below_lights: 0.0,
         }
     }
 }
@@ -144,6 +146,13 @@ fn thumbs_of(sizes: impl Iterator<Item = PageSize>) -> Vec<Thumb> {
             thumb
         })
         .collect()
+}
+
+fn thumbs_in(reader: &crate::session::Reader) -> Vec<Thumb> {
+    let turns = reader.pages.turns();
+    let sizes =
+        (0..reader.document.page_count()).filter_map(|page| reader.document.page_size(page));
+    thumbs_of(sizes.map(|size| turns.size(size)))
 }
 
 impl Side {
@@ -188,7 +197,7 @@ impl Side {
         if self.has_header() {
             self.header() + 14.0
         } else {
-            TOP_PADDING
+            TOP_PADDING + self.below_lights
         }
     }
 
@@ -239,7 +248,7 @@ impl Side {
 
 impl Recto {
     pub(super) fn toggle_side(&mut self, cx: &mut Context<Self>) {
-        if self.has_document() || self.side_open {
+        if !self.is_presenting() && (self.has_document() || self.side_open) {
             self.side_open = !self.side_open;
             cx.notify();
         }
@@ -261,13 +270,23 @@ impl Recto {
             self.side.contents = Contents::default();
             return;
         };
-        let count = reader.document.page_count();
-        self.side.thumbs = thumbs_of((0..count).filter_map(|page| reader.document.page_size(page)));
+        self.side.thumbs = thumbs_in(reader);
         self.side.contents = Contents::of(&reader.contents);
         self.side.ring = Marker::default();
         self.side.slab = Marker::default();
         if !self.side.has_contents() && self.side.view == SideView::Contents {
             self.side.view = SideView::Pages;
+        }
+    }
+
+    pub(super) fn refresh_thumbnails(&mut self) {
+        if let Some(thumbs) = self
+            .current_tab()
+            .and_then(super::Tab::reader)
+            .map(thumbs_in)
+        {
+            self.side.thumbs = thumbs;
+            self.side.ring = Marker::default();
         }
     }
 
@@ -294,8 +313,10 @@ impl Recto {
             self.side.switch.aim(share);
         }
         let narrow = self.chrome.narrow.value();
-        self.side.switch_top = mix(SWITCH_TOP_BESIDE_GROUP, SWITCH_TOP_BELOW_BAR, narrow);
-        let height = window.viewport_size().height.as_f32() - side_top(narrow);
+        self.side.below_lights = self.casing.below_lights * (1.0 - narrow);
+        self.side.switch_top =
+            mix(SWITCH_TOP_BESIDE_GROUP, SWITCH_TOP_BELOW_BAR, narrow) + self.side.below_lights;
+        let height = self.room(window).height - side_top(narrow);
         let pages_height = self.side.thumbs_height() + self.side.pages_padding() + BOTTOM_PADDING;
         let sections_height =
             self.side.contents.height() + self.side.sections_padding() + BOTTOM_PADDING;
@@ -401,6 +422,7 @@ impl Recto {
             SIDE_WIDTH,
             scene.room.height - top,
         );
+        let casing = self.casing;
         let switch = self.side.switch.value();
         let mut views = Vec::new();
         for (index, tab) in self.side.tabs.clone().into_iter().enumerate() {
@@ -433,8 +455,25 @@ impl Recto {
                 .on_scroll(cx.listener(|app, event: &gpui::ScrollEvent, _, cx| {
                     app.scroll_side(event.delta, cx);
                 }))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|app, event: &gpui::MouseDownEvent, window, cx| {
+                        if app.is_on_handle(event.position) {
+                            app.take_window(event, window, cx);
+                        }
+                    }),
+                )
+                .on_mouse_move(cx.listener(|app, event, window, _| {
+                    app.move_window(event, window);
+                }))
                 .child(drawing(move |bounds, window, _| {
-                    window.paint_quad(fill(bounds, palette.side));
+                    let mut corners = casing.corner_radii();
+                    corners.top_right = px(0.0);
+                    corners.bottom_right = px(0.0);
+                    if top > 0.0 {
+                        corners.top_left = px(0.0);
+                    }
+                    window.paint_quad(fill(bounds, palette.side).corner_radii(corners));
                 }))
                 .children(views)
                 .children(header)
@@ -562,7 +601,7 @@ impl Recto {
             let picture = self
                 .current_tab()
                 .and_then(super::Tab::reader)
-                .and_then(|reader| reader.renderer.thumbnail(page));
+                .and_then(|reader| reader.turned_picture(&reader.renderer.thumbnail(page)?));
             let is_current = current == Some(page);
             let face = if is_current {
                 Face::STRONG_NUMBER

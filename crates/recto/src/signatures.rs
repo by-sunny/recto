@@ -1,5 +1,6 @@
-use crate::folders::create_private;
+use crate::markup::outlines::Pen;
 use crate::markup::raster::covered;
+use crate::storage::create_private_folder;
 use image::{
     DynamicImage, GenericImageView, ImageFormat, ImageReader, Limits, RgbaImage, imageops,
 };
@@ -7,7 +8,7 @@ use kurbo::{Affine, BezPath, Shape as _};
 use recto_document::{PagePoint, PageRect};
 use recto_edit::{AnnotationContent, Color, Picture};
 use skrifa::instance::{LocationRef, Size};
-use skrifa::outline::{DrawSettings, OutlinePen};
+use skrifa::outline::DrawSettings;
 use skrifa::{FontRef, MetadataProvider};
 use std::fmt::Write;
 use std::fs;
@@ -52,10 +53,6 @@ pub enum PictureTrouble {
     TooLarge,
     Unreadable,
     Empty,
-}
-
-pub fn system_folder() -> Option<PathBuf> {
-    crate::folders::for_data("signatures")
 }
 
 impl Signature {
@@ -174,35 +171,6 @@ impl Signature {
     }
 }
 
-struct Pen(BezPath);
-
-impl OutlinePen for Pen {
-    fn move_to(&mut self, x: f32, y: f32) {
-        self.0.move_to((f64::from(x), f64::from(y)));
-    }
-
-    fn line_to(&mut self, x: f32, y: f32) {
-        self.0.line_to((f64::from(x), f64::from(y)));
-    }
-
-    fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
-        self.0
-            .quad_to((f64::from(cx), f64::from(cy)), (f64::from(x), f64::from(y)));
-    }
-
-    fn curve_to(&mut self, ax: f32, ay: f32, bx: f32, by: f32, x: f32, y: f32) {
-        self.0.curve_to(
-            (f64::from(ax), f64::from(ay)),
-            (f64::from(bx), f64::from(by)),
-            (f64::from(x), f64::from(y)),
-        );
-    }
-
-    fn close(&mut self) {
-        self.0.close_path();
-    }
-}
-
 fn outline_of(name: &str) -> Option<BezPath> {
     let font = FontRef::new(HANDWRITING).ok()?;
     let units = f64::from(
@@ -217,7 +185,7 @@ fn outline_of(name: &str) -> Option<BezPath> {
         let Some(glyph) = font.charmap().map(character) else {
             continue;
         };
-        let mut pen = Pen(BezPath::new());
+        let mut pen = Pen::default();
         if let Some(outline) = outlines.get(glyph) {
             let settings = DrawSettings::unhinted(Size::unscaled(), LocationRef::default());
             outline.draw(settings, &mut pen).ok()?;
@@ -298,7 +266,7 @@ fn trimmed(picture: &RgbaImage) -> Option<RgbaImage> {
 }
 
 pub fn keep(folder: &Path, shape: &Signature) -> std::io::Result<PathBuf> {
-    create_private(folder)?;
+    create_private_folder(folder)?;
     let (bytes, extension) = match shape {
         Signature::Strokes { strokes, aspect } => (text_of(strokes, *aspect).into_bytes(), "ink"),
         Signature::Picture(picture) => {

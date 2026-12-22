@@ -1,14 +1,21 @@
+use super::Page;
 use super::Recto;
+use super::edit::saving::quit_when_all_agree;
 use crate::actions::{
-    ActualSize, CloseTab, CopySelection, Escape, Find, FindNext, FindPrevious, FirstPage, FitWidth,
-    FocusNext, FocusPrevious, GoToPage, LastPage, NextPage, NextTab, OpenFile, PreviousPage,
-    PreviousTab, Quit, ReopenTab, ScreenDown, ScreenUp, ScrollDown, ScrollLeft, ScrollRight,
-    ScrollUp, SelectAllText, ToggleControls, ToggleFullScreen, ToggleMarkup, ToggleSidebar, ZoomIn,
+    ActualSize, CloseTab, CopySelection, Escape, Find, FindNext, FindPrevious, FirstPage, FitPage,
+    FitWidth, FocusNext, FocusPrevious, GoToPage, HidePointer, LastPage, MoveTabBack,
+    MoveTabForward, NewWindow, NextPage, NextSlide, NextTab, OpenFile, Present, PreviousPage,
+    PreviousSlide, PreviousTab, Quit, ReopenTab, ScreenDown, ScreenUp, ScrollDown, ScrollLeft,
+    ScrollRight, ScrollUp, SelectAllText, ShowContinuous, ShowInfo, ShowSettings, ShowShortcuts,
+    ShowSinglePage, ShowTwoPages, ShowTwoPagesWithCover, ToggleBlack, ToggleControls,
+    ToggleFullScreen, ToggleMarkup, ToggleMenu, ToggleSidebar, TurnLeft, TurnRight, ZoomIn,
     ZoomOut,
 };
+use crate::arrangement::PageLayout;
 use crate::chrome::Mode;
 use crate::controls::Control;
 use crate::field::{Field, FieldEvent};
+use crate::memory::Memory;
 use crate::session::Reader;
 use crate::viewport::{Fit, Spot, ZOOM_STEP};
 use gpui::{Context, Div, Entity, Focusable, Window, prelude::*};
@@ -24,7 +31,9 @@ impl Recto {
             .on_action(cx.listener(|app, _: &ReopenTab, window, cx| app.reopen(window, cx)))
             .on_action(cx.listener(|app, _: &NextTab, window, cx| app.step_tab(1, window, cx)))
             .on_action(cx.listener(|app, _: &PreviousTab, window, cx| app.step_tab(-1, window, cx)))
-            .on_action(cx.listener(|app, _: &Quit, window, cx| app.quit(window, cx)))
+            .on_action(cx.listener(|app, _: &MoveTabForward, _, cx| app.shift_tab(1, cx)))
+            .on_action(cx.listener(|app, _: &MoveTabBack, _, cx| app.shift_tab(-1, cx)))
+            .on_action(cx.listener(|_, _: &Quit, _, cx| cx.defer(quit_when_all_agree)))
             .on_action(cx.listener(|app, _: &Find, window, cx| app.start_search(window, cx)))
             .on_action(cx.listener(|app, _: &FindNext, window, cx| app.step_hit(1, window, cx)))
             .on_action(
@@ -34,6 +43,45 @@ impl Recto {
             .on_action(cx.listener(|app, _: &ZoomOut, _, cx| app.zoom_by(1.0 / ZOOM_STEP, cx)))
             .on_action(cx.listener(|app, _: &ActualSize, _, cx| app.actual_size(cx)))
             .on_action(cx.listener(|app, _: &FitWidth, _, cx| app.fit_width(cx)))
+            .on_action(cx.listener(|app, _: &FitPage, _, cx| app.fit(Fit::Page, cx)))
+            .on_action(cx.listener(|app, _: &ShowContinuous, _, cx| {
+                app.arrange_pages(PageLayout::Continuous, cx);
+            }))
+            .on_action(cx.listener(|app, _: &ShowSinglePage, _, cx| {
+                app.arrange_pages(PageLayout::Single, cx);
+            }))
+            .on_action(cx.listener(|app, _: &ShowTwoPages, _, cx| {
+                app.arrange_pages(PageLayout::Pairs, cx);
+            }))
+            .on_action(cx.listener(|app, _: &ShowTwoPagesWithCover, _, cx| {
+                app.arrange_pages(PageLayout::PairsWithCover, cx);
+            }))
+            .on_action(
+                cx.listener(|app, _: &TurnLeft, window, cx| app.turn_view(false, window, cx)),
+            )
+            .on_action(
+                cx.listener(|app, _: &TurnRight, window, cx| app.turn_view(true, window, cx)),
+            )
+            .on_action(cx.listener(|_, _: &NewWindow, _, cx| {
+                cx.defer(|cx| crate::launch::open_new_window(Vec::new(), cx));
+            }))
+            .on_action(cx.listener(|app, _: &Present, window, cx| app.present(window, cx)))
+            .on_action(cx.listener(|app, _: &NextSlide, _, cx| app.step_slide(1, cx)))
+            .on_action(cx.listener(|app, _: &PreviousSlide, _, cx| app.step_slide(-1, cx)))
+            .on_action(cx.listener(|app, _: &ToggleBlack, _, cx| app.toggle_black(cx)))
+            .on_action(|_: &HidePointer, _, _| ())
+            .on_action(cx.listener(|app, _: &ShowSettings, window, cx| {
+                app.toggle_panel(Page::Settings, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &ToggleMenu, window, cx| app.toggle_menu(window, cx)))
+            .on_action(cx.listener(|app, _: &ShowShortcuts, window, cx| {
+                app.toggle_panel(Page::Shortcuts, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &ShowInfo, window, cx| {
+                if app.has_document() {
+                    app.toggle_panel(Page::Info, window, cx);
+                }
+            }))
             .on_action(cx.listener(|app, _: &NextPage, _, cx| app.turn_pages(1, cx)))
             .on_action(cx.listener(|app, _: &PreviousPage, _, cx| app.turn_pages(-1, cx)))
             .on_action(cx.listener(|app, _: &FirstPage, _, cx| app.go_to_page(0, cx)))
@@ -78,7 +126,7 @@ impl Recto {
 
     pub(super) fn press(&mut self, control: Control, window: &mut Window, cx: &mut Context<Self>) {
         self.stir(cx);
-        if control != Control::More && !matches!(control, Control::Entry(_)) {
+        if !Self::is_panel_control(control) {
             self.close_menu(cx);
         }
         match control {
@@ -102,6 +150,9 @@ impl Recto {
             }
             Control::Undo => self.step_back(window, cx),
             Control::Entry(index) => self.choose_entry(index, window, cx),
+            Control::Segment(index, option) => self.choose_segment(index, option, window, cx),
+            Control::Back => self.leave_page(window, cx),
+            Control::Window(button) => self.press_window_button(button, window, cx),
             Control::MarkWith(shade) => self.highlight_selection(shade, cx),
             Control::Edit(control) => self.press_edit(control, window, cx),
             Control::CopySelection => self.copy_selection(cx),
@@ -111,6 +162,17 @@ impl Recto {
             Control::Section(row) => self.follow_section(row, cx),
             Control::Unfold(row) => self.unfold_section(row, cx),
             Control::ChooseFile => self.choose_files(window, cx),
+            Control::RecentDocument(index) => {
+                if let Some(path) = self.recent_path(index, cx) {
+                    self.open(path, window, cx);
+                }
+            }
+            Control::ForgetRecent(index) => {
+                if let Some(path) = self.recent_path(index, cx) {
+                    Memory::forget(&path, cx);
+                }
+            }
+            Control::ClearRecent => Memory::clear(cx),
             Control::Unlock => self.unlock(window, cx),
             Control::Retry(page) => self.retry_page(page, cx),
             Control::OpenLink => {
@@ -150,7 +212,7 @@ impl Recto {
     }
 
     fn start_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.has_document() {
+        if !self.has_document() || self.is_presenting() {
             return;
         }
         self.hide_controls(false, cx);
@@ -163,7 +225,7 @@ impl Recto {
     }
 
     fn toggle_markup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.has_document() {
+        if !self.has_document() || self.is_presenting() {
             return;
         }
         let mode = if self.mode == Mode::Markup {
@@ -175,7 +237,7 @@ impl Recto {
     }
 
     pub(super) fn hide_controls(&mut self, hidden: bool, cx: &mut Context<Self>) {
-        if self.controls_hidden != hidden {
+        if self.controls_hidden != hidden && !self.is_presenting() {
             self.controls_hidden = hidden;
             self.editing_page &= !hidden;
             self.close_menu(cx);
@@ -185,9 +247,12 @@ impl Recto {
     }
 
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.menu.is_some() {
-            self.close_menu(cx);
-            self.focus.focus(window, cx);
+        if self.is_asking() {
+            self.leave_edit(window, cx);
+        } else if self.is_presenting() {
+            self.stop_presenting(window, cx);
+        } else if self.panel.is_open() {
+            self.leave_page(window, cx);
         } else if self.close_link(cx) || self.leave_edit(window, cx) {
             self.focus.focus(window, cx);
         } else if self.controls_hidden {
@@ -210,37 +275,53 @@ impl Recto {
     }
 
     pub(super) fn zoom_by(&mut self, factor: f64, cx: &mut Context<Self>) {
+        if self.is_presenting() {
+            return;
+        }
         self.stir(cx);
         self.with_reader(|reader| reader.viewport.zoom_by(factor, None, &reader.pages));
         cx.notify();
     }
 
     pub(super) fn actual_size(&mut self, cx: &mut Context<Self>) {
+        if self.is_presenting() {
+            return;
+        }
         self.stir(cx);
         self.with_reader(|reader| reader.viewport.zoom_to(1.0, None, &reader.pages));
         cx.notify();
     }
 
     pub(super) fn fit_width(&mut self, cx: &mut Context<Self>) {
+        if self.is_presenting() {
+            return;
+        }
         self.stir(cx);
         self.with_reader(|reader| reader.viewport.fit_to(Fit::Width, &reader.pages));
         cx.notify();
     }
 
     pub fn go_to_page(&mut self, page: usize, cx: &mut Context<Self>) {
+        if self.is_presenting() {
+            self.show_slide(page, cx);
+            return;
+        }
         self.stir(cx);
         self.with_reader(|reader| {
-            let last = reader.pages.page_count().saturating_sub(1);
-            let goal = reader.viewport.page_position(page.min(last), &reader.pages);
-            reader.viewport.scroll_to(goal, &reader.pages);
+            let page = page.min(reader.pages.last_page());
+            let goal = reader.viewport.page_position(page, &reader.pages);
+            reader.viewport.scroll_on_page(page, goal, &reader.pages);
         });
         cx.notify();
     }
 
     fn turn_pages(&mut self, step: isize, cx: &mut Context<Self>) {
-        let page = self.with_reader(|reader| reader.viewport.goal_page(&reader.pages));
+        let page = self.with_reader(|reader| {
+            let page = reader.viewport.goal_page(&reader.pages);
+            reader.pages.beside(page, step)
+        });
         if let Some(page) = page {
-            self.go_to_page(page.saturating_add_signed(step), cx);
+            self.go_to_page(page, cx);
         }
     }
 
@@ -249,7 +330,7 @@ impl Recto {
         self.with_reader(|reader| {
             reader
                 .viewport
-                .roll_by(Spot::new(across, down), &reader.pages);
+                .step_by(Spot::new(across, down), &reader.pages);
         });
         cx.notify();
     }
@@ -289,6 +370,9 @@ impl Recto {
     }
 
     pub(super) fn edit_page_number(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_presenting() {
+            return;
+        }
         let Some(page) = self.with_reader(|reader| reader.page()) else {
             return;
         };

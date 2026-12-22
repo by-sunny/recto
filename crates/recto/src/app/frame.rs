@@ -1,4 +1,7 @@
+use super::casing::Casing;
 use super::edit::UNSAVED_ROOM;
+use super::holding::hear_release;
+use super::pages::unfinished_in;
 use super::parts::{drawing, place, snapped};
 use super::{Recto, Shown};
 use crate::chrome::{
@@ -73,23 +76,28 @@ pub(super) struct Scene {
 }
 
 impl Recto {
-    fn room(&self, window: &Window) -> Room {
+    pub(super) fn room(&self, window: &Window) -> Room {
         let size = window.viewport_size();
+        let casing = &self.casing;
         Room {
-            width: size.width.as_f32(),
-            height: size.height.as_f32(),
+            width: size.width.as_f32() - casing.left - casing.right,
+            height: size.height.as_f32() - casing.top - casing.bottom,
             side: if self.side_open { SIDE_WIDTH } else { 0.0 },
         }
     }
 
     pub(super) fn page_frame(&self, window: &Window) -> Frame {
-        let size = window.viewport_size();
+        if self.is_presenting() {
+            return self.stage_frame(window);
+        }
+        let room = self.room(window);
         let narrow = self.chrome.narrow.target();
         Frame {
-            width: f64::from(size.width.as_f32() - self.chrome.side.value()),
-            height: f64::from(size.height.as_f32()),
+            width: f64::from(room.width - self.chrome.side.value()),
+            height: f64::from(room.height),
             top: f64::from(mix(WIDE_TOP, NARROW_TOP, narrow)),
             bottom: f64::from(mix(WIDE_BOTTOM, NARROW_BOTTOM, narrow)),
+            sides: f64::from(PAGE_ROOM),
         }
     }
 
@@ -125,6 +133,7 @@ impl Recto {
         };
         let resized = self.shown.is_some_and(|before| before != shown);
         self.shown = Some(shown);
+        self.casing = Casing::find(window, self.pretended_frame, cx);
         self.still = cx.reduce_motion();
         let seconds = self.metronome.beat(now, window.refresh_interval(cx));
         let beat = Beat {
@@ -133,11 +142,11 @@ impl Recto {
         };
         let share = |on: bool| if on { 1.0 } else { 0.0 };
 
-        let dark = self.preferences.appearance.is_dark(window.appearance());
+        let dark = self.is_dark(window);
         self.chrome.dark.aim(share(dark));
-        self.chrome
-            .paper
-            .aim(share(dark && self.preferences.dark_pages));
+        self.chrome.paper.aim(share(
+            dark && self.preferences.dark_pages && !self.is_presenting(),
+        ));
         if let Some(reader) = self.current_tab().and_then(super::Tab::reader) {
             self.apply_page_colors(reader);
         }
@@ -145,19 +154,33 @@ impl Recto {
         let room = self.room(window);
         let labels = self.tab_labels(window);
         let naturals: Vec<f32> = labels.iter().map(|label| label.natural).collect();
-        let bar = needs_bar(room, &naturals, !self.is_wide());
+        let bar = !self.tabs.is_empty() && {
+            let room = Room {
+                width: room.width - self.casing.buttons_width(),
+                ..room
+            };
+            needs_bar(room, &naturals, !self.is_wide())
+        };
         self.chrome.narrow.aim(share(bar));
         self.chrome.side.aim(room.side);
+        let presenting = self.is_presenting();
+        self.follow_full_screen(window, cx);
+        self.chrome.stage.aim(share(presenting));
+        self.chrome.black.aim(share(self.is_blackened()));
         self.chrome
             .hidden
-            .aim(share(self.controls_hidden || self.tabs.is_empty()));
+            .aim(share(self.controls_hidden || presenting));
+        let needs_left_group = !self.tabs.is_empty() || self.casing.first_width() > 0.0;
+        self.chrome.empty.aim(share(!needs_left_group));
 
-        let pieces = self.row_pieces(bar, room, window, cx);
+        let mut pieces = self.row_pieces(bar, room, window, cx);
+        pieces.extend(self.casing.last_pieces());
+        let taken = self.casing.first_width() + self.casing.lead;
         self.chrome.row.show(&pieces);
         let tab_room = if bar {
-            room.width - BAR_REST - Row::natural_width(&pieces) - BAR_PADDING
+            room.width - BAR_REST - Row::natural_width(&pieces) - BAR_PADDING - taken
         } else {
-            room_for_tabs(room.width - room.side)
+            room_for_tabs(room.width - room.side) - taken
         };
         let tab_room = tab_room.min(TabStrip::natural_width(&labels)).max(0.0);
         self.chrome
@@ -175,26 +198,48 @@ impl Recto {
                 Some(Control::PageNumber | Control::ZoomOut | Control::ZoomIn)
             );
         self.chrome.foot.aim(share(
-            has_document && !bar && (!self.resting || foot_in_use),
+            has_document
+                && !bar
+                && !presenting
+                && !self.rail.is_grabbed()
+                && (!self.resting || foot_in_use),
         ));
-        self.chrome.menu.aim(share(self.menu.is_some()));
+        self.settle_panel(room, resized, window, cx);
+        self.chrome.menu.aim(share(self.panel.is_open()));
         self.settle_kit(marking && !bar, room, resized);
         self.settle_notices();
 
         let mut moving = self.chrome.advance(beat);
         moving |= self.controls.advance(beat);
         moving |= self.side.advance(beat);
+        moving |= self.panel.advance(beat, now);
         moving |= self.advance_side(beat, now);
         moving |= self.scroll_while_selecting(beat.seconds);
 
         let frame = self.page_frame(window);
-        self.with_reader(|reader| {
+        let has_turned = self.with_reader(|reader| {
             reader.viewport.resize(frame, &reader.pages);
             if reader.viewport.advance(beat, now, &reader.pages) {
                 moving = true;
             }
+            if !presenting {
+                reader.viewport.stop_easing();
+            }
+            let is_turning = reader.whirl.as_mut().map(|whirl| whirl.advance(beat));
+            moving |= is_turning.is_some();
+            if is_turning == Some(false) {
+                reader.whirl = None;
+            }
+            is_turning == Some(false)
         });
+        if has_turned == Some(true) {
+            self.landing.begin();
+        }
+        moving |= self.landing.advance(beat);
         moving |= self.settle_side(first, window);
+        self.settle_rail(window, cx);
+        moving |= self.rail.advance(beat);
+        moving |= self.busy.advance(beat);
         moving |= self.settle_desk(beat, window, cx);
         moving
     }
@@ -222,9 +267,9 @@ impl Recto {
         let narrow = self.chrome.narrow.value();
         let mut groups = top_groups(
             room.width,
-            self.chrome.side.value(),
+            self.chrome.side.value().max(self.casing.lead),
             narrow,
-            self.chrome.tabs.width(),
+            self.chrome.tabs.width() + self.casing.first_width(),
             self.chrome.row.width(),
         );
         groups.left = snapped(groups.left, window);
@@ -232,7 +277,8 @@ impl Recto {
         Scene {
             groups,
             palette: Palette::between(self.chrome.dark.value())
-                .with_pages_of(Palette::between(self.chrome.paper.value())),
+                .with_pages_of(Palette::between(self.chrome.paper.value()))
+                .on_stage(self.chrome.stage.value()),
             narrow,
             away: self.chrome.hidden.value(),
             room,
@@ -291,22 +337,36 @@ impl Render for Recto {
 
         let sheets = self.prepare_pages(&scene, window, cx);
         let backdrop = Rc::new(self.backdrop(&sheets, &scene));
+        self.watch_work(unfinished_in(&sheets, &scene, self.casing), &scene, cx);
+        let busy = self.busy_sign(&scene, window);
+        let rail = self.rail(&scene, window, cx);
         let pages = self.pages(sheets, &scene, window, cx);
         let side = self.side(&scene, window, cx);
         let top = self.top(&scene, &backdrop, window, cx);
         let kit = self.kit(&scene, &backdrop, window, cx);
         let foot = self.foot(&scene, &backdrop, window, cx);
-        let menu = self.menu(&scene, &backdrop, window, cx);
+        let panel = self.panel(&scene, &backdrop, window, cx);
         let notices = self.notices(&scene, &backdrop, window, cx);
         let desk = self.desk_elements(&scene, &backdrop, window, cx);
+        let dialogs = self.dialogs(&scene, &backdrop, window, cx);
         let canvas = scene.palette.canvas;
+        let blackout = self.blackout(&scene);
         let drop_frame = self.drop_frame(&scene);
-        let whole = Rect::new(0.0, 0.0, scene.room.width, scene.room.height);
+        let casing = self.casing;
+        let whole = Rect::new(casing.left, casing.top, scene.room.width, scene.room.height);
+        let handle = self.handle(scene.narrow, cx);
+        let palette = scene.palette;
         let root = place(whole)
             .overflow_hidden()
             .key_context(self.window_context());
         let root = self.listen_to_edits(root, cx);
-        self.listen_to_actions(root, cx)
+        let holder = self.holds_something().then(|| {
+            let app = cx.entity();
+            drawing(move |_, window, _| hear_release(&app, window))
+        });
+        let content = self
+            .listen_to_actions(root, cx)
+            .children(holder)
             .on_mouse_move(
                 cx.listener(|app, event: &gpui::MouseMoveEvent, window, cx| {
                     app.pointer_moved(event.position, window, cx);
@@ -320,17 +380,24 @@ impl Render for Recto {
                 app.open_all(paths.paths().to_vec(), window, cx);
             }))
             .child(drawing(move |bounds, window, _| {
-                window.paint_quad(fill(bounds, canvas));
+                window.paint_quad(fill(bounds, canvas).corner_radii(casing.corner_radii()));
             }))
             .child(pages)
+            .children(busy)
+            .children(handle)
             .children(side)
+            .children(rail)
             .children(kit)
-            .children(top)
             .children(foot)
             .children(notices)
-            .children(menu)
             .children(desk)
+            .children(panel)
+            .children(top)
+            .children(blackout)
+            .children(dialogs)
             .children(drop_frame)
+            .into_any_element();
+        self.encase(content, palette, window)
     }
 }
 
@@ -338,14 +405,21 @@ impl Recto {
     fn pointer_moved(
         &mut self,
         position: gpui::Point<gpui::Pixels>,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let position = position - self.casing.origin();
+        let room = self.room(window);
+        if self.is_presenting() {
+            self.notice_pointer(position, window, cx);
+            return;
+        }
         self.stir(cx);
+        if self.notice_edge(position, room.width) {
+            cx.notify();
+        }
         let edge = px(8.0);
-        if self.controls_hidden
-            && (position.y < edge || position.y > window.viewport_size().height - edge)
-        {
+        if self.controls_hidden && (position.y < edge || position.y > px(room.height) - edge) {
             self.hide_controls(false, cx);
         }
         if self.drag_over && !cx.has_active_drag() {

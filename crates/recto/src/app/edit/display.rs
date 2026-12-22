@@ -87,7 +87,13 @@ fn prepare(snapshot: &Snapshot, document: &Document, password: Option<&str>) -> 
 }
 
 impl Reader {
-    fn start_editing(&mut self) -> Option<Snapshot> {
+    pub(in crate::app) fn sign_as(&mut self, author: &str) {
+        if let Some(edits) = &mut self.edits {
+            edits.sign_as(author, &self.document);
+        }
+    }
+
+    fn start_editing(&mut self, author: &str) -> Option<Snapshot> {
         if self.edits.is_some() {
             return None;
         }
@@ -95,6 +101,7 @@ impl Reader {
             self.document.clone(),
             self.password.as_deref(),
             (!self.is_recovered).then_some(self.path.as_path()),
+            author,
         );
         let snapshot = edits.session().snapshot();
         self.edits = Some(Box::new(edits));
@@ -119,10 +126,11 @@ impl Recto {
     }
 
     pub(in crate::app) fn prepare_edits(&mut self, id: TabId, cx: &mut Context<Self>) {
+        let author = self.preferences.author.clone();
         let Some(reader) = self.reader_of(id) else {
             return;
         };
-        let Some(snapshot) = reader.start_editing() else {
+        let Some(snapshot) = reader.start_editing(&author) else {
             return;
         };
         let (document, password) = (reader.document.clone(), reader.password.clone());

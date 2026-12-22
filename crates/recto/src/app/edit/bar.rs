@@ -271,7 +271,7 @@ impl Recto {
         if let Some(writing) = &self.desk.writing
             && let Subject::Text(draft) = &writing.subject
         {
-            return self.window_rect(draft.page, draft.area);
+            return self.room_rect(draft.page, draft.area);
         }
         let page = self.desk.picked.as_ref()?.page;
         let frames = self.frames_of_picked();
@@ -283,9 +283,9 @@ impl Recto {
             .height as f32;
         let shown = frames
             .iter()
-            .filter_map(|frame| self.window_rect(page, *frame))
+            .filter_map(|frame| self.room_rect(page, *frame))
             .find(|frame| frame.bottom() > 0.0 && frame.y < height);
-        shown.or_else(|| self.window_rect(page, *frames.first()?))
+        shown.or_else(|| self.room_rect(page, *frames.first()?))
     }
 
     fn beads_of_bar(&self) -> Vec<Bead> {
@@ -375,7 +375,7 @@ impl Recto {
     }
 
     fn settle_tray(&mut self, beat: Beat, window: &Window) -> bool {
-        let width_of_window = window.viewport_size().width.as_f32();
+        let width_of_window = self.room(window).width;
         if self.mode != Mode::Markup {
             self.desk.tray.is_open = false;
         }

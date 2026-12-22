@@ -4,12 +4,13 @@ use crate::chrome::{Mode, Tool};
 use crate::edits::{Look, Meeting};
 use crate::markup::inks::on_page;
 use crate::markup::pen::{Stroke, smooth_path};
+use crate::markup::spot::PageSpot;
 use crate::markup::sweep::{Span, Sweep, spans_of};
-use crate::markup::tracing::{PageSpot, Placement, stroked};
+use crate::markup::tracing::{Placement, stroked};
 use crate::motion::Spring;
 use crate::session::Reader;
 use crate::theme::faded;
-use gpui::{Context, Path, Pixels, Point, Window};
+use gpui::{Context, Path, Window};
 use recto_document::{PagePoint, PageRect};
 use recto_edit::{AnnotationContent, AnnotationId, ChangeKind, Color, MarkupStyle, NewAnnotation};
 use recto_text::{Selection, TextLayers};
@@ -23,19 +24,12 @@ const SAME_DRAWING_REACH: f32 = 36.0;
 const OUTSIDE_PAGE: f32 = 2.0;
 const PAGES_AT_ONCE: usize = 64;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Key {
-    origin: Point<Pixels>,
-    per_point: f32,
-    dark: bool,
-}
-
 pub(crate) struct LiveStroke {
     pub page: usize,
     pub stroke: Stroke,
     pub color: Color,
     pub width: f32,
-    key: Option<Key>,
+    spot: Option<PageSpot>,
     frozen: Vec<Path>,
     frozen_points: usize,
 }
@@ -65,20 +59,15 @@ impl LiveStroke {
             stroke: Stroke::begin(at, scale),
             color,
             width,
-            key: None,
+            spot: None,
             frozen: Vec::new(),
             frozen_points: 0,
         }
     }
 
     pub fn paint(&mut self, spot: PageSpot, window: &mut Window) {
-        let key = Key {
-            origin: spot.origin,
-            per_point: spot.per_point,
-            dark: spot.dark,
-        };
-        if self.key != Some(key) {
-            self.key = Some(key);
+        if self.spot != Some(spot) {
+            self.spot = Some(spot);
             self.frozen.clear();
             self.frozen_points = 0;
         }
@@ -104,15 +93,6 @@ impl LiveStroke {
 }
 
 impl Reader {
-    pub(super) fn place_on_page(&self, page: usize, view: crate::viewport::Spot) -> PagePoint {
-        let origin = self.viewport.page_origin(page, &self.pages);
-        let scale = self.pixels_per_point();
-        PagePoint {
-            x: ((view.x - origin.x) / scale) as f32,
-            y: ((view.y - origin.y) / scale) as f32,
-        }
-    }
-
     pub(super) fn is_on_page(&self, page: usize, point: PagePoint) -> bool {
         self.document.page_size(page).is_some_and(|size| {
             PageRect {
@@ -179,7 +159,8 @@ impl Recto {
     }
 
     pub(in crate::app) fn can_edit(&self) -> bool {
-        self.edits().is_some()
+        !self.is_presenting()
+            && self.edits().is_some()
             && self
                 .current_tab()
                 .and_then(super::super::Tab::reader)

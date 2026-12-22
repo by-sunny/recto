@@ -1,3 +1,5 @@
+#[path = "comfort.rs"]
+mod comfort;
 mod editing;
 
 use gpui::{
@@ -59,17 +61,7 @@ impl Studio {
             .simulate_window_scale_factor_change(studio.handle(), set.scale);
         let dark = set.dark;
         studio.change(|recto, _, cx| {
-            recto.set_preferences(
-                Preferences {
-                    appearance: if dark {
-                        Appearance::Dark
-                    } else {
-                        Appearance::Light
-                    },
-                    ..Preferences::default()
-                },
-                cx,
-            );
+            recto.set_preferences(preferences(dark), cx);
         })?;
         for file in &set.files {
             let file = file.clone();
@@ -277,6 +269,17 @@ struct Area {
     y: f32,
     width: f32,
     height: f32,
+}
+
+fn preferences(dark: bool) -> Preferences {
+    Preferences {
+        appearance: if dark {
+            Appearance::Dark
+        } else {
+            Appearance::Light
+        },
+        ..Preferences::default()
+    }
 }
 
 fn spot(x: f32, y: f32) -> Point<Pixels> {
@@ -626,7 +629,7 @@ fn films(set: &Set, target: &Path) -> Outcome<()> {
 pub fn run() -> Outcome<()> {
     recto_render::initialize();
     let mut arguments = std::env::args().skip(1);
-    let usage = "usage: studio <states|narrow|notices|details|languages|seams|failing|widths|switching|films|marks|objects|forms|messages|slim|gallery|saving|edit-films|form-films> <folder> <file.pdf>...";
+    let usage = "usage: studio <states|narrow|notices|details|languages|seams|failing|widths|switching|films|panel|panel-films|layouts|start|stage|rail|busy|casing|tabs|turning|turned-work|marks|objects|forms|messages|slim|gallery|saving|edit-films|form-films> <folder> <file.pdf>...";
     let (Some(kind), Some(target)) = (arguments.next(), arguments.next()) else {
         return Err(usage.into());
     };
@@ -670,6 +673,60 @@ pub fn run() -> Outcome<()> {
         "widths" => widths(&set(1200.0, 1.25, false), &target),
         "switching" => switching(&set(900.0, 2.0, false), &target),
         "films" => films(&set(1280.0, 2.0, false), &target),
+        "panel" => {
+            comfort::pages(&set(1280.0, 1.5, false), "panel-light", &target)?;
+            comfort::pages(&set(1280.0, 1.5, true), "panel-dark", &target)?;
+            let german = Set {
+                language: Language::De,
+                ..set(1280.0, 1.5, false)
+            };
+            comfort::pages(&german, "panel-german", &target)?;
+            comfort::pages(&set(520.0, 1.5, false), "panel-narrow", &target)
+        }
+        "panel-films" => {
+            comfort::films(&set(1280.0, 1.5, false), "light", &target)?;
+            comfort::films(&set(1280.0, 1.5, true), "dark", &target)
+        }
+        "layouts" => {
+            comfort::layouts(&set(1280.0, 1.0, false), "layout-light", &target)?;
+            comfort::layouts(&set(1280.0, 1.0, true), "layout-dark", &target)
+        }
+        "start" => {
+            comfort::start(&set(1280.0, 1.5, false), "light", &target)?;
+            comfort::start(&set(1280.0, 1.5, true), "dark", &target)?;
+            let german = Set {
+                language: Language::De,
+                ..set(560.0, 1.5, false)
+            };
+            comfort::start(&german, "narrow-german", &target)
+        }
+        "stage" => {
+            comfort::stage(&set(1280.0, 1.0, false), "light", &target)?;
+            comfort::stage(&set(1280.0, 1.0, true), "dark", &target)
+        }
+        "rail" => {
+            comfort::rail(&set(1280.0, 1.5, false), "light", &target)?;
+            comfort::rail(&set(1280.0, 1.5, true), "dark", &target)?;
+            comfort::rail(&set(600.0, 1.5, false), "narrow", &target)
+        }
+        "casing" => {
+            comfort::casing(&set(1100.0, 1.5, false), "light", &target)?;
+            comfort::casing(&set(1100.0, 1.5, true), "dark", &target)?;
+            comfort::casing(&set(640.0, 1.5, false), "narrow", &target)
+        }
+        "tabs" => {
+            comfort::tabs(&set(1280.0, 2.0, false), "light", &target)?;
+            comfort::tabs(&set(1280.0, 2.0, true), "dark", &target)
+        }
+        "turned-work" => {
+            comfort::turned_work(&set(1280.0, 1.25, false), "light", &target)?;
+            comfort::turned_work(&set(1280.0, 1.25, true), "dark", &target)
+        }
+        "turning" => comfort::turning(&set(1280.0, 1.25, false), &target),
+        "busy" => {
+            comfort::busy(&set(900.0, 1.0, false), "light", &target)?;
+            comfort::busy(&set(900.0, 1.0, true), "dark", &target)
+        }
         "objects" => {
             editing::objects(&set(1280.0, 1.5, false), "light", &target)?;
             editing::objects(&set(1280.0, 1.5, true), "dark", &target)

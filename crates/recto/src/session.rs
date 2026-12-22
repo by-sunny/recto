@@ -1,18 +1,24 @@
 use crate::app::Finding;
 use crate::app::{Facts, Hints, Saves, Sheltered};
-use crate::arrangement::{Arrangement, PIXELS_PER_POINT};
+use crate::arrangement::{Arrangement, PIXELS_PER_POINT, PageLayout};
 use crate::chrome::TabId;
 use crate::disk::{Content, Fingerprint, Stamp, Watch};
 use crate::edits::Edits;
+use crate::history::Reading;
+use crate::preferences::{OpeningZoom, Preferences};
 use crate::recovery::{Rescued, Shelter};
-use crate::viewport::{Frame, Spot, Viewport};
+use crate::turned::TurnedPictures;
+use crate::turns::Turns;
+use crate::viewport::{Fit, Frame, Spot, Viewport};
+use crate::whirl::Whirl;
 use futures_channel::mpsc::{UnboundedReceiver, unbounded};
 use gpui::{RenderImage, SharedString};
 use image::RgbaImage;
-use recto_document::{Destination, Document, Link, OpenError, OutlineItem};
+use recto_document::{Destination, Document, Link, OpenError, OutlineItem, PagePoint, PageRect};
 use recto_i18n::Texts;
 use recto_render::{Pixels, Renderer, Settings, Update};
 use recto_text::{Selection, TextLayers};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
 use std::ops::Range;
@@ -64,6 +70,7 @@ pub struct Opened {
     document: Document,
     pages: Arrangement,
     renderer: Renderer<Picture>,
+    turned: TurnedPictures,
     updates: UnboundedReceiver<Update>,
     password: Option<String>,
     stamp: Option<Stamp>,
@@ -76,17 +83,29 @@ impl Opened {
             password: password.map(str::to_owned),
             ..Settings::default()
         };
+        let turned = TurnedPictures::default();
+        let turning = turned.clone();
+        let into_picture = move |pixels| {
+            let picture = into_picture(pixels);
+            turning.turn(&picture);
+            picture
+        };
         let renderer = Renderer::start(document.clone(), settings, into_picture, move |update| {
             let _ = sender.unbounded_send(update);
         });
         Self {
-            pages: Arrangement::of(&document),
+            pages: Arrangement::of(&document, PageLayout::default(), Turns::default()),
             document,
             renderer,
+            turned,
             updates,
             password: password.map(str::to_owned),
             stamp,
         }
+    }
+
+    pub fn is_protected(&self) -> bool {
+        self.password.is_some()
     }
 }
 
@@ -164,6 +183,9 @@ pub struct Reader {
     pub pages: Arrangement,
     pub viewport: Viewport,
     pub renderer: Renderer<Picture>,
+    pub turned: TurnedPictures,
+    pub unturned: RefCell<Vec<Picture>>,
+    pub whirl: Option<Whirl>,
     pub contents: Vec<OutlineItem>,
     pub texts: TextLayers,
     pub links: HashMap<usize, Vec<Link>>,
@@ -196,16 +218,41 @@ pub struct Reader {
 }
 
 impl Reader {
-    pub fn start(opened: Opened, path: &Path, frame: Frame) -> (Self, UnboundedReceiver<Update>) {
+    pub fn start(
+        opened: Opened,
+        path: &Path,
+        frame: Frame,
+        reading: Option<Reading>,
+        preferences: &Preferences,
+    ) -> (Self, UnboundedReceiver<Update>) {
         let Opened {
             document,
-            pages,
+            mut pages,
             renderer,
+            turned,
             updates,
             password,
             stamp,
         } = opened;
-        let viewport = Viewport::new(frame, &pages);
+        let (layout, turns) = reading
+            .map_or((preferences.opening_layout, Turns::None), |reading| {
+                (reading.layout, reading.turns)
+            });
+        if (layout, turns) != (pages.layout(), pages.turns()) {
+            pages = pages.rearranged(layout, turns);
+            turned.begin(turns);
+        }
+        let viewport = match reading {
+            Some(reading) => Viewport::resuming(frame, reading.place, &pages),
+            None => {
+                let fit = match preferences.opening_zoom {
+                    OpeningZoom::ActualSize => Fit::Automatic,
+                    OpeningZoom::Width => Fit::Width,
+                    OpeningZoom::Page => Fit::Page,
+                };
+                Viewport::fitting(frame, fit, &pages)
+            }
+        };
         let reader = Self {
             drawn_zoom: viewport.zoom(),
             texts: TextLayers::new(document.clone()),
@@ -213,6 +260,9 @@ impl Reader {
             pages,
             viewport,
             renderer,
+            turned,
+            unturned: RefCell::default(),
+            whirl: None,
             contents: Vec::new(),
             links: HashMap::new(),
             known: HashSet::new(),
@@ -253,15 +303,59 @@ impl Reader {
     }
 
     pub fn go_to(&mut self, destination: Destination) {
-        let page = destination
-            .page
-            .min(self.pages.page_count().saturating_sub(1));
-        let top = self.viewport.page_position(page, &self.pages);
+        let page = destination.page.min(self.pages.last_page());
         let depth = destination.position.map_or(0.0, |position| {
-            f64::from(position.y.max(0.0)) * PIXELS_PER_POINT * self.viewport.target_zoom()
+            let shown = self.shown_point(page, position);
+            f64::from(shown.y.max(0.0)) * PIXELS_PER_POINT * self.viewport.target_zoom()
         });
+        let top = self.viewport.page_position(page, &self.pages);
         let goal = Spot::new(top.x, top.y + (depth - ROOM_ABOVE_DESTINATION).max(0.0));
-        self.viewport.scroll_to(goal, &self.pages);
+        self.viewport.scroll_on_page(page, goal, &self.pages);
+    }
+
+    pub fn reading(&self) -> Reading {
+        Reading {
+            place: self.viewport.reading_place(&self.pages),
+            layout: self.pages.layout(),
+            turns: self.pages.turns(),
+        }
+    }
+
+    pub fn arrange(&mut self, layout: PageLayout) {
+        let next = self.pages.rearranged(layout, self.pages.turns());
+        self.viewport.rearrange(&self.pages, &next);
+        self.pages = next;
+    }
+
+    pub fn turn(&mut self, to_the_right: bool) -> Vec<Picture> {
+        let turns = self.pages.turns();
+        let turns = if to_the_right {
+            turns.to_the_right()
+        } else {
+            turns.to_the_left()
+        };
+        let next = self.pages.rearranged(self.pages.layout(), turns);
+        self.viewport.rearrange(&self.pages, &next);
+        self.pages = next;
+        self.turned.begin(turns)
+    }
+
+    pub fn shown_point(&self, page: usize, point: PagePoint) -> PagePoint {
+        self.document
+            .page_size(page)
+            .map_or(point, |size| self.pages.turns().shown_point(point, size))
+    }
+
+    pub fn page_point(&self, page: usize, shown: PagePoint) -> PagePoint {
+        self.document
+            .page_size(page)
+            .map_or(shown, |size| self.pages.turns().page_point(shown, size))
+    }
+
+    pub fn shown_rect(&self, page: usize, area: PageRect) -> PageRect {
+        self.document
+            .page_size(page)
+            .map_or(area, |size| self.pages.turns().shown_rect(area, size))
     }
 
     pub fn remember(&mut self, page: usize, links: Vec<Link>) {
@@ -302,6 +396,9 @@ pub struct Tab {
     pub path: PathBuf,
     pub title: SharedString,
     pub stage: Stage,
+    pub is_protected: bool,
+    pub leaves_trace: bool,
+    pub is_asleep: bool,
     pub rescued: Option<Rescued>,
     pub loads: u64,
 }

@@ -2,7 +2,10 @@ use super::Recto;
 use crate::chrome::{Mode, TabId};
 use crate::controls::Control;
 use crate::field::{Field, FieldEvent};
-use crate::session::{Opened, Reader, Refusal, Stage, Tab, open_file, open_rescued, title_of};
+use crate::memory::Memory;
+use crate::session::{
+    Opened, Reader, Refusal, Stage, Tab, Trouble, open_file, open_rescued, title_of,
+};
 use futures_channel::mpsc::UnboundedReceiver;
 use futures_util::StreamExt;
 use gpui::{Context, Entity, Focusable, PathPromptOptions, Window};
@@ -36,7 +39,21 @@ impl Recto {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let id = self.add_tab(path, window, cx);
+        let known = self
+            .tabs
+            .iter_mut()
+            .find(|tab| tab.path == path)
+            .map(|tab| {
+                tab.is_asleep = false;
+                tab.id
+            });
+        let id = match known {
+            Some(id) => {
+                self.activate(id, window, cx);
+                id
+            }
+            None => self.add_tab(path, window, cx),
+        };
         self.receive(id, 0, result, window, cx);
     }
 
@@ -59,6 +76,9 @@ impl Recto {
                 path: path.to_owned(),
                 title: title_of(path),
                 stage: Stage::Opening,
+                is_protected: false,
+                leaves_trace: false,
+                is_asleep: false,
                 rescued: None,
                 loads: 0,
             },
@@ -114,7 +134,15 @@ impl Recto {
         };
         match result {
             Ok(opened) => {
-                let (reader, updates) = Reader::start(opened, &tab.path, frame);
+                let reading = self.remember_opening(id, opened.is_protected(), cx);
+                let path = self
+                    .tabs
+                    .iter()
+                    .find(|tab| tab.id == id)
+                    .map(|tab| tab.path.clone())
+                    .unwrap_or_default();
+                let (reader, updates) =
+                    Reader::start(opened, &path, frame, reading, &self.preferences);
                 self.listen(id, updates, cx);
                 self.apply_page_colors(&reader);
                 self.read_contents(id, &reader, cx);
@@ -134,12 +162,23 @@ impl Recto {
                     rejected,
                     trying: false,
                 };
+                tab.leaves_trace = false;
+                let path = tab.path.clone();
+                self.note_session(cx);
+                Memory::forget(&path, cx);
                 if is_current {
                     self.password_field.update(cx, Field::select_all);
                     self.password_field.focus_handle(cx).focus(window, cx);
                 }
             }
-            Err(Refusal::Failed(trouble)) => tab.stage = Stage::Failed(trouble),
+            Err(Refusal::Failed(trouble)) => {
+                let missing = (trouble == Trouble::Missing).then(|| tab.path.clone());
+                tab.stage = Stage::Failed(trouble);
+                self.note_session(cx);
+                if let Some(path) = missing {
+                    forget_if_deleted(path, cx);
+                }
+            }
         }
         cx.notify();
     }
@@ -185,10 +224,15 @@ impl Recto {
         if self.current == Some(id) {
             return;
         }
+        self.stop_presenting(window, cx);
+        self.note_reading(cx);
         if self.mode == Mode::Search {
             self.set_mode(Mode::Read, window, cx);
         }
         self.drag = None;
+        if !self.is_moving_tabs() {
+            self.release_held(cx);
+        }
         self.leave_document(window, cx);
         self.close_menu(cx);
         self.close_link(cx);
@@ -197,6 +241,7 @@ impl Recto {
             reader.step_back();
         }
         self.current = Some(id);
+        self.landing.stop();
         self.editing_page = false;
         if let Some(reader) = self.current_tab().and_then(Tab::reader) {
             reader.come_forward();
@@ -212,13 +257,15 @@ impl Recto {
             self.focus.focus(window, cx);
         }
         self.stir(cx);
+        self.wake(id, window, cx);
+        self.note_session(cx);
         cx.notify();
     }
 
     pub(super) fn close_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.current {
             Some(id) => self.close(id, window, cx),
-            None => window.remove_window(),
+            None => self.leave_window(window, cx),
         }
     }
 
@@ -230,6 +277,8 @@ impl Recto {
             return;
         };
         if self.current == Some(id) {
+            self.stop_presenting(window, cx);
+            self.note_reading(cx);
             if self.mode != Mode::Read {
                 self.set_mode(Mode::Read, window, cx);
             }
@@ -255,6 +304,7 @@ impl Recto {
             }
         }
         let tab = self.tabs.remove(position);
+        self.note_session(cx);
         self.controls
             .forget(|control| control == Control::Tab(id) || control == Control::CloseTab(id));
         self.closed.push(tab.path);
@@ -342,4 +392,18 @@ impl Recto {
         self.load(id, path, Some(password), window, cx);
         cx.notify();
     }
+}
+
+fn forget_if_deleted(path: PathBuf, cx: &mut Context<Recto>) {
+    let looking = cx.background_executor().spawn(async move {
+        let folder = path.parent().and_then(|folder| folder.read_dir().ok());
+        let is_reachable = folder.is_some_and(|mut files| files.next().is_some());
+        is_reachable.then_some(path)
+    });
+    cx.spawn(async move |_, cx| {
+        if let Some(path) = looking.await {
+            cx.update(|cx| Memory::forget(&path, cx));
+        }
+    })
+    .detach();
 }

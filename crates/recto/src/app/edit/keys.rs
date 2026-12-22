@@ -113,7 +113,9 @@ pub(crate) fn bind_keys(cx: &mut App) {
 
 impl Recto {
     pub(in crate::app) fn pages_context(&self) -> &'static str {
-        if self.is_writing() {
+        if self.is_presenting() {
+            crate::actions::STAGE
+        } else if self.is_writing() {
             "PagesWritten"
         } else if self.desk.picked.as_ref().is_some_and(Picked::is_editable) {
             "Pages Picked"
@@ -139,7 +141,9 @@ impl Recto {
     }
 
     pub(in crate::app) fn is_within_reach(&self, control: Control) -> bool {
-        if self.is_asking() {
+        if matches!(control, Control::Window(_)) {
+            true
+        } else if self.is_asking() {
             matches!(control, Control::Edit(EditControl::Answer(_)))
         } else if self.is_signing() {
             matches!(

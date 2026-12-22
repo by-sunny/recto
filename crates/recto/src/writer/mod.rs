@@ -4,15 +4,18 @@ mod draft;
 use crate::keys::{main_key, word_key};
 use crate::lettering::{Lettering, Script};
 use crate::look::Look;
+use crate::markup::spot::PageSpot;
 use crate::theme::faded;
+use crate::turns::Turns;
 use breaking::broken;
 use draft::Draft;
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, ElementInputHandler, Entity,
     EntityInputHandler, EventEmitter, FocusHandle, Focusable, IntoElement, KeyBinding, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, Rgba, Role, SharedString,
-    Task, UTF16Selection, Window, actions, canvas, div, fill, point, prelude::*, px, size,
+    Task, UTF16Selection, Window, actions, canvas, div, fill, point, prelude::*, px,
 };
+use recto_document::{PageRect, PageSize};
 use recto_edit::Alignment;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -141,6 +144,29 @@ pub struct Hand {
     pub inset: f32,
     pub first_baseline: f32,
     pub spacing: f32,
+    pub turns: Turns,
+}
+
+impl Hand {
+    fn write(
+        &self,
+        letters: &Lettering,
+        (left, baseline): (f32, f32),
+        board: PageSpot,
+        color: gpui::Hsla,
+        window: &mut Window,
+    ) {
+        if self.turns == Turns::None {
+            let at = board.window_point(left, baseline);
+            letters.paint_on(at.x, at.y, color, window);
+        } else {
+            letters.paint_turned((left, baseline), self.script, board, color, window);
+        }
+    }
+}
+
+fn cell_width(board: PageSpot, cells: usize) -> f32 {
+    board.size.width / cells.max(1) as f32
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -506,8 +532,17 @@ impl Writer {
         }
     }
 
-    fn cell_width(&self, bounds: Bounds<Pixels>, cells: usize) -> f32 {
-        bounds.size.width.as_f32() / cells.max(1) as f32
+    fn board(&self, bounds: Bounds<Pixels>) -> PageSpot {
+        let turns = self.hand.turns;
+        let shown = PageSize {
+            width: bounds.size.width.as_f32(),
+            height: bounds.size.height.as_f32(),
+        };
+        PageSpot {
+            turns,
+            size: turns.size(shown),
+            ..PageSpot::upright(bounds.origin, 1.0, false)
+        }
     }
 
     fn first_cell(&self, cells: usize) -> usize {
@@ -523,10 +558,11 @@ impl Writer {
         let Some(bounds) = self.bounds else {
             return self.draft.text().len();
         };
-        let x = (position.x - bounds.left()).as_f32() + self.scrolled.x;
-        let y = (position.y - bounds.top()).as_f32() + self.scrolled.y;
+        let board = self.board(bounds);
+        let at = board.page_point(position);
+        let (x, y) = (at.x + self.scrolled.x, at.y + self.scrolled.y);
         if let Form::Cells(cells) = self.form {
-            let cell = (x / self.cell_width(bounds, cells)).round().max(0.0) as usize;
+            let cell = (x / cell_width(board, cells)).round().max(0.0) as usize;
             let letter = cell.saturating_sub(self.first_cell(cells));
             let mut places = self.draft.text().char_indices().map(|(index, _)| index);
             return places.nth(letter).unwrap_or(self.draft.text().len());
@@ -623,7 +659,7 @@ impl Writer {
         self.laid = Some(Laid { fingerprint, lines });
     }
 
-    fn keep_caret_visible(&mut self, bounds: Bounds<Pixels>) {
+    fn keep_caret_visible(&mut self, (width, height): (f32, f32)) {
         if matches!(self.form, Form::Cells(_)) {
             self.scrolled = point(0.0, 0.0);
             return;
@@ -636,7 +672,6 @@ impl Writer {
         let Some(line) = laid.lines.get(row) else {
             return;
         };
-        let (width, height) = (bounds.size.width.as_f32(), bounds.size.height.as_f32());
         let x = Self::x_in(line, caret);
         let inset = self.hand.inset;
         let widest = laid
@@ -677,8 +712,9 @@ impl Writer {
             self.start_blinking(cx);
         }
         self.bounds = Some(bounds);
-        self.lay_out(bounds.size.width.as_f32(), window);
-        self.keep_caret_visible(bounds);
+        let board = self.board(bounds);
+        self.lay_out(board.size.width, window);
+        self.keep_caret_visible((board.size.width, board.size.height));
         let selected = self.draft.selected();
         let caret = self.draft.caret();
         let shows_caret = focused && self.caret_shown && selected.is_empty();
@@ -690,82 +726,82 @@ impl Writer {
         };
         window.with_content_mask(Some(mask), |window| {
             if let Form::Cells(cells) = self.form {
-                self.paint_cells(bounds, cells, shows_caret, ground, window);
+                self.paint_cells(board, cells, shows_caret, ground, window);
                 return;
             }
             let Some(laid) = &self.laid else {
                 return;
             };
-            let origin = bounds.origin - point(px(self.scrolled.x), px(self.scrolled.y));
+            let (left, top) = (-self.scrolled.x, -self.scrolled.y);
             let own_row = self.line_of(caret);
             for (row, line) in laid.lines.iter().enumerate() {
-                let baseline = hand.first_baseline + row as f32 * hand.spacing;
-                let strip = |from: f32, to: f32| Bounds {
-                    origin: origin + point(px(from), px(baseline - hand.size * CARET_ABOVE)),
-                    size: size(px(to - from), px(hand.size * (CARET_ABOVE + CARET_BELOW))),
+                let baseline = top + hand.first_baseline + row as f32 * hand.spacing;
+                let strip = |from: f32, to: f32| PageRect {
+                    left: left + from,
+                    right: left + to,
+                    top: baseline - hand.size * CARET_ABOVE,
+                    bottom: baseline + hand.size * CARET_BELOW,
                 };
                 let from = selected.start.max(line.range.start);
                 let to = selected.end.min(line.range.end);
                 if focused && from < to {
                     let area = strip(Self::x_in(line, from), Self::x_in(line, to));
-                    window.paint_quad(fill(area, ground));
+                    window.paint_quad(fill(board.window_area(area), ground));
                 }
                 if let Some(marked) = self.draft.marked() {
                     let from = marked.start.max(line.range.start);
                     let to = marked.end.min(line.range.end);
                     if from < to {
                         let mut area = strip(Self::x_in(line, from), Self::x_in(line, to));
-                        area.origin.y = area.bottom() - px(1.0);
-                        area.size.height = px(1.0);
-                        window.paint_quad(fill(area, color));
+                        area.top = area.bottom - 1.0;
+                        window.paint_quad(fill(board.window_area(area), color));
                     }
                 }
                 if !self.is_covered {
-                    line.letters.paint_on(
-                        origin.x + px(line.x),
-                        origin.y + px(baseline),
+                    hand.write(
+                        &line.letters,
+                        (left + line.x, baseline),
+                        board,
                         color,
                         window,
                     );
                 }
                 if shows_caret && own_row == Some(row) {
                     let x = Self::x_in(line, caret) - CARET_WIDTH / 2.0;
-                    window.paint_quad(fill(strip(x, x + CARET_WIDTH), color));
+                    let caret = board.window_area(strip(x, x + CARET_WIDTH));
+                    window.paint_quad(fill(caret, color));
                 }
             }
             if self.draft.text().is_empty() && !self.placeholder.is_empty() {
-                Lettering::written(self.placeholder.clone(), hand.script, hand.size, window)
-                    .paint_on(
-                        origin.x + px(hand.inset + CARET_WIDTH),
-                        origin.y + px(hand.first_baseline),
-                        faded(hand.color, 0.5),
-                        window,
-                    );
+                let hint =
+                    Lettering::written(self.placeholder.clone(), hand.script, hand.size, window);
+                let at = (left + hand.inset + CARET_WIDTH, top + hand.first_baseline);
+                hand.write(&hint, at, board, faded(hand.color, 0.5), window);
             }
         });
     }
 
     fn paint_cells(
         &self,
-        bounds: Bounds<Pixels>,
+        board: PageSpot,
         cells: usize,
         shows_caret: bool,
         ground: gpui::Hsla,
         window: &mut Window,
     ) {
-        let width = self.cell_width(bounds, cells);
+        let width = cell_width(board, cells);
         let first = self.first_cell(cells);
         let hand = self.hand;
         let color = faded(hand.color, 1.0);
         let selected = self.draft.selected();
-        let top = bounds.top() + px(hand.first_baseline - hand.size * CARET_ABOVE);
-        let height = px(hand.size * (CARET_ABOVE + CARET_BELOW));
-        let place = |cell: usize, width: f32, from: f32| Bounds {
-            origin: point(
-                bounds.left() + px(cell as f32 * self.cell_width(bounds, cells) + from),
-                top,
-            ),
-            size: size(px(width), height),
+        let place = |cell: usize, wide: f32, from: f32| {
+            let left = cell as f32 * width + from;
+            board.window_area(PageRect {
+                left,
+                right: left + wide,
+                top: hand.first_baseline - hand.size * CARET_ABOVE,
+                bottom: hand.first_baseline + hand.size * CARET_BELOW,
+            })
         };
         let mut caret_cell = first;
         for (index, (offset, character)) in self.draft.text().char_indices().enumerate() {
@@ -781,12 +817,7 @@ impl Writer {
             }
             let letter = Lettering::written(character.to_string(), hand.script, hand.size, window);
             let left = cell as f32 * width + (width - letter.width()) / 2.0;
-            letter.paint_on(
-                bounds.left() + px(left),
-                bounds.top() + px(hand.first_baseline),
-                color,
-                window,
-            );
+            hand.write(&letter, (left, hand.first_baseline), board, color, window);
         }
         if shows_caret {
             let is_full = caret_cell >= cells;
@@ -873,15 +904,15 @@ impl EntityInputHandler for Writer {
         let row = self.line_of(range.start)?;
         let line = self.laid.as_ref()?.lines.get(row)?;
         let baseline = self.hand.first_baseline + row as f32 * self.hand.spacing;
-        let origin = bounds.origin - point(px(self.scrolled.x), px(self.scrolled.y));
+        let baseline = baseline - self.scrolled.y;
         let (from, to) = (Self::x_in(line, range.start), Self::x_in(line, range.end));
-        Some(Bounds {
-            origin: origin + point(px(from), px(baseline - self.hand.size * CARET_ABOVE)),
-            size: size(
-                px((to - from).max(1.0)),
-                px(self.hand.size * (CARET_ABOVE + CARET_BELOW)),
-            ),
-        })
+        let left = from - self.scrolled.x;
+        Some(self.board(bounds).window_area(PageRect {
+            left,
+            right: left + (to - from).max(1.0),
+            top: baseline - self.hand.size * CARET_ABOVE,
+            bottom: baseline + self.hand.size * CARET_BELOW,
+        }))
     }
 
     fn character_index_for_point(

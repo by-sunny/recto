@@ -1,8 +1,11 @@
 use crate::markup::inks::on_page;
+use crate::markup::spot::PageSpot;
 use crate::theme::faded;
+use crate::turned::turned;
+use crate::turns::Turns;
 use gpui::{
     Bounds, Corners, FillOptions, FillRule, LineCap, LineJoin, Path, PathBuilder, PathStyle,
-    Pixels, Point, RenderImage, StrokeOptions, Window, point, px,
+    Pixels, Point, RenderImage, StrokeOptions, Window,
 };
 use image::{Frame, RgbaImage};
 use kurbo::{BezPath, ParamCurve, ParamCurveArclen, PathEl};
@@ -12,29 +15,6 @@ use std::sync::Arc;
 
 const LENGTH_ACCURACY: f64 = 0.05;
 const WHOLE: f32 = 0.999;
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PageSpot {
-    pub origin: Point<Pixels>,
-    pub per_point: f32,
-    pub dark: bool,
-}
-
-impl PageSpot {
-    pub fn window_point(&self, x: f32, y: f32) -> Point<Pixels> {
-        point(
-            self.origin.x + px(x * self.per_point),
-            self.origin.y + px(y * self.per_point),
-        )
-    }
-
-    pub fn window_area(&self, area: PageRect) -> Bounds<Pixels> {
-        Bounds::from_corners(
-            self.window_point(area.left, area.top),
-            self.window_point(area.right, area.bottom),
-        )
-    }
-}
 
 #[derive(Debug, Clone, Copy)]
 pub struct Placement {
@@ -59,10 +39,13 @@ impl Placement {
     }
 
     fn area(&self, area: PageRect) -> Bounds<Pixels> {
-        Bounds::from_corners(
-            self.spot(area.left, area.top),
-            self.spot(area.right, area.bottom),
-        )
+        let (x, y) = self.offset;
+        self.page.window_area(PageRect {
+            left: area.left + x,
+            top: area.top + y,
+            right: area.right + x,
+            bottom: area.bottom + y,
+        })
     }
 }
 
@@ -74,26 +57,34 @@ pub struct Stamps {
 struct Stamp {
     picture: Picture,
     dark: bool,
+    turns: Turns,
     image: Arc<RenderImage>,
     used: bool,
 }
 
 impl Stamps {
-    fn image_of(&mut self, picture: &Picture, dark: bool) -> Option<Arc<RenderImage>> {
+    fn image_of(&mut self, picture: &Picture, page: PageSpot) -> Option<Arc<RenderImage>> {
+        let PageSpot { dark, turns, .. } = page;
         let known = self
             .kept
             .iter_mut()
-            .find(|stamp| stamp.dark == dark && stamp.picture == *picture);
+            .find(|stamp| stamp.dark == dark && stamp.turns == turns && stamp.picture == *picture);
         if let Some(stamp) = known {
             stamp.used = true;
             return Some(stamp.image.clone());
         }
         let pixels = premultiplied(picture.rgba()?, dark);
         let buffer = RgbaImage::from_raw(picture.width(), picture.height(), pixels)?;
-        let image = Arc::new(RenderImage::new(vec![Frame::new(buffer)]));
+        let image = RenderImage::new(vec![Frame::new(buffer)]);
+        let image = if turns == Turns::None {
+            Arc::new(image)
+        } else {
+            turned(&image, turns)?
+        };
         self.kept.push(Stamp {
             picture: picture.clone(),
             dark,
+            turns,
             image: image.clone(),
             used: true,
         });
@@ -138,11 +129,8 @@ pub fn paint_drawing(drawing: &Drawing, at: Placement, stamps: &mut Stamps, wind
                 opacity,
                 ..
             } => {
-                let builder = PathBuilder::default().with_style(PathStyle::Fill(FillOptions {
-                    fill_rule: FillRule::NonZero,
-                }));
                 let opacity = opacity * at.opacity * at.drawn;
-                paint_path(builder, path, at, *color, opacity, window);
+                paint_path(brush(), path, at, *color, opacity, window);
             }
             Element::Stroke {
                 path,
@@ -167,12 +155,14 @@ pub fn paint_drawing(drawing: &Drawing, at: Placement, stamps: &mut Stamps, wind
                 }
             }
             Element::Picture { picture, area, .. } => {
-                let Some(image) = stamps.image_of(picture, at.page.dark) else {
+                let Some(image) = stamps.image_of(picture, at.page) else {
                     continue;
                 };
                 let whole = at.area(*area);
-                let mut shown = whole;
-                shown.size.width *= at.drawn.clamp(0.0, 1.0);
+                let shown = at.area(PageRect {
+                    right: area.left + area.width() * at.drawn.clamp(0.0, 1.0),
+                    ..*area
+                });
                 let _ = window.paint_image(shown, whole, Corners::default(), image, 0, false);
             }
         }
@@ -185,6 +175,16 @@ fn pen_of(width: f32) -> PathBuilder {
         line_cap: LineCap::Round,
         line_join: LineJoin::Round,
         ..StrokeOptions::default()
+    }))
+}
+
+pub fn filled(path: &BezPath, at: Placement) -> Option<Path> {
+    built(brush(), path, at)
+}
+
+fn brush() -> PathBuilder {
+    PathBuilder::default().with_style(PathStyle::Fill(FillOptions {
+        fill_rule: FillRule::NonZero,
     }))
 }
 

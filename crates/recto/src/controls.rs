@@ -1,7 +1,7 @@
 use crate::chrome::{Shade, TabId, Tool};
 use crate::markup::beads::EditControl;
 use crate::motion::{Beat, Spring, advance_all};
-use gpui::{App, FocusHandle, Window};
+use gpui::{App, FocusHandle, Window, WindowButton};
 use std::collections::HashMap;
 
 const HOVER_RESPONSE: f32 = 0.16;
@@ -24,6 +24,9 @@ pub enum Control {
     Shade(Shade),
     Undo,
     Entry(usize),
+    Segment(usize, usize),
+    Back,
+    Window(WindowButton),
     MarkWith(Shade),
     CopySelection,
     ShowPages,
@@ -32,6 +35,9 @@ pub enum Control {
     Section(usize),
     Unfold(usize),
     ChooseFile,
+    RecentDocument(usize),
+    ForgetRecent(usize),
+    ClearRecent,
     Unlock,
     Retry(usize),
     OpenLink,

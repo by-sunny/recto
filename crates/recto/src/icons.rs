@@ -36,13 +36,16 @@ pub enum Icon {
     Down,
     Copy,
     Chevron,
+    Back,
+    Check,
+    Maximize,
+    Restore,
     Leaf,
     Lock,
     Broken,
     StrikeOut,
     Squiggly,
     Trash,
-    Check,
     Pages,
     Contents,
 }
@@ -91,7 +94,7 @@ const fn inked(outline: &'static str) -> Line {
 
 use Presence::{Always, Arrives, Fills, Leaves};
 
-const SHAPES: [(Icon, &[Line]); 27] = [
+const SHAPES: [(Icon, &[Line]); 30] = [
     (
         Icon::Sidebar,
         &[
@@ -215,6 +218,25 @@ const SHAPES: [(Icon, &[Line]); 27] = [
         ],
     ),
     (Icon::Chevron, &[line("M8 6.4 11.6 10 8 13.6", Always)]),
+    (Icon::Back, &[line("M11.9 5.2 7.1 10 11.9 14.8", Always)]),
+    (Icon::Check, &[line("M4.6 10.6 8.4 14.2 15.6 6.2", Arrives)]),
+    (
+        Icon::Maximize,
+        &[line(
+            "M6.4 4.6h7.2a1.8 1.8 0 0 1 1.8 1.8v7.2a1.8 1.8 0 0 1-1.8 1.8H6.4a1.8 1.8 0 0 1-1.8-1.8V6.4A1.8 1.8 0 0 1 6.4 4.6Z",
+            Always,
+        )],
+    ),
+    (
+        Icon::Restore,
+        &[
+            line(
+                "M5.6 7.4h5.4a1.6 1.6 0 0 1 1.6 1.6v5.4a1.6 1.6 0 0 1-1.6 1.6H5.6A1.6 1.6 0 0 1 4 14.4V9a1.6 1.6 0 0 1 1.6-1.6Z",
+                Always,
+            ),
+            line("M8 4.4h6.2A1.8 1.8 0 0 1 16 6.2V12", Always),
+        ],
+    ),
     (
         Icon::Leaf,
         &[
@@ -289,7 +311,6 @@ const SHAPES: [(Icon, &[Line]); 27] = [
             ),
         ],
     ),
-    (Icon::Check, &[line("M4.4 10.6 8.3 14.4 15.8 5.8", Arrives)]),
     (
         Icon::Pages,
         &[line(

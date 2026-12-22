@@ -1,6 +1,7 @@
 use super::Recto;
 use super::edit::{UNSAVED_DOT, UNSAVED_ROOM};
 use super::frame::{Room, Scene};
+use super::ordering::follow_tab;
 use super::parts::{Surface, Touchable, arriving_opacity, drawing, glass, place};
 use crate::chrome::{
     Arrival, BAR_HEIGHT, BAR_PADDING, BUTTON, FIELD_WIDTH, GROUP_PADDING, Mode, NARROWEST_HITS,
@@ -21,6 +22,7 @@ use std::rc::Rc;
 
 const AWAY_UP: f32 = -80.0;
 const TAB_RADIUS: f32 = 9.0;
+const ROOM_FOR_SHADOW: f32 = 7.0;
 const TITLE_FADE: f32 = 14.0;
 const CLOSE_AREA: f32 = 20.0;
 const CLOSE_SCALE: f32 = 0.62;
@@ -141,10 +143,10 @@ impl Recto {
         if scene.away >= 0.995 {
             return Vec::new();
         }
-        vec![
-            self.left_group(scene, backdrop, window, cx),
-            self.right_group(scene, backdrop, window, cx),
-        ]
+        let left = (self.chrome.empty.value() < 0.995)
+            .then(|| self.left_group(scene, backdrop, window, cx));
+        let right = self.right_group(scene, backdrop, window, cx);
+        left.into_iter().chain([right]).collect()
     }
 
     fn left_group(
@@ -160,8 +162,17 @@ impl Recto {
         } else {
             bounds
         };
-        let surface = Surface::group(scene.groups.radius, self.preferences.frost, scene.narrow);
-        let padding = mix(GROUP_PADDING, BAR_PADDING, scene.narrow);
+        let mut surface = Surface::group(scene.groups.radius, self.preferences.frost, scene.narrow);
+        let casing = self.casing.corner_radii();
+        surface.corners.top_left = surface.corners.top_left.max(casing.top_left * scene.narrow);
+        if scene.groups.merged {
+            surface.corners.top_right = casing.top_right;
+        }
+        let lead = self.casing.lead * scene.narrow;
+        let padding = mix(GROUP_PADDING, BAR_PADDING, scene.narrow) + lead;
+        let buttons =
+            self.window_buttons_before(padding, bounds.height / 2.0, scene.palette, window, cx);
+        let padding = padding + self.casing.first_width();
         let middle = bounds.height / 2.0;
         let palette = scene.palette;
         let sidebar = Touchable::round(
@@ -189,14 +200,18 @@ impl Recto {
         let sidebar = self.icon_button(sidebar, Icon::Sidebar, open, ink, window, cx);
         let tabs_left = padding + BUTTON + mix(4.0, 8.0, scene.narrow);
         let tabs = self.tabs(tabs_left, middle, scene, window, cx);
-        let lift = scene.away * AWAY_UP;
+        let lift = scene.away.max(self.chrome.empty.value()) * AWAY_UP;
         place(Rect {
             y: whole.y + lift,
             ..whole
         })
         .occlude()
+        .on_mouse_down(MouseButton::Left, cx.listener(Self::take_window))
+        .on_mouse_move(cx.listener(|app, event, window, _| app.move_window(event, window)))
         .child(bar_shadow(scene.narrow, palette))
         .child(glass(&self.panes.left, surface, backdrop, palette))
+        .children(self.drag_area())
+        .children(buttons)
         .child(sidebar)
         .child(tabs)
         .into_any_element()
@@ -211,18 +226,24 @@ impl Recto {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = scene.palette;
+        self.tabs_left = self.casing.left + scene.groups.left.x + left;
+        let holding = self.held_tab.is_some().then(|| cx.entity());
         let strip = &self.chrome.tabs;
         let (width, slab, has_slab) = (strip.width(), strip.slab(), strip.has_slab());
-        let placed = strip.placed();
+        let mut placed = strip.placed();
+        placed.sort_by(|one, other| {
+            let lift = |tab: &PlacedTab| strip.lift_of(tab.label.id);
+            lift(one).total_cmp(&lift(other))
+        });
         let tabs: Vec<_> = placed
             .into_iter()
             .map(|tab| self.tab(tab, palette, window, cx))
             .collect();
         place(Rect::new(
             left,
-            middle - TAB_HEIGHT / 2.0,
+            middle - TAB_HEIGHT / 2.0 - ROOM_FOR_SHADOW,
             width,
-            TAB_HEIGHT,
+            TAB_HEIGHT + ROOM_FOR_SHADOW * 2.0,
         ))
         .id("tabs")
         .role(Role::TabList)
@@ -231,11 +252,14 @@ impl Recto {
         .child(drawing(move |bounds, window, _| {
             if has_slab {
                 let slab = Bounds {
-                    origin: bounds.origin + point(px(slab.start), px(0.0)),
+                    origin: bounds.origin + point(px(slab.start), px(ROOM_FOR_SHADOW)),
                     size: size(px(slab.end - slab.start), px(TAB_HEIGHT)),
                 };
                 window
                     .paint_quad(fill(slab, faded(palette.press, 1.0)).corner_radii(px(TAB_RADIUS)));
+            }
+            if let Some(app) = &holding {
+                follow_tab(app, window);
             }
         }))
         .children(tabs)
@@ -252,18 +276,25 @@ impl Recto {
         let id = tab.label.id;
         let slab = self.chrome.tabs.slab();
         let overlap = (slab.end.min(tab.x + tab.width) - slab.start.max(tab.x)).max(0.0);
-        let chosen = unit(overlap / tab.width.max(1.0));
         let is_current = self.current == Some(id);
+        let chosen = mix(
+            unit(overlap / tab.width.max(1.0)),
+            if is_current { 1.0 } else { 0.0 },
+            self.chrome.tabs.highest_lift(),
+        );
         let face = if chosen > 0.5 {
             Face::STRONG
         } else {
             Face::PLAIN
         };
         let title = Lettering::shape(tab.label.title.clone(), face, window);
+        let lift = self.chrome.tabs.lift_of(id);
+        let is_still = self.chrome.tabs.highest_lift() <= 0.0;
         let over = self
             .controls
             .warmth(Control::Tab(id))
             .max(self.controls.warmth(Control::CloseTab(id)));
+        let over = if self.is_moving_tabs() { 0.0 } else { over };
         let color = blend(palette.second, palette.ink, chosen);
         let share = tab.share;
         let unsaved = self.unsaved_share(id);
@@ -281,7 +312,7 @@ impl Recto {
         let close_edge = tab.width - CLOSE_AREA - 5.0 - TAB_PADDING;
         let what = Touchable {
             role: Role::Tab,
-            rect: Rect::new(tab.x, 0.0, tab.width, TAB_HEIGHT),
+            rect: Rect::new(tab.x, ROOM_FOR_SHADOW, tab.width, TAB_HEIGHT),
             radius: TAB_RADIUS,
             glow: false,
             tip: is_cut,
@@ -292,7 +323,10 @@ impl Recto {
         let element = self.touchable(
             what,
             move |bounds, feel, window, _| {
-                if chosen < 0.5 {
+                if lift > 0.0 {
+                    paint_lifted(bounds, lift, palette, window);
+                }
+                if chosen < 0.5 && lift <= 0.0 && is_still {
                     window.paint_quad(
                         fill(
                             bounds,
@@ -364,6 +398,12 @@ impl Recto {
         element
             .aria_selected(is_current)
             .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |app, event: &gpui::MouseDownEvent, _, _| {
+                    app.take_tab(id, event.position);
+                }),
+            )
+            .on_mouse_down(
                 MouseButton::Middle,
                 cx.listener(move |app, _, window, cx| app.close(id, window, cx)),
             )
@@ -379,7 +419,12 @@ impl Recto {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let bounds = scene.groups.right;
-        let surface = Surface::group(scene.groups.radius, self.preferences.frost, scene.narrow);
+        let mut surface = Surface::group(scene.groups.radius, self.preferences.frost, scene.narrow);
+        let casing = self.casing.corner_radii();
+        surface.corners.top_right = surface
+            .corners
+            .top_right
+            .max(casing.top_right * scene.narrow);
         let palette = scene.palette;
         let middle = bounds.height / 2.0;
         let right = bounds.width - scene.groups.right_padding;
@@ -394,7 +439,9 @@ impl Recto {
             ..bounds
         })
         .occlude()
-        .overflow_hidden();
+        .overflow_hidden()
+        .on_mouse_down(MouseButton::Left, cx.listener(Self::take_window))
+        .on_mouse_move(cx.listener(|app, event, window, _| app.move_window(event, window)));
         let group = group.children(slots);
         let group = place(Rect {
             y: bounds.y + lift,
@@ -474,6 +521,9 @@ impl Recto {
             }
             Slot::ZoomValue => self.zoom_value(area, share, palette, window),
             Slot::PageNumber => self.page_number(area, share, live, palette, window, cx),
+            Slot::Window(button) => {
+                self.window_slot(button, placed, (x, middle), palette, window, cx)
+            }
             Slot::Tool(tool) => self.tool_button(
                 tool,
                 (x, y),
@@ -574,6 +624,21 @@ impl Recto {
             format!("{}+{key}", self.texts.key_control()).into()
         }
     }
+}
+
+fn paint_lifted(area: Bounds<Pixels>, lift: f32, palette: Palette, window: &mut Window) {
+    let corners = gpui::Corners::all(px(TAB_RADIUS));
+    window.paint_drop_shadows(
+        area,
+        corners,
+        &[
+            gpui::BoxShadow::new(px(0.0), px(2.0), faded(palette.shade, lift * 0.8))
+                .blur_radius(px(4.0))
+                .spread_radius(px(-1.0)),
+        ],
+    );
+    let color = laid_over(palette.press, palette.tint);
+    window.paint_quad(fill(area, faded(color, unit(lift * 8.0))).corner_radii(corners));
 }
 
 fn bar_shadow(narrow: f32, palette: Palette) -> impl IntoElement {
