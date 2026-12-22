@@ -51,4 +51,5 @@ jobs:
       - name: Check lints
         run: cargo clippy --workspace --all-targets --locked -- --deny warnings
       - name: Run tests
+        if: ${{ !cancelled() }}
         run: cargo test --workspace --locked
