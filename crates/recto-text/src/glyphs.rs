@@ -1,16 +1,20 @@
+use crate::area::{Frame, Tilt};
 use crate::characters::{accented, from_windows_1252, is_accent, push_readable};
 use crate::fonts::Fonts;
+use crate::recognized::Doubt;
+use crate::unread::{Sights, Unread};
 use hayro_interpret::font::{Glyph as FontGlyph, GlyphRun, PositionedGlyph};
 use hayro_interpret::hayro_cmap::{BfString, WritingMode};
 use hayro_interpret::hayro_syntax::object::{Dict, String as PdfString};
 use hayro_interpret::hayro_syntax::page::Page;
 use hayro_interpret::{
-    BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image, ImageDrawProps,
+    BlendMode, CacheKey, ClipPath, Context, Device, DrawMode, DrawProps, Image, ImageDrawProps,
     InterpreterCache, InterpreterSettings, RenderContent, SoftMask, interpret_page,
 };
-use kurbo::{Affine, BezPath, Point, Rect};
-use recto_document::{PageGeometry, decode_text_string};
+use kurbo::{Affine, BezPath, Point, Rect, Shape as _};
+use recto_document::{PageGeometry, PageSize, decode_text_string};
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::time::{Duration, Instant};
@@ -65,9 +69,34 @@ pub(crate) struct Run {
     pub(crate) ascent: f32,
     pub(crate) descent: f32,
     pub(crate) invisible: bool,
+    pub(crate) recognized: bool,
+    pub(crate) tilt: Tilt,
     font: u32,
     vertical: bool,
     synthetic_size: bool,
+}
+
+impl Run {
+    pub(crate) fn recognized(
+        direction: (f32, f32),
+        size: f32,
+        (ascent, descent): (f32, f32),
+        tilt: Tilt,
+    ) -> Self {
+        Self {
+            direction,
+            mirrored: false,
+            size,
+            ascent,
+            descent,
+            invisible: true,
+            recognized: true,
+            tilt,
+            font: 0,
+            vertical: false,
+            synthetic_size: false,
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -76,6 +105,14 @@ pub(crate) struct PageGlyphs {
     pub(crate) runs: Vec<Run>,
     pub(crate) strings: Vec<Box<str>>,
     pub(crate) complete: bool,
+    pub(crate) unread: Option<Unread>,
+    pub(crate) recognized: Option<Recognized>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Recognized {
+    pub(crate) first_glyph: usize,
+    pub(crate) doubts: Vec<Doubt>,
 }
 
 struct Stopped;
@@ -95,6 +132,7 @@ struct Collector<'l> {
     ignored_marked_content: usize,
     replacing: bool,
     fonts: Fonts,
+    sights: Sights,
     page: PageGlyphs,
 }
 
@@ -116,6 +154,7 @@ pub(crate) fn collect_glyphs<'a>(
         ignored_marked_content: 0,
         replacing: false,
         fonts: Fonts::default(),
+        sights: Sights::default(),
         page: PageGlyphs::default(),
     };
     let outcome = catch_unwind(AssertUnwindSafe(|| {
@@ -132,7 +171,7 @@ pub(crate) fn collect_glyphs<'a>(
         );
         interpret_page(page, &mut context, &mut collector);
     }));
-    collector.finish(outcome.is_ok())
+    collector.finish(outcome.is_ok(), size)
 }
 
 impl Collector<'_> {
@@ -158,9 +197,10 @@ impl Collector<'_> {
         self.clips.push(area);
     }
 
-    fn finish(mut self, complete: bool) -> PageGlyphs {
+    fn finish(mut self, complete: bool, size: PageSize) -> PageGlyphs {
         self.fonts.finish(&mut self.page);
         self.page.complete = complete;
+        self.page.unread = self.sights.unread_beside(&self.page, size);
         join_separate_accents(&mut self.page);
         self.page
     }
@@ -239,6 +279,8 @@ impl Collector<'_> {
             ascent: 0.5,
             descent: 0.5,
             invisible,
+            recognized: false,
+            tilt: Tilt::default(),
             font,
             vertical,
             synthetic_size: matches!(&**first, FontGlyph::Type3(_)),
@@ -437,8 +479,15 @@ fn fit_vertical_advances(glyphs: &mut [Glyph], direction: (f64, f64)) {
 }
 
 impl<'a> Device<'a> for Collector<'_> {
-    fn draw_path(&mut self, _: &BezPath, _: DrawProps<'a>, _: &DrawMode) {
+    fn draw_path(&mut self, path: &BezPath, props: DrawProps<'a>, mode: &DrawMode) {
         self.spend();
+        let points = path.elements().len();
+        let is_filled = matches!(mode, DrawMode::Fill(_));
+        if is_filled && self.sights.wants_outline(self.page.glyphs.len(), points) {
+            let area = props.transform.transform_rect_bbox(path.bounding_box());
+            let area = area.intersect(self.visible_area());
+            self.sights.see_outline(area, points);
+        }
     }
 
     fn draw_rect(&mut self, _: &Rect, _: DrawProps<'a>, _: &DrawMode) {
@@ -470,8 +519,12 @@ impl<'a> Device<'a> for Collector<'_> {
         self.append(run, props.transform, invisible);
     }
 
-    fn draw_image(&mut self, _: Image<'a, '_>, _: ImageDrawProps<'a>) {
+    fn draw_image(&mut self, image: Image<'a, '_>, props: ImageDrawProps<'a>) {
         self.spend();
+        let extent = Rect::new(0.0, 0.0, image.width().into(), image.height().into());
+        let area = props.transform.transform_rect_bbox(extent);
+        let area = area.intersect(self.visible_area());
+        self.sights.see_picture(area, identity_of(&image, area));
     }
 
     fn pop_clip(&mut self) {
@@ -509,7 +562,50 @@ impl<'a> Device<'a> for Collector<'_> {
     }
 }
 
+fn identity_of(image: &Image<'_, '_>, area: Rect) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    image.cache_key().hash(&mut hasher);
+    for edge in [area.x0, area.y0, area.x1, area.y1] {
+        (edge.round() as i64).hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+impl Recognized {
+    pub(crate) fn doubt_of(&self, glyph: usize) -> Doubt {
+        glyph
+            .checked_sub(self.first_glyph)
+            .and_then(|index| self.doubts.get(index))
+            .copied()
+            .unwrap_or(Doubt::NONE)
+    }
+}
+
 impl PageGlyphs {
+    pub(crate) fn area_of(&self, glyph: &Glyph) -> Rect {
+        let run = &self.runs[glyph.run as usize];
+        let frame = Frame::new(run.direction, run.mirrored);
+        let (along, across) = (
+            frame.along(glyph.x, glyph.y),
+            frame.across(glyph.x, glyph.y),
+        );
+        let (start, end) = (
+            along.min(along + glyph.advance),
+            along.max(along + glyph.advance),
+        );
+        let (top, bottom) = (
+            across - run.ascent * run.size,
+            across + run.descent * run.size,
+        );
+        let area = frame.quad(start, end, top, bottom).bounds();
+        Rect::new(
+            area.left.into(),
+            area.top.into(),
+            area.right.into(),
+            area.bottom.into(),
+        )
+    }
+
     fn same_text(&self, first: GlyphText, second: GlyphText) -> bool {
         match (first, second) {
             (GlyphText::Several(first), GlyphText::Several(second)) => {

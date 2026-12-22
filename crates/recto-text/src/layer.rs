@@ -1,5 +1,7 @@
-use crate::area::{Frame, TextQuad};
+use crate::area::{Frame, TextQuad, Tilt};
 use crate::characters::{is_ideographic, is_right_to_left};
+use crate::recognized::Doubt;
+use crate::unread::Unread;
 use recto_document::{PagePoint, PageRect};
 use std::ops::Range;
 use std::sync::OnceLock;
@@ -43,6 +45,7 @@ pub(crate) struct Line {
     pub(crate) bottom: f32,
     pub(crate) joined_top: f32,
     pub(crate) joined_bottom: f32,
+    pub(crate) tilt: Tilt,
 }
 
 #[derive(Debug, Clone)]
@@ -76,6 +79,8 @@ pub struct TextLayer {
     pub(crate) frames: Vec<Frame>,
     pub(crate) complete: bool,
     pub(crate) folded: OnceLock<Box<str>>,
+    pub(crate) doubts: Vec<Doubt>,
+    pub(crate) unread: Option<Box<Unread>>,
 }
 
 impl TextLayer {
@@ -89,6 +94,20 @@ impl TextLayer {
 
     pub fn is_complete(&self) -> bool {
         self.complete
+    }
+
+    pub fn unread(&self) -> Option<&Unread> {
+        self.unread.as_deref()
+    }
+
+    pub fn has_recognized_text(&self) -> bool {
+        !self.doubts.is_empty()
+    }
+
+    pub fn is_recognized(&self, range: Range<usize>) -> bool {
+        self.doubts
+            .get(self.within(range))
+            .is_some_and(|doubts| doubts.iter().any(|doubt| doubt.recognized))
     }
 
     pub fn text(&self) -> String {
@@ -127,6 +146,7 @@ impl TextLayer {
             let frame = &self.frames[usize::from(line.frame)];
             let along = frame.along(point.x, point.y);
             let across = frame.across(point.x, point.y);
+            let across = across - line.tilt.at(along);
             let is_inside = (line.start..=line.end).contains(&along)
                 && (line.joined_top..=line.joined_bottom).contains(&across);
             if is_inside {
@@ -168,6 +188,7 @@ impl TextLayer {
             return (last.end as usize - 1, last.end as usize);
         }
         let distance = |line: &Line| {
+            let across = across - line.tilt.at(along.clamp(line.start, line.end));
             (
                 outside(across, line.joined_top, line.joined_bottom),
                 outside(along, line.start, line.end),
@@ -244,6 +265,15 @@ impl TextLayer {
         self.lines[first].characters.start as usize..self.lines[last].characters.end as usize
     }
 
+    pub(crate) fn middle_of(&self, character: usize) -> Option<PagePoint> {
+        let area = self.tight_areas(character..character.checked_add(1)?);
+        let area = area.first()?;
+        Some(PagePoint {
+            x: (area.top_start.x + area.bottom_end.x) / 2.0,
+            y: (area.top_start.y + area.bottom_end.y) / 2.0,
+        })
+    }
+
     pub(crate) fn frame_at(&self, position: usize) -> Option<u16> {
         let last = self.len().checked_sub(1)?;
         Some(self.lines[self.line_of(position.min(last))].frame)
@@ -262,6 +292,8 @@ impl TextLayer {
             + self.lines.capacity() * size_of::<Line>()
             + self.blocks.capacity() * size_of::<Block>()
             + self.frames.capacity() * size_of::<Frame>()
+            + self.doubts.capacity() * size_of::<Doubt>()
+            + self.unread.as_deref().map_or(0, Unread::memory)
             + folded_bytes
     }
 
@@ -337,14 +369,14 @@ impl TextLayer {
             for selected in self.characters[shared].split(is_wide_gap) {
                 if line.mixed_directions {
                     for (start, end) in joined_spans(selected) {
-                        areas.push(frame.quad(start, end, top, bottom));
+                        areas.push(frame.tilted_quad((start, end), (top, bottom), line.tilt));
                     }
                 } else if !selected.is_empty() {
                     let start = selected.iter().map(|c| c.start);
                     let end = selected.iter().map(|c| c.end);
                     let start = start.fold(f32::INFINITY, f32::min);
                     let end = end.fold(f32::NEG_INFINITY, f32::max);
-                    areas.push(frame.quad(start, end, top, bottom));
+                    areas.push(frame.tilted_quad((start, end), (top, bottom), line.tilt));
                 }
             }
         }

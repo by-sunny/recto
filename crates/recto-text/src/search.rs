@@ -1,8 +1,8 @@
 use crate::area::TextQuad;
-use crate::cache::TextLayers;
+use crate::cache::{Listener, TextLayers};
 use crate::layer::{LineBreaks, TextLayer};
 use crate::pattern::SearchPattern;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -23,11 +23,25 @@ pub struct SearchMatch {
     pub context: MatchContext,
 }
 
+impl SearchMatch {
+    pub fn likeness(&self) -> Likeness {
+        self.context.likeness
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub enum Likeness {
+    #[default]
+    Exact,
+    Similar,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct MatchContext {
     pub before: String,
     pub found: String,
     pub after: String,
+    pub likeness: Likeness,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -36,6 +50,7 @@ pub struct SearchUpdate {
     pub pages_searched: usize,
     pub page_count: usize,
     pub state: SearchState,
+    pub refreshed: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,11 +63,14 @@ pub enum SearchState {
 #[must_use = "dropping the search cancels it"]
 pub struct Search {
     cancelled: Arc<AtomicBool>,
+    listener: Mutex<Option<Arc<Listener>>>,
 }
 
 impl Search {
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Release);
+        let mut listener = self.listener.lock().unwrap_or_else(PoisonError::into_inner);
+        *listener = None;
     }
 }
 
@@ -79,6 +97,8 @@ struct Delivery {
     turns_reported: usize,
     matches: usize,
     ended: bool,
+    refreshed: HashSet<usize>,
+    matches_on_page: HashMap<usize, usize>,
 }
 
 impl TextLayers {
@@ -98,6 +118,11 @@ impl TextLayers {
             delivery: Mutex::default(),
             report,
         });
+        let listener: Arc<Listener> = {
+            let job = Arc::clone(&job);
+            Arc::new(move |page| job.refresh(page))
+        };
+        self.listen(&listener);
         let threads = thread::available_parallelism()
             .map_or(1, |count| count.get())
             .min(MOST_THREADS)
@@ -115,7 +140,13 @@ impl TextLayers {
         if started == 0 {
             job.work();
         }
-        Search { cancelled }
+        if !job.pattern.is_empty() {
+            self.announce_search();
+        }
+        Search {
+            cancelled,
+            listener: Mutex::new(Some(listener)),
+        }
     }
 }
 
@@ -137,7 +168,7 @@ impl<F: Fn(SearchUpdate)> Job<F> {
             if turn >= page_count {
                 return;
             }
-            let page = (self.first_page % page_count + turn) % page_count;
+            let page = self.page_of(turn);
             let matches = reader
                 .get(page)
                 .map(|layer| matches_on(&layer, page, &self.pattern, &self.cancelled))
@@ -155,25 +186,39 @@ impl<F: Fn(SearchUpdate)> Job<F> {
                 pages_searched: self.layers.page_count(),
                 page_count: self.layers.page_count(),
                 state,
+                refreshed: None,
             });
         }
     }
 
     fn deliver(&self, turn: usize, matches: Vec<SearchMatch>) {
+        if self.deliver_in_order(turn, matches) {
+            self.layers.announce_search();
+        }
+    }
+
+    fn deliver_in_order(&self, turn: usize, matches: Vec<SearchMatch>) -> bool {
         let page_count = self.layers.page_count();
         let mut delivery = self.delivery.lock().unwrap_or_else(PoisonError::into_inner);
         delivery.waiting.insert(turn, matches);
         loop {
             if delivery.ended || self.is_cancelled() {
-                return;
+                return false;
             }
             let turn = delivery.turns_delivered;
             let Some(mut matches) = delivery.waiting.remove(&turn) else {
-                return;
+                return false;
             };
             delivery.turns_delivered += 1;
+            if delivery.refreshed.contains(&self.page_of(turn)) {
+                matches.clear();
+            }
             matches.truncate(MOST_MATCHES - delivery.matches);
             delivery.matches += matches.len();
+            if !matches.is_empty() {
+                let page = self.page_of(turn);
+                delivery.matches_on_page.insert(page, matches.len());
+            }
             let state = if delivery.matches >= MOST_MATCHES {
                 SearchState::TooManyMatches
             } else if delivery.turns_delivered == page_count {
@@ -196,8 +241,49 @@ impl<F: Fn(SearchUpdate)> Job<F> {
                 pages_searched: delivery.turns_delivered,
                 page_count,
                 state,
+                refreshed: None,
             });
+            if delivery.ended {
+                return true;
+            }
         }
+    }
+
+    fn page_of(&self, turn: usize) -> usize {
+        let page_count = self.layers.page_count();
+        (self.first_page % page_count + turn) % page_count
+    }
+
+    fn refresh(&self, page: usize) {
+        if self.is_cancelled() || self.pattern.is_empty() {
+            return;
+        }
+        let Some(layer) = self.layers.get(page) else {
+            return;
+        };
+        let mut matches = matches_on(&layer, page, &self.pattern, &self.cancelled);
+        let mut delivery = self.delivery.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.is_cancelled() {
+            return;
+        }
+        let former = delivery.matches_on_page.remove(&page).unwrap_or(0);
+        delivery.matches -= former;
+        matches.truncate(MOST_MATCHES - delivery.matches);
+        delivery.matches += matches.len();
+        delivery.matches_on_page.insert(page, matches.len());
+        delivery.refreshed.insert(page);
+        let state = match delivery.ended {
+            _ if delivery.matches >= MOST_MATCHES => SearchState::TooManyMatches,
+            true => SearchState::Finished,
+            false => SearchState::Running,
+        };
+        (self.report)(SearchUpdate {
+            matches,
+            pages_searched: delivery.turns_delivered,
+            page_count: self.layers.page_count(),
+            state,
+            refreshed: Some(page),
+        });
     }
 }
 
@@ -207,20 +293,23 @@ fn matches_on(
     pattern: &SearchPattern,
     cancelled: &AtomicBool,
 ) -> Vec<SearchMatch> {
-    layer
-        .find_at_most(pattern, MOST_MATCHES)
-        .into_iter()
+    let exact = layer.find_at_most(pattern, MOST_MATCHES);
+    let similar = layer.find_similar_beside(pattern, &exact);
+    let exact = exact.into_iter().map(|range| (range, Likeness::Exact));
+    let similar = similar.into_iter().map(|range| (range, Likeness::Similar));
+    exact
+        .chain(similar)
         .take_while(|_| !cancelled.load(Ordering::Acquire))
-        .map(|range| SearchMatch {
+        .map(|(range, likeness)| SearchMatch {
             page,
             areas: layer.tight_areas(range.clone()),
-            context: context_of(layer, &range),
+            context: context_of(layer, &range, likeness),
             range,
         })
         .collect()
 }
 
-fn context_of(layer: &TextLayer, range: &Range<usize>) -> MatchContext {
+fn context_of(layer: &TextLayer, range: &Range<usize>, likeness: Likeness) -> MatchContext {
     let start = range.start.saturating_sub(CONTEXT_BEFORE);
     let end = (range.end + CONTEXT_AFTER).min(layer.len());
     let text = |range: Range<usize>| one_line(&layer.text_in(range, LineBreaks::JoinParagraphs));
@@ -247,6 +336,7 @@ fn context_of(layer: &TextLayer, range: &Range<usize>) -> MatchContext {
         before,
         found,
         after,
+        likeness,
     }
 }
 

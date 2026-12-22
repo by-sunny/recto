@@ -2,13 +2,16 @@ use crate::build::build_layer;
 use crate::glyphs::{Limits, collect_glyphs};
 use crate::guard::FontGuard;
 use crate::layer::TextLayer;
+use crate::packing::{pack_lines, unpack_lines};
+use crate::recognized::{RecognizedLine, add_recognized};
 use hayro_interpret::InterpreterCache;
 use recto_document::Document;
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 
 const DEFAULT_MEMORY_LIMIT: usize = 128 * 1024 * 1024;
 const PAGES_PER_INTERPRETER_CACHE: usize = 64;
+const MOST_RECOGNIZED_BYTES: usize = 128 * 1024 * 1024;
 
 #[derive(Clone)]
 pub struct TextLayers {
@@ -21,7 +24,44 @@ struct Shared {
     memory_limit: usize,
     store: Mutex<Store>,
     finished: Condvar,
+    recognized: Mutex<Recognized>,
+    unread: Mutex<BTreeSet<usize>>,
+    listeners: Mutex<Vec<Weak<Listener>>>,
+    search_watch: Mutex<Option<Weak<SearchWatch>>>,
 }
+
+#[derive(Default)]
+struct Recognized {
+    pages: HashMap<usize, Arc<[u8]>>,
+    bytes: usize,
+}
+
+impl Recognized {
+    fn keep(&mut self, page: usize, lines: &[RecognizedLine]) -> bool {
+        let former = self.pages.remove(&page).map_or(0, |former| former.len());
+        self.bytes -= former;
+        let packed = if lines.iter().all(RecognizedLine::is_usable) {
+            pack_lines(lines)
+        } else {
+            let usable: Vec<RecognizedLine> = lines
+                .iter()
+                .filter(|line| line.is_usable())
+                .cloned()
+                .collect();
+            pack_lines(&usable)
+        };
+        if self.bytes + packed.len() > MOST_RECOGNIZED_BYTES {
+            return false;
+        }
+        self.bytes += packed.len();
+        self.pages.insert(page, packed.into());
+        true
+    }
+}
+
+pub type SearchWatch = dyn Fn() + Send + Sync;
+
+pub(crate) type Listener = dyn Fn(usize) + Send + Sync;
 
 #[derive(Default)]
 struct Store {
@@ -67,6 +107,10 @@ impl TextLayers {
                 memory_limit,
                 store: Mutex::default(),
                 finished: Condvar::new(),
+                recognized: Mutex::default(),
+                unread: Mutex::default(),
+                listeners: Mutex::default(),
+                search_watch: Mutex::default(),
             }),
         }
     }
@@ -89,6 +133,63 @@ impl TextLayers {
 
     pub fn memory_used(&self) -> usize {
         self.shared.lock().memory
+    }
+
+    pub fn add_recognized(&self, page: usize, lines: &[RecognizedLine]) -> bool {
+        if page >= self.page_count() {
+            return false;
+        }
+        let claim = self.shared.claim(page);
+        if !guarded(&self.shared.recognized).keep(page, lines) {
+            return false;
+        }
+        let layer = self.reader().read(page).map(Arc::new);
+        if let Some(layer) = layer {
+            self.shared
+                .lock()
+                .insert(page, &layer, self.shared.memory_limit);
+        }
+        drop(claim);
+        let listeners: Vec<Arc<Listener>> = {
+            let mut listeners = guarded(&self.shared.listeners);
+            listeners.retain(|listener| listener.strong_count() > 0);
+            listeners.iter().filter_map(Weak::upgrade).collect()
+        };
+        for listener in listeners {
+            listener(page);
+        }
+        true
+    }
+
+    pub fn is_recognized(&self, page: usize) -> bool {
+        guarded(&self.shared.recognized).pages.contains_key(&page)
+    }
+
+    pub fn pages_found_unread(&self) -> Vec<usize> {
+        guarded(&self.shared.unread).iter().copied().collect()
+    }
+
+    pub fn watch_searches(&self, watch: &Arc<SearchWatch>) {
+        *guarded(&self.shared.search_watch) = Some(Arc::downgrade(watch));
+        let is_searching = guarded(&self.shared.listeners)
+            .iter()
+            .any(|listener| listener.strong_count() > 0);
+        if is_searching {
+            watch();
+        }
+    }
+
+    pub(crate) fn announce_search(&self) {
+        let watch = guarded(&self.shared.search_watch)
+            .as_ref()
+            .and_then(Weak::upgrade);
+        if let Some(watch) = watch {
+            watch();
+        }
+    }
+
+    pub(crate) fn listen(&self, listener: &Arc<Listener>) {
+        guarded(&self.shared.listeners).push(Arc::downgrade(listener));
     }
 
     pub(crate) fn reader(&self) -> Reader<'_> {
@@ -139,9 +240,16 @@ impl<'d> Reader<'d> {
             self.forget_fonts();
         }
         self.pages_read += 1;
-        let glyphs = collect_glyphs(pdf_page, geometry, &self.cache, &shared.limits);
+        let mut glyphs = collect_glyphs(pdf_page, geometry, &self.cache, &shared.limits);
         if !glyphs.complete {
             self.forget_fonts();
+        }
+        if glyphs.unread.is_some() {
+            guarded(&shared.unread).insert(page);
+        }
+        let recognized = guarded(&shared.recognized).pages.get(&page).cloned();
+        if let Some(lines) = recognized.and_then(|packed| unpack_lines(&packed)) {
+            add_recognized(&mut glyphs, &lines, geometry.size());
         }
         Some(build_layer(&glyphs))
     }
@@ -152,9 +260,24 @@ impl<'d> Reader<'d> {
     }
 }
 
+fn guarded<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 impl Shared {
     fn lock(&self) -> MutexGuard<'_, Store> {
-        self.store.lock().unwrap_or_else(PoisonError::into_inner)
+        guarded(&self.store)
+    }
+
+    fn claim(&self, page: usize) -> Claim<'_> {
+        let mut store = self.lock();
+        while !store.in_progress.insert(page) {
+            store = self
+                .finished
+                .wait(store)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        Claim { shared: self, page }
     }
 }
 
@@ -177,6 +300,10 @@ impl Store {
 
     fn insert(&mut self, page: usize, layer: &Arc<TextLayer>, memory_limit: usize) {
         let memory = layer.memory();
+        if let Some(former) = self.layers.remove(&page) {
+            self.memory -= former.memory;
+            self.by_age.remove(&former.last_used);
+        }
         if memory > memory_limit {
             return;
         }

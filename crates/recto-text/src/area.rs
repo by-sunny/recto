@@ -44,6 +44,18 @@ impl TextQuad {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) struct Tilt {
+    pub(crate) slope: f32,
+    pub(crate) pivot: f32,
+}
+
+impl Tilt {
+    pub(crate) fn at(&self, along: f32) -> f32 {
+        self.slope * (along - self.pivot)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Frame {
     pub(crate) direction: (f32, f32),
@@ -76,11 +88,21 @@ impl Frame {
     }
 
     pub(crate) fn quad(&self, start: f32, end: f32, top: f32, bottom: f32) -> TextQuad {
+        self.tilted_quad((start, end), (top, bottom), Tilt::default())
+    }
+
+    pub(crate) fn tilted_quad(
+        &self,
+        (start, end): (f32, f32),
+        (top, bottom): (f32, f32),
+        tilt: Tilt,
+    ) -> TextQuad {
+        let (first, last) = (tilt.at(start), tilt.at(end));
         TextQuad {
-            top_start: self.point(start, top),
-            top_end: self.point(end, top),
-            bottom_end: self.point(end, bottom),
-            bottom_start: self.point(start, bottom),
+            top_start: self.point(start, top + first),
+            top_end: self.point(end, top + last),
+            bottom_end: self.point(end, bottom + last),
+            bottom_start: self.point(start, bottom + first),
         }
     }
 }

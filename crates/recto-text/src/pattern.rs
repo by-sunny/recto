@@ -36,6 +36,18 @@ impl SearchPattern {
     pub fn is_empty(&self) -> bool {
         self.loose.is_empty()
     }
+
+    pub(crate) fn loose(&self) -> &str {
+        &self.loose
+    }
+
+    pub(crate) fn is_strict(&self) -> bool {
+        self.strict.is_some()
+    }
+
+    pub(crate) fn wants_whole_words(&self) -> bool {
+        self.whole_words
+    }
 }
 
 impl TextLayer {

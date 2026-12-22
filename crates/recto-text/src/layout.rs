@@ -7,6 +7,7 @@ use std::ops::Range;
 const SMALLEST_GUTTER: f32 = 0.6;
 const SAME_ROW: f32 = 0.5;
 const ALIGNED: f32 = 0.15;
+const ALIGNED_WHEN_RECOGNIZED: f32 = 0.3;
 const DEEPEST_NESTING: u32 = 12;
 const SHORTEST_COLUMN: usize = 3;
 const MOST_SEGMENTS: usize = 60_000;
@@ -537,7 +538,12 @@ impl Arranger<'_> {
         let is_prose = left_column.is_prose() && right_column.is_prose();
         let cut_at_every_row = cuts.len() * 5 >= (band.len() - 1) * 3;
 
-        if !self.is_written_by_column(rows, gutter) {
+        if self.has_unknown_order(rows, band.clone()) {
+            if !is_prose && self.is_aligned(rows, gutter) && self.is_mostly_shared(rows, gutter) {
+                plan.add_lines(rows, band);
+                return;
+            }
+        } else if !self.is_written_by_column(rows, gutter) {
             if !cuts.is_empty() && !(is_prose && cut_at_every_row) {
                 self.arrange_pieces(rows, gutter, &cuts, depth, plan);
                 return;
@@ -615,7 +621,29 @@ impl Arranger<'_> {
         }
     }
 
+    fn has_unknown_order(&self, rows: &Rows, band: Range<usize>) -> bool {
+        rows.ids_in(band)
+            .iter()
+            .any(|&id| self.segments[id as usize].recognized)
+    }
+
+    fn is_mostly_shared(&self, rows: &Rows, gutter: &Gutter) -> bool {
+        let (mut left_rows, mut right_rows, mut shared) = (0, 0, 0);
+        for row in gutter.rows() {
+            let (left, right) = self.sides(rows, gutter, row);
+            left_rows += usize::from(left);
+            right_rows += usize::from(right);
+            shared += usize::from(left && right);
+        }
+        shared * 3 >= left_rows.min(right_rows) * 2
+    }
+
     fn is_aligned(&self, rows: &Rows, gutter: &Gutter) -> bool {
+        let tolerance = if self.has_unknown_order(rows, gutter.rows()) {
+            ALIGNED_WHEN_RECOGNIZED
+        } else {
+            ALIGNED
+        };
         let (mut shared, mut aligned) = (0, 0);
         for row in gutter.first..=gutter.last {
             if self.sides(rows, gutter, row) != (true, true) {
@@ -632,7 +660,7 @@ impl Arranger<'_> {
                     )
                 },
             );
-            if highest - lowest <= size * ALIGNED {
+            if highest - lowest <= size * tolerance {
                 aligned += 1;
             }
         }

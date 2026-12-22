@@ -1,9 +1,11 @@
+use crate::area::Tilt;
 use crate::characters::{
     HYPHEN, SOFT_HYPHEN, is_bullet, is_combining_mark, is_hyphen, is_right_to_left,
 };
 use crate::glyphs::{GlyphText, PageGlyphs};
 use crate::layer::{Block, Character, Line, LineEnding, TextLayer, needs_no_space};
 use crate::layout::{Plan, plan};
+use crate::recognized::Doubt;
 use crate::segments::{Fragment, FrameText, split_by_direction};
 use std::collections::HashSet;
 use std::ops::Range;
@@ -31,6 +33,7 @@ const WORDS_AFTER_OPEN_HYPHEN: [&str; 16] = [
 ];
 
 struct Placed {
+    glyph: u32,
     value: char,
     start: f32,
     end: f32,
@@ -55,6 +58,7 @@ enum Beginning {
 pub(crate) fn build_layer(page: &PageGlyphs) -> TextLayer {
     let mut layer = TextLayer {
         complete: page.complete,
+        unread: page.unread.clone().map(Box::new),
         ..TextLayer::default()
     };
     for text in split_by_direction(page) {
@@ -65,6 +69,7 @@ pub(crate) fn build_layer(page: &PageGlyphs) -> TextLayer {
     layer.characters.shrink_to_fit();
     layer.lines.shrink_to_fit();
     layer.blocks.shrink_to_fit();
+    layer.doubts.shrink_to_fit();
     layer
 }
 
@@ -78,6 +83,7 @@ fn add_frame(page: &PageGlyphs, text: &FrameText, plan: &Plan, layer: &mut TextL
         let mut last_member = None;
         let mut size = 0.0_f32;
         let mut baseline = 0.0;
+        let mut tilt = Tilt::default();
         let mut most_letters = 0;
         let (mut top, mut bottom) = (f32::INFINITY, f32::NEG_INFINITY);
         for &id in &plan.order[planned.segments.start as usize..planned.segments.end as usize] {
@@ -95,12 +101,13 @@ fn add_frame(page: &PageGlyphs, text: &FrameText, plan: &Plan, layer: &mut TextL
                 most_letters = segment.letters;
                 size = segment.size;
                 baseline = segment.baseline;
+                tilt = segment.tilt;
             }
             top = top.min(segment.top);
             bottom = bottom.max(segment.bottom);
         }
         let start = layer.characters.len() as u32;
-        let mixed_directions = add_characters(&placed, &mut layer.characters);
+        let mixed_directions = add_characters(page, &placed, layer);
         let monospaced = is_monospaced(&placed);
         let end = layer.characters.len() as u32;
         if start == end {
@@ -147,6 +154,7 @@ fn add_frame(page: &PageGlyphs, text: &FrameText, plan: &Plan, layer: &mut TextL
             bottom,
             joined_top: top,
             joined_bottom: bottom,
+            tilt,
         });
     }
     if layer.blocks.len() as u32 > first_block {
@@ -232,6 +240,7 @@ fn place_fragment(
                 continue;
             }
             placed.push(Placed {
+                glyph: text.members[member],
                 value,
                 start: from,
                 end: to,
@@ -284,8 +293,11 @@ fn are_separate_words(
     gap - spacing.tracking > size * needed || lies_over_other_text
 }
 
-fn add_characters(placed: &[Placed], characters: &mut Vec<Character>) -> bool {
+fn add_characters(page: &PageGlyphs, placed: &[Placed], layer: &mut TextLayer) -> bool {
+    let characters = &mut layer.characters;
     let first = characters.len();
+    let records_sources = page.recognized.is_some();
+    let mut sources = Vec::new();
     let spacing = Spacing::of(placed);
     let mut previous: Option<&Placed> = None;
     let mut has_right_to_left = false;
@@ -306,6 +318,9 @@ fn add_characters(placed: &[Placed], characters: &mut Vec<Character>) -> bool {
                 start: previous.end,
                 end: item.start.max(previous.end),
             });
+            if records_sources {
+                sources.push(None);
+            }
         }
         has_right_to_left |= is_right_to_left(item.value);
         characters.push(Character {
@@ -313,10 +328,33 @@ fn add_characters(placed: &[Placed], characters: &mut Vec<Character>) -> bool {
             start: item.start,
             end: item.end,
         });
+        if records_sources {
+            sources.push(Some(item.glyph));
+        }
         previous = Some(item);
     }
     if has_right_to_left {
         put_into_reading_order(&mut characters[first..]);
+    }
+    if let Some(recognized) = &page.recognized {
+        layer.doubts.extend((0..sources.len()).map(|index| {
+            let of = |source: Option<u32>| match source {
+                _ if has_right_to_left => Doubt::NONE,
+                Some(glyph) => recognized.doubt_of(glyph as usize),
+                None => Doubt::NONE,
+            };
+            let is_space_in_recognized_text = sources[index].is_none()
+                && index > 0
+                && of(sources[index - 1]).recognized
+                && sources
+                    .get(index + 1)
+                    .is_some_and(|&next| of(next).recognized);
+            if is_space_in_recognized_text {
+                Doubt::RECOGNIZED_SPACE
+            } else {
+                of(sources[index])
+            }
+        }));
     }
     has_right_to_left
 }

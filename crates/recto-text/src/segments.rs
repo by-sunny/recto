@@ -1,4 +1,4 @@
-use crate::area::Frame;
+use crate::area::{Frame, Tilt};
 use crate::characters::is_right_to_left;
 use crate::glyphs::{GlyphText, PageGlyphs, Run};
 use std::ops::Range;
@@ -27,6 +27,8 @@ pub(crate) struct Fragment {
     pub(crate) descent: f32,
     pub(crate) letters: u32,
     pub(crate) opens_paragraph: bool,
+    pub(crate) recognized: bool,
+    pub(crate) tilt: Tilt,
     right_to_left: u32,
     first_order: u32,
     last_order: u32,
@@ -57,6 +59,8 @@ pub(crate) struct Segment {
     pub(crate) right_to_left: u32,
     pub(crate) first_order: u32,
     pub(crate) last_order: u32,
+    pub(crate) recognized: bool,
+    pub(crate) tilt: Tilt,
 }
 
 pub(crate) struct FrameText {
@@ -215,6 +219,8 @@ fn fragments_of(page: &PageGlyphs, frame: &Frame, members: &[u32]) -> Vec<Fragme
             descent: run.descent,
             letters: 1,
             opens_paragraph: false,
+            recognized: run.recognized,
+            tilt: run.tilt,
             right_to_left: u32::from(right_to_left),
             first_order: member,
             last_order: member,
@@ -278,6 +284,8 @@ fn group_into_segments(
             right_to_left: 0,
             first_order: u32::MAX,
             last_order: 0,
+            recognized: fragment.recognized,
+            tilt: Tilt::default(),
         });
         let last = segments.len() - 1;
         if let Some(previous) = last.checked_sub(1) {
@@ -302,11 +310,13 @@ fn summarize(segment: &mut Segment, fragments: &[Fragment]) {
     };
     segment.baseline = main.anchor;
     segment.size = main.size;
+    segment.tilt = main.tilt;
     segment.top = main.top();
     segment.bottom = main.bottom();
     for part in parts {
         segment.start = segment.start.min(part.start);
         segment.end = segment.end.max(part.end);
+        segment.recognized |= part.recognized;
         segment.letters += part.letters;
         segment.right_to_left += part.right_to_left;
         segment.first_order = segment.first_order.min(part.first_order);

@@ -49,6 +49,29 @@ impl Selection {
         self.focus = unit_at(layer, page, point, self.unit, direction);
     }
 
+    pub fn follow(&mut self, page: usize, before: &TextLayer, after: &TextLayer) {
+        let (start, end) = (self.start(), self.end());
+        let place_of = |character: usize| {
+            let place = before.middle_of(character)?;
+            Some(after.nearest(place, None).0)
+        };
+        let moved = |position: TextPosition| {
+            let offset = position.offset;
+            let is_last = position == end && start != end;
+            let offset = match offset {
+                _ if position.page != page || offset == 0 => offset,
+                _ if offset > before.len() => offset,
+                _ if is_last => place_of(offset - 1).map_or(offset, |found| found + 1),
+                _ if offset == before.len() => after.len(),
+                _ => place_of(offset).unwrap_or(offset),
+            };
+            TextPosition { offset, ..position }
+        };
+        for part in [&mut self.anchor, &mut self.focus] {
+            *part = moved(part.start)..moved(part.end);
+        }
+    }
+
     pub fn of_range(page: usize, range: Range<usize>) -> Self {
         let start = TextPosition {
             page,
