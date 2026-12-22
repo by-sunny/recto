@@ -110,8 +110,14 @@ changed-reload = Recarregar
 changed-keep = Manter a versão aberta
 changed-reloaded = Documento recarregado
 changed-overwrite = Substituir
+changed-save-text = Ao substituir, a outra versão é perdida.
 changed-missing-title = “{ $name }” foi movido ou excluído
 changed-missing-text = O documento continua aberto. Ao salvar, o arquivo é criado novamente.
+
+replace-title = “{ $name }” já existe
+replace-text = Ao salvar, o arquivo existente é substituído.
+replace-confirm = Substituir
+recovered-hint = O Recto foi fechado inesperadamente. As alterações não salvas foram recuperadas.
 
 sidebar-show = Mostrar barra lateral
 sidebar-hide = Ocultar barra lateral
@@ -228,10 +234,15 @@ annotate-alignment = Alinhamento
 annotate-align-left = Alinhar à esquerda
 annotate-align-center = Centralizar
 annotate-align-right = Alinhar à direita
+annotate-smaller-text = Texto menor
+annotate-larger-text = Texto maior
+annotate-missing-characters = Estes caracteres não podem ser exibidos aqui: { $characters }
 
 edit-undo = Desfazer
 edit-redo = Refazer
 edit-delete = Excluir
+edit-refused-page = Esta página não pode ser alterada.
+edit-refused-annotation = Esta anotação está protegida e não pode ser alterada.
 edit-cut = Recortar
 edit-paste = Colar
 
@@ -326,6 +337,7 @@ form-unsupported-text = Ele usa XFA, um formato não compatível com o Recto.
 form-calculated = Os campos calculados não são atualizados. Confira os totais.
 form-script-button = Este botão executa um script. O Recto não executa scripts.
 form-signature-unsupported = O Recto não faz assinaturas digitais.
+form-button-inactive = Os botões de formulários não têm função no Recto.
 
 password-title = “{ $name }” está protegido
 password-text = Digite a senha para abrir o documento.
@@ -359,6 +371,8 @@ save-failed-other = Não é possível salvar o arquivo: { $reason }
 
 signed-title = Este documento está assinado digitalmente
 signed-text = Salvar alterações invalida a assinatura. Se for salva uma cópia, o documento assinado não muda.
+signed-text-later-change = A assinatura continua válida, mas o documento passa a constar como alterado depois de assinado. Se for salva uma cópia, o documento assinado não muda.
+restricted-hint = O autor não previu alterações neste documento. Mesmo assim, elas são possíveis.
 signed-save-copy = Salvar uma cópia…
 signed-save-anyway = Salvar mesmo assim
 

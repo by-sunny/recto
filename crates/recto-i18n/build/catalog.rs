@@ -17,7 +17,7 @@ pub enum Kind {
     Text,
 }
 
-pub const ARGUMENTS: [(&str, Kind); 12] = [
+pub const ARGUMENTS: [(&str, Kind); 13] = [
     ("number", Kind::Number),
     ("count", Kind::Number),
     ("page", Kind::Number),
@@ -30,6 +30,7 @@ pub const ARGUMENTS: [(&str, Kind); 12] = [
     ("key", Kind::Text),
     ("version", Kind::Text),
     ("reason", Kind::Text),
+    ("characters", Kind::Text),
 ];
 
 pub const LANGUAGE_ARGUMENTS: [(&str, &[(&str, Kind)]); 9] = [
