@@ -1,0 +1,23 @@
+[package]
+name = "recto-i18n"
+description = "Interface texts of Recto in several languages"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+build = "build/main.rs"
+
+[dependencies]
+jiff = "0.2"
+sys-locale = "0.3.2"
+
+[build-dependencies]
+fluent-syntax = "0.12"
+
+[dev-dependencies]
+fluent-syntax = "0.12"
+
+[lints]
+workspace = true
