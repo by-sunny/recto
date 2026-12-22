@@ -32,9 +32,6 @@ ashpd = { version = "0.13", default-features = false, features = ["settings"] }
 [target.'cfg(windows)'.dependencies]
 uds_windows = "1.2"
 
-[build-dependencies]
-embed-resource = "3.0"
-
 [dev-dependencies]
 gpui = { workspace = true, features = ["profiler", "test-support"] }
 gpui_platform = { workspace = true, features = ["test-support"] }
@@ -42,6 +39,9 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(not(windows))'.dev-dependencies]
 gpui_renderer_wgpu = { workspace = true, features = ["test-support"] }
+
+[build-dependencies]
+embed-resource = "3.0"
 
 [lints]
 workspace = true
