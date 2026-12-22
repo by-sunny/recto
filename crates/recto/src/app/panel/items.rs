@@ -31,6 +31,9 @@ pub const LICENCE_FACE: Face = Face::PLAIN.sized(12.0);
 pub enum Act {
     Open,
     OpenRecent(PathBuf),
+    Save,
+    SaveAs,
+    SaveCopy,
     ClearRecent,
     Show(Page),
     FitWidth,

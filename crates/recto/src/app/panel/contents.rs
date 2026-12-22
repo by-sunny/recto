@@ -136,6 +136,10 @@ impl Recto {
         items.push(Item::rule());
         if self.has_document() {
             items.extend([
+                Item::row(texts.file_save(), self.keys("S"), Act::Save),
+                Item::row(texts.file_save_as(), self.keys_with_shift("S"), Act::SaveAs),
+                Item::row(texts.file_save_copy(), "", Act::SaveCopy),
+                Item::rule(),
                 Item::row(texts.menu_view(), "", Act::Show(Page::View)),
                 Item::row(texts.view_presentation(), "F5", Act::Present),
                 Item::row(texts.info_title(), "", Act::Show(Page::Info)),
@@ -311,6 +315,8 @@ impl Recto {
             Item::heading(texts.shortcuts_files()),
             line(texts.file_open(), self.keys("O")),
             line(texts.file_new_window(), self.keys("N")),
+            line(texts.file_save(), self.keys("S")),
+            line(texts.file_save_as(), self.keys_with_shift("S")),
             line(texts.file_close_tab(), self.keys("W")),
             line(texts.file_reopen_tab(), self.keys_with_shift("T")),
             line(texts.file_next_tab(), self.control_keys(texts.key_tab())),
@@ -323,8 +329,20 @@ impl Recto {
             line(texts.search_field(), self.keys("F")),
             line(texts.search_next(), "F3".into()),
             line(texts.search_previous(), self.shifted("F3")),
+        ];
+        let annotating = [
             Item::heading(texts.shortcuts_annotating()),
             line(texts.annotate_start(), self.keys("E")),
+            line(texts.annotate_highlight(), "H".into()),
+            line(texts.annotate_underline(), "U".into()),
+            line(texts.annotate_strike_out(), "K".into()),
+            line(texts.annotate_squiggly(), "W".into()),
+            line(texts.annotate_draw(), "D".into()),
+            line(texts.annotate_text(), "T".into()),
+            line(texts.annotate_note(), "N".into()),
+            line(texts.annotate_signature(), "S".into()),
+            line(texts.edit_undo(), self.keys("Z")),
+            line(texts.edit_redo(), self.keys_with_shift("Z")),
         ];
         let reading = [
             Item::heading(texts.shortcuts_reading()),
@@ -353,11 +371,9 @@ impl Recto {
             line(texts.view_black_screen(), "B".into()),
         ];
         let column = usize::from(in_two_columns);
-        files
-            .into_iter()
-            .chain(search)
-            .chain(presenting)
-            .chain(reading.into_iter().map(|item| item.in_column(column)))
+        let left = files.into_iter().chain(annotating);
+        let right = reading.into_iter().chain(search).chain(presenting);
+        left.chain(right.map(|item| item.in_column(column)))
             .collect()
     }
 

@@ -115,8 +115,14 @@ changed-reload = Reload
 changed-keep = Keep open version
 changed-reloaded = Document reloaded
 changed-overwrite = Overwrite
+changed-save-text = Overwriting replaces the other version.
 changed-missing-title = “{ $name }” was moved or deleted
 changed-missing-text = The document stays open. Saving creates the file again.
+
+replace-title = “{ $name }” already exists
+replace-text = Saving replaces the existing file.
+replace-confirm = Replace
+recovered-hint = Recto was closed unexpectedly. The unsaved changes are back.
 
 sidebar-show = Show sidebar
 sidebar-hide = Hide sidebar
@@ -235,10 +241,15 @@ annotate-alignment = Alignment
 annotate-align-left = Align left
 annotate-align-center = Center
 annotate-align-right = Align right
+annotate-smaller-text = Smaller text
+annotate-larger-text = Larger text
+annotate-missing-characters = These characters cannot be shown here: { $characters }
 
 edit-undo = Undo
 edit-redo = Redo
 edit-delete = Delete
+edit-refused-page = This page cannot be changed.
+edit-refused-annotation = This annotation is protected and cannot be changed.
 edit-cut = Cut
 edit-paste = Paste
 
@@ -333,6 +344,7 @@ form-unsupported-text = It uses XFA, a format that Recto does not support.
 form-calculated = Calculated fields are not updated. Check the totals.
 form-script-button = This button runs a script. Recto does not run scripts.
 form-signature-unsupported = Recto cannot sign digitally.
+form-button-inactive = Buttons in forms have no function in Recto.
 
 password-title = “{ $name }” is protected
 password-text = Enter the password to open the document.
@@ -368,6 +380,8 @@ save-failed-other = The file cannot be written: { $reason }
 
 signed-title = This document is digitally signed
 signed-text = Saving changes makes the signature invalid. A copy leaves the signed document as it is.
+signed-text-later-change = The signature stays valid, but the document counts as changed after signing. A copy leaves the signed document as it is.
+restricted-hint = The author did not intend this document to be changed. Changes are possible anyway.
 signed-save-copy = Save a copy…
 signed-save-anyway = Save anyway
 

@@ -1,4 +1,5 @@
 use super::Recto;
+use super::edit::{UNSAVED_DOT, UNSAVED_ROOM};
 use super::frame::{Room, Scene};
 use super::ordering::follow_tab;
 use super::parts::{Surface, Touchable, arriving_opacity, drawing, glass, place};
@@ -46,7 +47,7 @@ impl Recto {
     pub(super) fn name_of(&self, tool: Tool) -> &'static str {
         match tool {
             Tool::Highlight => self.texts.annotate_highlight(),
-            Tool::Underline => self.texts.annotate_underline(),
+            Tool::Underline => self.name_of_line(self.desk.line),
             Tool::Draw => self.texts.annotate_draw(),
             Tool::Text => self.texts.annotate_text(),
             Tool::Note => self.texts.annotate_note(),
@@ -296,9 +297,18 @@ impl Recto {
         let over = if self.is_moving_tabs() { 0.0 } else { over };
         let color = blend(palette.second, palette.ink, chosen);
         let share = tab.share;
-        let inner = tab.width - TAB_PADDING * 2.0;
+        let unsaved = self.unsaved_share(id);
+        let dot_room = UNSAVED_ROOM * unsaved;
+        let inner = tab.width - TAB_PADDING * 2.0 - dot_room;
         let is_cut = title.width() > inner + 0.5;
-        let title_x = TAB_PADDING.max((tab.width - title.width()) / 2.0);
+        let title_x = TAB_PADDING.max((tab.width - dot_room - title.width()) / 2.0);
+        let dot_x = (title_x + title.width().min(inner) + UNSAVED_ROOM - UNSAVED_DOT)
+            .min(tab.width - TAB_PADDING + UNSAVED_DOT);
+        let name = if self.is_changed(id) {
+            SharedString::from(format!("{}, {}", tab.label.title, self.texts.file_edited()))
+        } else {
+            tab.label.title.clone()
+        };
         let close_edge = tab.width - CLOSE_AREA - 5.0 - TAB_PADDING;
         let what = Touchable {
             role: Role::Tab,
@@ -307,7 +317,7 @@ impl Recto {
             glow: false,
             tip: is_cut,
             contained: true,
-            ..Touchable::round(Control::Tab(id), tab.label.title.clone(), 0.0, 0.0)
+            ..Touchable::round(Control::Tab(id), name, 0.0, 0.0)
         }
         .arriving(share, tab.live);
         let element = self.touchable(
@@ -339,6 +349,20 @@ impl Recto {
                     ink = ink.fading(end.min(inner + TAB_PADDING), TITLE_FADE);
                 }
                 title.paint(bounds.left() + px(title_x), bounds.center().y, ink, window);
+                if unsaved > 0.0 && over < 1.0 {
+                    let radius = UNSAVED_DOT * unsaved;
+                    let dot = Bounds {
+                        origin: point(
+                            bounds.left() + px(dot_x - radius),
+                            bounds.center().y - px(radius),
+                        ),
+                        size: size(px(radius * 2.0), px(radius * 2.0)),
+                    };
+                    let opacity = unsaved * share * (1.0 - over);
+                    window.paint_quad(
+                        fill(dot, faded(palette.second, opacity)).corner_radii(px(radius)),
+                    );
+                }
             },
             window,
             cx,
@@ -483,8 +507,9 @@ impl Recto {
                 self.icon_button(what, Icon::Close, share, ink, window, cx)
             }
             Slot::Undo => {
-                let what = button(Control::Undo, texts.edit_undo());
-                self.icon_button(what, Icon::Undo, share, ink, window, cx)
+                let what = button(Control::Undo, texts.edit_undo()).hinted(self.keys("Z"));
+                let (flow, ink) = self.look_of_undo(share, &palette);
+                self.icon_button(what, Icon::Undo, flow, ink, window, cx)
             }
             Slot::ZoomOut => {
                 let what = button(Control::ZoomOut, texts.view_zoom_out());

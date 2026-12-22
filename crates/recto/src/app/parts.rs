@@ -217,7 +217,7 @@ impl Recto {
     ) -> Stateful<Div> {
         let control = what.control;
         let palette = Look::of(cx).palette;
-        let usable = what.live && what.share >= TOUCHABLE_FROM;
+        let usable = what.live && what.share >= TOUCHABLE_FROM && self.is_within_reach(control);
         let warmth = self.controls.warmth(control);
         let (radius, share, glow) = (what.radius, what.share, what.glow);
         let contained = what.contained;
@@ -333,9 +333,10 @@ impl Recto {
 
     pub(super) fn ink_of_marks(&self, color: Rgba) -> Rgba {
         let palette = Palette::between(self.chrome.dark.value());
+        let shade = self.desk.shade_of(crate::chrome::Tool::Highlight);
         Rgba {
             a: 1.0,
-            ..crate::theme::blend(palette.marks[self.shade.index()], color, 0.25)
+            ..crate::theme::blend(palette.marks[shade.index()], color, 0.25)
         }
     }
 }
@@ -427,6 +428,21 @@ impl Pill {
             label: label.into(),
             rect,
             is_main: true,
+        }
+    }
+
+    pub fn main_named(label: SharedString, rect: Rect) -> Self {
+        Self {
+            label,
+            rect,
+            is_main: true,
+        }
+    }
+
+    pub fn quiet_named(label: SharedString, rect: Rect) -> Self {
+        Self {
+            is_main: false,
+            ..Self::main_named(label, rect)
         }
     }
 

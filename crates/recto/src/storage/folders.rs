@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
 pub const OWN_FOLDER: &str = "RECTO_HOME";
+const RECOVERY: &str = "recovery";
+const SIGNATURES: &str = "signatures";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum System {
@@ -22,6 +24,8 @@ pub struct Folders {
     pub settings: PathBuf,
     pub memory: PathBuf,
     pub meeting: PathBuf,
+    pub recovery: PathBuf,
+    pub signatures: PathBuf,
 }
 
 impl Folders {
@@ -36,6 +40,8 @@ impl Folders {
             settings: folder.to_owned(),
             memory: folder.to_owned(),
             meeting: folder.to_owned(),
+            recovery: folder.join(RECOVERY),
+            signatures: folder.join(SIGNATURES),
         }
     }
 
@@ -63,6 +69,8 @@ impl Folders {
                 Some(Self {
                     settings: below("XDG_CONFIG_HOME", &[".config"])?,
                     meeting: below("XDG_RUNTIME_DIR", &[".local", "state"])?,
+                    recovery: memory.join(RECOVERY),
+                    signatures: below("XDG_DATA_HOME", &[".local", "share"])?.join(SIGNATURES),
                     memory,
                 })
             }
@@ -71,10 +79,13 @@ impl Folders {
             System::Windows => {
                 let settings = absolute("APPDATA").or_else(|| at_home(&["AppData", "Roaming"]))?;
                 let memory = absolute("LOCALAPPDATA").or_else(|| at_home(&["AppData", "Local"]))?;
+                let (settings, memory) = (settings.join("Recto"), memory.join("Recto"));
                 Some(Self {
-                    settings: settings.join("Recto"),
-                    memory: memory.join("Recto"),
-                    meeting: memory.join("Recto"),
+                    signatures: settings.join(SIGNATURES),
+                    recovery: memory.join(RECOVERY),
+                    meeting: memory.clone(),
+                    settings,
+                    memory,
                 })
             }
         }
@@ -100,6 +111,9 @@ mod tests {
         assert_eq!(usual.settings, Path::new("/home/ada/.config/recto"));
         assert_eq!(usual.memory, Path::new("/home/ada/.local/state/recto"));
         assert_eq!(usual.meeting, usual.memory);
+        assert_eq!(usual.recovery, usual.memory.join("recovery"));
+        let signatures = Path::new("/home/ada/.local/share/recto/signatures");
+        assert_eq!(usual.signatures, signatures);
         let moved = find(
             System::Linux,
             &[
@@ -128,6 +142,8 @@ mod tests {
         .expect("a home folder");
         assert_eq!(windows.settings, Path::new("/roaming/Recto"));
         assert_eq!(windows.memory, Path::new("/local/Recto"));
+        assert_eq!(windows.recovery, Path::new("/local/Recto/recovery"));
+        assert_eq!(windows.signatures, Path::new("/roaming/Recto/signatures"));
     }
 
     #[test]

@@ -102,8 +102,14 @@ changed-reload = Yeniden yükle
 changed-keep = Açık sürümü koru
 changed-reloaded = Belge yeniden yüklendi
 changed-overwrite = Üzerine yaz
+changed-save-text = Üzerine yazılırsa diğer sürüm kaybolur.
 changed-missing-title = “{ $name }” taşındı veya silindi
 changed-missing-text = Belge açık kalır. Kaydedildiğinde dosya yeniden oluşturulur.
+
+replace-title = “{ $name }” zaten var
+replace-text = Kaydetme, var olan dosyanın yerini alır.
+replace-confirm = Değiştir
+recovered-hint = Recto beklenmedik şekilde kapandı. Kaydedilmemiş değişiklikler geri getirildi.
 
 sidebar-show = Kenar çubuğunu göster
 sidebar-hide = Kenar çubuğunu gizle
@@ -214,10 +220,15 @@ annotate-alignment = Hizalama
 annotate-align-left = Sola hizala
 annotate-align-center = Ortala
 annotate-align-right = Sağa hizala
+annotate-smaller-text = Daha küçük yazı
+annotate-larger-text = Daha büyük yazı
+annotate-missing-characters = Bu karakterler burada gösterilemez: { $characters }
 
 edit-undo = Geri al
 edit-redo = Yinele
 edit-delete = Sil
+edit-refused-page = Bu sayfa değiştirilemez.
+edit-refused-annotation = Bu açıklama korumalıdır ve değiştirilemez.
 edit-cut = Kes
 edit-paste = Yapıştır
 
@@ -296,6 +307,7 @@ form-unsupported-text = Form, Recto’nun desteklemediği XFA biçimini kullanı
 form-calculated = Hesaplanan alanlar güncellenmez. Toplamları kontrol edin.
 form-script-button = Bu düğme bir betik çalıştırır. Recto betikleri çalıştırmaz.
 form-signature-unsupported = Recto dijital imza atamaz.
+form-button-inactive = Formlardaki düğmelerin Recto’da işlevi yoktur.
 
 password-title = “{ $name }” parola korumalı
 password-text = Belgeyi açmak için parolayı girin.
@@ -331,6 +343,8 @@ save-failed-other = Dosya kaydedilemiyor: { $reason }
 
 signed-title = Bu belge dijital olarak imzalanmış
 signed-text = Değişiklikler kaydedilirse imza geçersiz olur. Kopya olarak kaydedilirse imzalı belge olduğu gibi kalır.
+signed-text-later-change = İmza geçerli kalır, ancak belge imzalandıktan sonra değiştirilmiş sayılır. Kopya olarak kaydedilirse imzalı belge olduğu gibi kalır.
+restricted-hint = Yazar bu belgenin değiştirilmesini öngörmemiş. Değişiklik yine de yapılabilir.
 signed-save-copy = Kopyasını kaydet…
 signed-save-anyway = Yine de kaydet
 

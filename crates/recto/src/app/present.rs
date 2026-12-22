@@ -75,7 +75,8 @@ impl Recto {
             return;
         };
         self.note_reading(cx);
-        self.let_go(cx);
+        self.release_held(cx);
+        self.leave_document(window, cx);
         self.close_menu(cx);
         self.close_link(cx);
         if self.mode != Mode::Read {

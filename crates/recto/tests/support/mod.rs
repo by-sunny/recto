@@ -1,6 +1,9 @@
+#![allow(dead_code, reason = "every test file uses its own part")]
+
 use gpui::{
-    Bounds, Entity, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, TestAppContext, VisualTestContext, point, px, size,
+    Bounds, Context, Entity, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, TestAppContext, VisualTestContext, Window, point,
+    px, size,
 };
 use recto::{Control, Recto, prepare};
 use recto_i18n::{Language, Texts};
@@ -21,6 +24,14 @@ impl Sample {
     pub fn of_pages(count: usize) -> Self {
         Self {
             pages: vec![vec!["The quick brown fox", "jumps over the lazy dog"]; count],
+            link: None,
+            sections: Vec::new(),
+        }
+    }
+
+    pub fn without_text() -> Self {
+        Self {
+            pages: vec![Vec::new(); 2],
             link: None,
             sections: Vec::new(),
         }
@@ -213,6 +224,11 @@ impl<'a> Stage<'a> {
     }
 
     pub fn drag(&mut self, from: (f32, f32), to: (f32, f32)) {
+        self.hold(from, to);
+        self.release(to);
+    }
+
+    pub fn hold(&mut self, from: (f32, f32), to: (f32, f32)) {
         let modifiers = Modifiers::default();
         self.cx.simulate_event(MouseDownEvent {
             position: point(px(from.0), px(from.1)),
@@ -233,10 +249,13 @@ impl<'a> Stage<'a> {
                 modifiers,
             });
         }
+    }
+
+    pub fn release(&mut self, at: (f32, f32)) {
         self.cx.simulate_event(MouseUpEvent {
-            position: point(px(to.0), px(to.1)),
+            position: point(px(at.0), px(at.1)),
             button: MouseButton::Left,
-            modifiers,
+            modifiers: Modifiers::default(),
             click_count: 1,
         });
     }
@@ -257,6 +276,19 @@ impl<'a> Stage<'a> {
         self.frame();
     }
 
+    pub fn change(&mut self, change: impl FnOnce(&mut Recto, &mut Window, &mut Context<Recto>)) {
+        self.cx.update(|window, cx| {
+            self.app.update(cx, |recto, cx| change(recto, window, cx));
+        });
+        self.cx.run_until_parked();
+        self.frame();
+    }
+
+    pub fn ready_to_edit(&mut self) {
+        self.wait_for("the edit session", Recto::is_ready_to_edit);
+        self.settle();
+    }
+
     pub fn read<R>(&mut self, read: impl FnOnce(&Recto) -> R) -> R {
         self.app.read_with(self.cx, |recto, _| read(recto))
     }
@@ -271,4 +303,67 @@ impl<'a> Stage<'a> {
 pub fn encrypted() -> PathBuf {
     let bytes = include_bytes!("../../../recto-document/tests/files/encrypted.pdf");
     file_with("Secret.pdf", bytes)
+}
+
+fn file_of(objects: &[String]) -> Vec<u8> {
+    let mut file = String::from("%PDF-1.7\n");
+    let mut offsets = Vec::new();
+    for (index, object) in objects.iter().enumerate() {
+        offsets.push(file.len());
+        let _ = write!(file, "{} 0 obj\n{object}\nendobj\n", index + 1);
+    }
+    let table = file.len();
+    let _ = write!(file, "xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
+    for offset in offsets {
+        let _ = writeln!(file, "{offset:010} 00000 n ");
+    }
+    let _ = write!(
+        file,
+        "trailer<</Size {}/Root 1 0 R>>\nstartxref\n{table}\n%%EOF\n",
+        objects.len() + 1
+    );
+    file.into_bytes()
+}
+
+fn form_with(extra: Option<&str>) -> Vec<u8> {
+    let widget = |rest: &str, area: &str| {
+        format!("<</Type/Annot/Subtype/Widget/P 3 0 R/F 4/Rect[{area}]/DA(/Helv 12 Tf 0 g){rest}>>")
+    };
+    let empty = "<</Type/XObject/Subtype/Form/BBox[0 0 20 20]/Length 0>>stream\n\nendstream";
+    let mut fields = vec!["5 0 R", "6 0 R", "7 0 R", "8 0 R"];
+    if extra.is_some() {
+        fields.push("10 0 R");
+    }
+    let fields = fields.join(" ");
+    let mut objects = vec![
+        format!(
+            "<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[{fields}]/DA(/Helv 12 Tf 0 g)/DR<</Font<</Helv 4 0 R>>>>>>>>"
+        ),
+        "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 595 842]>>".to_owned(),
+        format!("<</Type/Page/Parent 2 0 R/Resources<</Font<</F 4 0 R>>>>/Annots[{fields}]>>"),
+        "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>".to_owned(),
+        widget("/FT/Tx/T(name)/TU(Full name)/Ff 2", "72 680 320 704"),
+        widget("/FT/Tx/T(remarks)/Ff 4096", "72 580 320 660"),
+        widget(
+            "/FT/Btn/T(agree)/AS/Off/V/Off/MK<</CA(4)/BC[0]>>/AP<</N<</Yes 9 0 R/Off 9 0 R>>>>",
+            "72 540 92 560",
+        ),
+        widget(
+            "/FT/Ch/T(country)/Ff 131072/Opt[(Austria)(Poland)(Turkey)]/V(Austria)",
+            "72 500 220 522",
+        ),
+        empty.to_owned(),
+    ];
+    objects.extend(extra.map(|rest| widget(rest, "350 500 500 560")));
+    file_of(&objects)
+}
+
+pub fn form() -> Vec<u8> {
+    form_with(None)
+}
+
+pub fn signed_form() -> Vec<u8> {
+    form_with(Some(
+        "/FT/Sig/T(signature)/V<</Type/Sig/Filter/Adobe.PPKLite/Name(Someone)/ByteRange[0 10 20 30]/Contents<00>>>",
+    ))
 }

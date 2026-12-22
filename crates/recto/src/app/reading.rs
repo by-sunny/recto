@@ -3,15 +3,16 @@ use super::foot::around_number;
 use crate::arrangement::PIXELS_PER_POINT;
 use crate::chrome::{Mode, Rect};
 use crate::field::{Field, FieldEvent};
+use crate::markup::spot::PageSpot;
 use crate::session::Reader;
 use crate::viewport::Spot;
 use futures_channel::mpsc::unbounded;
 use futures_util::StreamExt;
 use gpui::{
     ClipboardItem, Context, CursorStyle, Entity, MouseDownEvent, Pixels, Point, SharedString, Task,
-    Window,
+    Window, point, px,
 };
-use recto_document::{Link, PagePoint, PageRect};
+use recto_document::{Link, PagePoint, PageRect, PageSize};
 use recto_text::{
     LineBreaks, Search, SearchMatch, SearchOptions, SearchPattern, SearchState, SearchUpdate,
     Selection, SelectionUnit,
@@ -36,6 +37,11 @@ pub(crate) struct Finding {
 }
 
 impl Finding {
+    fn into_current(mut self) -> Option<SearchMatch> {
+        let current = self.current.filter(|index| *index < self.matches.len())?;
+        Some(self.matches.swap_remove(current))
+    }
+
     pub fn on_page(&self, page: usize) -> Range<usize> {
         let from = self.matches.partition_point(|found| found.page < page);
         let to = self.matches.partition_point(|found| found.page <= page);
@@ -44,18 +50,27 @@ impl Finding {
 
     fn receive(&mut self, update: SearchUpdate, first_page: usize) {
         self.state = update.state;
-        let split = update
-            .matches
-            .iter()
-            .position(|found| found.page < first_page)
-            .unwrap_or(update.matches.len());
-        let mut later = update.matches;
-        let earlier = later.split_off(split);
-        self.matches.extend(later);
-        let count = earlier.len();
-        let at = self.wrapped;
-        self.matches.splice(at..at, earlier);
-        self.wrapped += count;
+        let mut rest = update.matches.into_iter().peekable();
+        while let Some(first) = rest.next() {
+            let page = first.page;
+            let mut own = vec![first];
+            while let Some(next) = rest.next_if(|found| found.page == page) {
+                own.push(next);
+            }
+            self.insert(own, first_page);
+        }
+    }
+
+    fn insert(&mut self, own: Vec<SearchMatch>, first_page: usize) {
+        let Some(page) = own.first().map(|found| found.page) else {
+            return;
+        };
+        let at = self.matches.partition_point(|found| found.page < page);
+        let count = own.len();
+        self.matches.splice(at..at, own);
+        if page < first_page {
+            self.wrapped += count;
+        }
         if let Some(current) = self.current.as_mut().filter(|current| **current >= at) {
             *current += count;
         }
@@ -64,8 +79,8 @@ impl Finding {
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Drag {
-    from: Point<Pixels>,
-    at: Point<Pixels>,
+    pub from: Point<Pixels>,
+    pub at: Point<Pixels>,
     unit: SelectionUnit,
     started: bool,
     travelled: bool,
@@ -94,29 +109,69 @@ impl Reader {
         self.viewport.zoom() * PIXELS_PER_POINT
     }
 
+    pub(super) fn spot(&self, page: usize) -> PageSpot {
+        let origin = self.viewport.page_origin(page, &self.pages);
+        PageSpot {
+            turns: self.pages.turns(),
+            size: self.document.page_size(page).unwrap_or(PageSize {
+                width: 0.0,
+                height: 0.0,
+            }),
+            ..PageSpot::upright(
+                point(px(origin.x as f32), px(origin.y as f32)),
+                self.pixels_per_point() as f32,
+                false,
+            )
+        }
+    }
+
     pub fn place_at(&self, view: Spot) -> (usize, PagePoint) {
         let page = self.viewport.page_nearest(view, &self.pages);
-        let origin = self.viewport.page_origin(page, &self.pages);
-        let scale = self.pixels_per_point();
-        let shown = PagePoint {
-            x: ((view.x - origin.x) / scale) as f32,
-            y: ((view.y - origin.y) / scale) as f32,
-        };
-        (page, self.page_point(page, shown))
+        (page, self.place_on_page(page, view))
+    }
+
+    pub fn place_on_page(&self, page: usize, view: Spot) -> PagePoint {
+        let position = point(px(view.x as f32), px(view.y as f32));
+        self.spot(page).page_point(position)
     }
 
     pub fn view_rect(&self, page: usize, area: PageRect) -> Rect {
-        let area = self.shown_rect(page, area);
-        let origin = self.viewport.page_origin(page, &self.pages);
-        let scale = self.pixels_per_point();
-        let place = |base: f64, points: f32| (base + f64::from(points) * scale) as f32;
-        let (x, y) = (place(origin.x, area.left), place(origin.y, area.top));
+        let area = self.spot(page).window_area(area);
         Rect::new(
-            x,
-            y,
-            place(origin.x, area.right) - x,
-            place(origin.y, area.bottom) - y,
+            area.left().as_f32(),
+            area.top().as_f32(),
+            area.size.width.as_f32(),
+            area.size.height.as_f32(),
         )
+    }
+
+    pub(super) fn reveal(&mut self, page: usize, area: PageRect, room: (f64, f64), place: f64) {
+        let zoom = self.viewport.target_zoom();
+        let on_page = self.shown_rect(page, area);
+        let pixels = PIXELS_PER_POINT * zoom;
+        let depth =
+            self.viewport.page_position(page, &self.pages).y + f64::from(on_page.top) * pixels;
+        let frame = self.viewport.frame();
+        let goal = self.viewport.goal();
+        let top = depth + frame.top - goal.y;
+        let bottom = top + f64::from(on_page.height()) * pixels;
+        let shown = self.view_rect(page, area);
+        let is_beside = shown.x < 0.0 || f64::from(shown.right()) > frame.width;
+        let is_hidden = top < room.0 || bottom > frame.height - room.1;
+        if is_beside || is_hidden {
+            let across = if is_beside {
+                goal.x + f64::from(shown.x) - frame.width * place
+            } else {
+                goal.x
+            };
+            let down = if is_hidden {
+                depth + frame.top - frame.height * place
+            } else {
+                goal.y
+            };
+            self.viewport
+                .scroll_on_page(page, Spot::new(across, down), &self.pages);
+        }
     }
 
     pub(super) fn link_at(&self, page: usize, point: PagePoint) -> Option<&Link> {
@@ -187,6 +242,7 @@ impl Recto {
     }
 
     pub(super) fn look_under(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        self.look_under_tool(position, cx);
         let view = self.view_spot(position);
         let Some(reader) = self.current_tab().and_then(super::Tab::reader) else {
             return;
@@ -217,6 +273,7 @@ impl Recto {
     ) {
         self.shows_page_focus = false;
         self.focus.focus(window, cx);
+        window.prevent_default();
         if self.is_presenting() {
             self.click_slide(self.view_spot(event.position), cx);
             return;
@@ -225,6 +282,9 @@ impl Recto {
         self.close_link(cx);
         self.hide_selection_bar(cx);
         self.with_reader(|reader| reader.viewport.stop());
+        if self.press_tool(event, window, cx) {
+            return;
+        }
         let unit = match event.click_count {
             0 | 1 => SelectionUnit::Character,
             2 => SelectionUnit::Word,
@@ -253,6 +313,9 @@ impl Recto {
     }
 
     pub(super) fn drag_page(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.drag_tool(position, cx) {
+            return;
+        }
         let Some(drag) = &mut self.drag else {
             return;
         };
@@ -291,6 +354,7 @@ impl Recto {
         if let (Some(started), Some(drag)) = (started, &mut self.drag) {
             drag.started = started;
         }
+        self.follow_marking();
     }
 
     pub(super) fn scroll_while_selecting(&mut self, seconds: f32) -> bool {
@@ -321,12 +385,22 @@ impl Recto {
         false
     }
 
-    pub(super) fn release_page(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+    pub(super) fn release_page(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.release_tool(position, window, cx) {
+            return;
+        }
+        let marks = self.marks_while_dragging();
         let Some(drag) = self.drag.take() else {
+            self.desk.marking = None;
             return;
         };
         let view = self.view_spot(position);
-        if !drag.travelled {
+        if !drag.travelled && !self.pick_at(position, window, cx) {
             let target = self
                 .current_tab()
                 .and_then(super::Tab::reader)
@@ -351,11 +425,12 @@ impl Recto {
                 reader.selection.is_none()
             })
             .unwrap_or(true);
-        if !is_empty {
+        if marks {
+            self.finish_marking(cx);
+        } else if !is_empty {
+            self.desk.marking = None;
             self.offer_primary_selection(cx);
-            if self.mode != Mode::Markup {
-                self.show_selection_bar(cx);
-            }
+            self.show_selection_bar(cx);
         }
         cx.notify();
     }
@@ -485,6 +560,7 @@ impl Recto {
             return;
         };
         let first_page = reader.page();
+        let own = self.matches_in_edits(query);
         let (results, mut inbox) = unbounded();
         let search = reader.texts.search(pattern, first_page, move |update| {
             let _ = results.unbounded_send(update);
@@ -500,9 +576,10 @@ impl Recto {
             }
         });
         self.with_reader(|reader| {
+            let wrapped = own.partition_point(|found| found.page < first_page);
             reader.finding = Some(Finding {
-                matches: Vec::new(),
-                wrapped: 0,
+                matches: own,
+                wrapped,
                 current: None,
                 state: SearchState::Running,
                 _search: search,
@@ -521,6 +598,7 @@ impl Recto {
         if self.current != Some(id) {
             return;
         }
+        let is_over = update.state == SearchState::Finished;
         let shows_first = self.with_reader(|reader| {
             let finding = reader.finding.as_mut()?;
             finding.receive(update, first_page);
@@ -535,6 +613,13 @@ impl Recto {
         });
         if shows_first.flatten().is_some() {
             self.show_hit();
+        }
+        if is_over
+            && self
+                .finding()
+                .is_some_and(|finding| finding.matches.is_empty())
+        {
+            self.explain_missing_text(cx);
         }
         cx.notify();
     }
@@ -556,26 +641,7 @@ impl Recto {
             else {
                 return;
             };
-            let zoom = reader.viewport.target_zoom();
-            let on_page = reader.shown_rect(found.page, area);
-            let depth = reader.viewport.page_position(found.page, &reader.pages).y
-                + f64::from(on_page.top) * PIXELS_PER_POINT * zoom;
-            let frame = reader.viewport.frame();
-            let goal = reader.viewport.goal();
-            let top = depth + frame.top - goal.y;
-            let shown = reader.view_rect(found.page, area);
-            let across = if f64::from(shown.right()) > frame.width || shown.x < 0.0 {
-                goal.x + f64::from(shown.x) - frame.width * HIT_PLACE
-            } else {
-                goal.x
-            };
-            if top < HIT_TOP || top > frame.height - HIT_BOTTOM || across != goal.x {
-                let down = depth + frame.top - frame.height * HIT_PLACE;
-                let goal = Spot::new(across, down);
-                reader
-                    .viewport
-                    .scroll_on_page(found.page, goal, &reader.pages);
-            }
+            reader.reveal(found.page, area, (HIT_TOP, HIT_BOTTOM), HIT_PLACE);
         });
     }
 
@@ -594,7 +660,12 @@ impl Recto {
     }
 
     pub(super) fn finish_search(&mut self, cx: &mut Context<Self>) {
-        self.with_reader(|reader| reader.finding = None);
+        self.with_reader(|reader| {
+            let found = reader.finding.take().and_then(Finding::into_current);
+            if let Some(found) = found.filter(|found| !found.range.is_empty()) {
+                reader.selection = Some(Selection::of_range(found.page, found.range));
+            }
+        });
         cx.notify();
     }
 

@@ -2,6 +2,7 @@ use crate::session::Picture;
 use crate::turns::Turns;
 use gpui::{ImageId, RenderImage};
 use image::{Frame, RgbaImage};
+use recto_document::PageRect;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -16,7 +17,11 @@ enum Slot {
 struct Shelf {
     turns: Turns,
     slots: HashMap<ImageId, Slot>,
+    last: HashMap<usize, Placed>,
+    outdated: Vec<Picture>,
 }
+
+type Placed = Vec<(PageRect, Picture)>;
 
 #[derive(Clone, Default)]
 pub struct TurnedPictures {
@@ -35,16 +40,53 @@ impl TurnedPictures {
     }
 
     pub fn begin(&self, turns: Turns) -> Vec<Picture> {
-        let mut shelf = self.shelf();
+        let shelf = &mut *self.shelf();
         shelf.turns = turns;
-        shelf
-            .slots
-            .drain()
-            .filter_map(|(_, slot)| match slot {
-                Slot::Ready(picture) => Some(picture),
-                Slot::Waiting => None,
-            })
+        let turned = shelf.slots.drain().filter_map(|(_, slot)| match slot {
+            Slot::Ready(picture) => Some(picture),
+            Slot::Waiting => None,
+        });
+        let last = shelf.last.drain().flat_map(|(_, placed)| placed);
+        turned
+            .chain(last.map(|(_, picture)| picture))
+            .chain(shelf.outdated.drain(..))
             .collect()
+    }
+
+    pub fn placed(&self, page: usize, ready: Placed, waits: bool) -> Placed {
+        let mut shelf = self.shelf();
+        if shelf.turns == Turns::None {
+            return ready;
+        }
+        if waits {
+            let mut shown = shelf.last.get(&page).cloned().unwrap_or_default();
+            shown.extend(ready);
+            return shown;
+        }
+        let before = shelf.last.insert(page, ready.clone()).unwrap_or_default();
+        let is_shown = |picture: &Picture| ready.iter().any(|(_, known)| known.id == picture.id);
+        let gone = before.into_iter().map(|(_, picture)| picture);
+        shelf.outdated.extend(gone.filter(|old| !is_shown(old)));
+        ready
+    }
+
+    pub fn take_outdated(&self, is_near: impl Fn(usize) -> bool) -> Vec<Picture> {
+        let shelf = &mut *self.shelf();
+        let far: Vec<_> = shelf
+            .last
+            .extract_if(|page, _| !is_near(*page))
+            .flat_map(|(_, placed)| placed)
+            .map(|(_, picture)| picture)
+            .collect();
+        shelf.outdated.extend(far);
+        let is_kept = |picture: &Picture| {
+            shelf
+                .slots
+                .values()
+                .any(|slot| matches!(slot, Slot::Ready(known) if known.id == picture.id))
+        };
+        let outdated = std::mem::take(&mut shelf.outdated);
+        outdated.into_iter().filter(|old| !is_kept(old)).collect()
     }
 
     pub fn see(&self, picture: &Picture) -> Seen {
@@ -174,5 +216,30 @@ mod tests {
         assert!(matches!(pictures.see(&picture), Seen::Missing));
         pictures.turn(&picture);
         assert_eq!(pictures.begin(Turns::None).len(), 1);
+    }
+
+    #[test]
+    fn the_last_picture_stays_until_the_next_one_is_turned() {
+        let pictures = TurnedPictures::default();
+        let area = PageRect {
+            left: 0.0,
+            top: 0.0,
+            right: 4.0,
+            bottom: 3.0,
+        };
+        pictures.begin(Turns::Right);
+        let (old, new) = (numbered(4, 3), numbered(4, 3));
+        assert!(pictures.placed(0, Vec::new(), true).is_empty());
+        assert_eq!(
+            pictures.placed(0, vec![(area, old.clone())], false).len(),
+            1
+        );
+        let shown = pictures.placed(0, Vec::new(), true);
+        assert_eq!(shown[0].1.id, old.id);
+        assert!(pictures.take_outdated(|_| true).is_empty());
+        pictures.placed(0, vec![(area, new)], false);
+        assert_eq!(pictures.take_outdated(|_| true)[0].id, old.id);
+        assert_eq!(pictures.take_outdated(|_| false).len(), 1);
+        assert!(pictures.begin(Turns::None).is_empty());
     }
 }

@@ -111,8 +111,14 @@ changed-reload = Ricarica
 changed-keep = Mantieni la versione aperta
 changed-reloaded = Documento ricaricato
 changed-overwrite = Sovrascrivi
+changed-save-text = Sovrascrivendo si perde l’altra versione.
 changed-missing-title = “{ $name }” è stato spostato o eliminato
 changed-missing-text = Il documento resta aperto. Salvandolo, il file viene creato di nuovo.
+
+replace-title = “{ $name }” esiste già
+replace-text = Il salvataggio sostituisce il file esistente.
+replace-confirm = Sostituisci
+recovered-hint = Recto si è chiuso in modo imprevisto. Le modifiche non salvate sono state recuperate.
 
 sidebar-show = Mostra barra laterale
 sidebar-hide = Nascondi barra laterale
@@ -231,10 +237,15 @@ annotate-alignment = Allineamento
 annotate-align-left = Allinea a sinistra
 annotate-align-center = Centra
 annotate-align-right = Allinea a destra
+annotate-smaller-text = Testo più piccolo
+annotate-larger-text = Testo più grande
+annotate-missing-characters = Questi caratteri non possono essere mostrati qui: { $characters }
 
 edit-undo = Annulla
 edit-redo = Ripeti
 edit-delete = Elimina
+edit-refused-page = Questa pagina non può essere modificata.
+edit-refused-annotation = Questa annotazione è protetta e non può essere modificata.
 edit-cut = Taglia
 edit-paste = Incolla
 
@@ -329,6 +340,7 @@ form-unsupported-text = Usa XFA, un formato che Recto non supporta.
 form-calculated = I campi calcolati non vengono aggiornati. Controllare i totali.
 form-script-button = Questo pulsante esegue uno script. Recto non esegue script.
 form-signature-unsupported = Recto non può apporre firme digitali.
+form-button-inactive = I pulsanti dei moduli non hanno funzione in Recto.
 
 password-title = “{ $name }” è protetto
 password-text = Per aprire il documento serve la password.
@@ -364,6 +376,8 @@ save-failed-other = Impossibile scrivere il file: { $reason }
 
 signed-title = Questo documento è firmato digitalmente
 signed-text = Salvando le modifiche, la firma non sarà più valida. Una copia lascia intatto il documento firmato.
+signed-text-later-change = La firma resta valida, ma il documento risulterà modificato dopo la firma. Una copia lascia intatto il documento firmato.
+restricted-hint = L’autore non ha previsto modifiche a questo documento. Sono comunque possibili.
 signed-save-copy = Salva una copia…
 signed-save-anyway = Salva comunque
 

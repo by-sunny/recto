@@ -54,6 +54,19 @@ impl Turns {
         PagePoint { x, y }
     }
 
+    pub fn shown_way(self, x: f32, y: f32) -> (f32, f32) {
+        match self {
+            Self::None => (x, y),
+            Self::Right => (-y, x),
+            Self::Over => (-x, -y),
+            Self::Left => (y, -x),
+        }
+    }
+
+    pub fn page_way(self, x: f32, y: f32) -> (f32, f32) {
+        Self::from_quarters(-self.quarters()).shown_way(x, y)
+    }
+
     pub fn page_point(self, shown: PagePoint, page: PageSize) -> PagePoint {
         Self::from_quarters(-self.quarters()).shown_point(shown, self.size(page))
     }

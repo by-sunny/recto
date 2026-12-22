@@ -1,5 +1,6 @@
 #[path = "comfort.rs"]
 mod comfort;
+mod editing;
 
 use gpui::{
     AnyWindowHandle, AppContext, HeadlessAppContext, Keystroke, Modifiers, MouseButton,
@@ -628,7 +629,7 @@ fn films(set: &Set, target: &Path) -> Outcome<()> {
 pub fn run() -> Outcome<()> {
     recto_render::initialize();
     let mut arguments = std::env::args().skip(1);
-    let usage = "usage: studio <states|narrow|notices|details|languages|seams|failing|widths|switching|films|panel|panel-films|layouts|start|stage|rail|busy|casing|tabs|turning> <folder> <file.pdf>...";
+    let usage = "usage: studio <states|narrow|notices|details|languages|seams|failing|widths|switching|films|panel|panel-films|layouts|start|stage|rail|busy|casing|tabs|turning|turned-work|marks|objects|forms|messages|slim|gallery|saving|edit-films|form-films> <folder> <file.pdf>...";
     let (Some(kind), Some(target)) = (arguments.next(), arguments.next()) else {
         return Err(usage.into());
     };
@@ -717,10 +718,38 @@ pub fn run() -> Outcome<()> {
             comfort::tabs(&set(1280.0, 2.0, false), "light", &target)?;
             comfort::tabs(&set(1280.0, 2.0, true), "dark", &target)
         }
+        "turned-work" => {
+            comfort::turned_work(&set(1280.0, 1.25, false), "light", &target)?;
+            comfort::turned_work(&set(1280.0, 1.25, true), "dark", &target)
+        }
         "turning" => comfort::turning(&set(1280.0, 1.25, false), &target),
         "busy" => {
             comfort::busy(&set(900.0, 1.0, false), "light", &target)?;
             comfort::busy(&set(900.0, 1.0, true), "dark", &target)
+        }
+        "objects" => {
+            editing::objects(&set(1280.0, 1.5, false), "light", &target)?;
+            editing::objects(&set(1280.0, 1.5, true), "dark", &target)
+        }
+        "forms" => {
+            editing::forms(&set(1280.0, 1.5, false), "light", &target)?;
+            editing::forms(&set(1280.0, 1.5, true), "dark", &target)
+        }
+        "messages" => {
+            editing::messages(&set(1280.0, 1.5, false), "light", &target)?;
+            editing::messages(&set(1280.0, 1.5, true), "dark", &target)
+        }
+        "slim" => {
+            editing::narrow(&set(560.0, 1.5, false), "light", &target)?;
+            editing::narrow(&set(560.0, 1.5, true), "dark", &target)
+        }
+        "saving" => editing::saving(&set(1280.0, 1.5, false), &target),
+        "gallery" => editing::gallery(&set(1280.0, 2.0, false), &target),
+        "edit-films" => editing::films(&set(1280.0, 2.0, false), &target),
+        "form-films" => editing::form_films(&set(1280.0, 2.0, false), &target),
+        "marks" => {
+            editing::marks(&set(1280.0, 2.0, false), "light", &target)?;
+            editing::marks(&set(1280.0, 2.0, true), "dark", &target)
         }
         _ => Err(usage.into()),
     }

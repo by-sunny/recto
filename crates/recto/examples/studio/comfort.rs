@@ -1,6 +1,7 @@
-use super::{Area, Outcome, Set, Studio};
+use super::{Area, MouseButton, Outcome, Set, Studio};
 use recto::Page;
 use recto::arrangement::PageLayout;
+use recto_document::PageRect;
 use std::path::Path;
 
 fn panel_area(set: &Set) -> Area {
@@ -262,7 +263,7 @@ pub fn tabs(set: &Set, name: &str, target: &Path) -> Outcome<()> {
     studio.press(from.0, from.1, 1)?;
     studio.film_with(area, 2, &to("moves"), |studio, time| {
         let x = from.0 + (time as f32 * 0.5).min(230.0);
-        studio.move_to(x, from.1, Some(gpui::MouseButton::Left))
+        studio.move_to(x, from.1, Some(MouseButton::Left))
     })?;
     studio.release(from.0 + 230.0, from.1, 1)?;
     studio.film(area, 2, &to("falls"))
@@ -277,4 +278,74 @@ pub fn turning(set: &Set, target: &Path) -> Outcome<()> {
         studio.step();
     }
     studio.save(&target.join("turning.png"))
+}
+
+impl Studio {
+    fn on_page(&mut self, (x, y): (f32, f32)) -> (f32, f32) {
+        let spot = PageRect {
+            left: x,
+            right: x,
+            top: y,
+            bottom: y,
+        };
+        let mut shown = None;
+        let asked = self.change(|recto, _, _| shown = recto.window_rect(0, spot));
+        let shown = asked.ok().and(shown);
+        shown.map_or((0.0, 0.0), |shown| (shown.x, shown.y))
+    }
+}
+
+pub fn turned_work(set: &Set, name: &str, target: &Path) -> Outcome<()> {
+    for (quarters, side) in [(1, "right"), (2, "over"), (3, "left")] {
+        let picture = |state: &str| target.join(format!("work-{name}-{side}-{state}.png"));
+        let mut studio = Studio::open(set)?;
+        studio.settle();
+        for _ in 0..quarters {
+            studio.change(|recto, window, cx| recto.turn_view(true, window, cx))?;
+            studio.settle();
+        }
+        studio.keys("secondary-3")?;
+        studio.settle();
+        let places = [
+            ("d", (120.0, 300.0), (330.0, 360.0)),
+            ("n", (420.0, 180.0), (420.0, 180.0)),
+            ("t", (120.0, 460.0), (120.0, 460.0)),
+        ];
+        for (key, from, to) in places {
+            studio.keys(key)?;
+            studio.settle();
+            let (from, to) = (studio.on_page(from), studio.on_page(to));
+            studio.press(from.0, from.1, 1)?;
+            for step in 1..=20 {
+                let share = step as f32 / 20.0;
+                let swing = (share * 9.0).sin() * (to.0 - from.0).abs().min(14.0);
+                studio.move_to(
+                    from.0 + (to.0 - from.0) * share + swing,
+                    from.1 + (to.1 - from.1) * share + swing,
+                    Some(MouseButton::Left),
+                )?;
+                studio.step();
+            }
+            studio.release(to.0, to.1, 1)?;
+            studio.settle();
+            if key == "n" {
+                studio.write("Ask the landlord about this")?;
+                studio.settle();
+                studio.save(&picture("note"))?;
+                studio.keys("escape")?;
+            }
+            if key == "t" {
+                studio.write("Written on a turned page")?;
+                studio.settle();
+                studio.save(&picture("writing"))?;
+                studio.keys("secondary-enter")?;
+            }
+            studio.settle();
+        }
+        let at = studio.on_page((130.0, 460.0));
+        studio.click(at.0, at.1)?;
+        studio.settle();
+        studio.save(&picture("picked"))?;
+    }
+    Ok(())
 }

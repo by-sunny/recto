@@ -1,6 +1,7 @@
 mod busy;
 mod casing;
 mod commands;
+mod edit;
 mod files;
 mod foot;
 mod frame;
@@ -49,6 +50,11 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 pub use casing::Pretended;
+pub(crate) use edit::display::Facts;
+pub use edit::keys as edit_actions;
+pub(crate) use edit::messages::Hints;
+pub(crate) use edit::recovering::Sheltered;
+pub(crate) use edit::saving::Saves;
 pub use panel::Page;
 pub(crate) use reading::Finding;
 pub use side::SideView;
@@ -132,6 +138,7 @@ pub struct Recto {
     pinched: f64,
     fully_drawn: bool,
     window_title: SharedString,
+    desk: edit::Desk,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -169,6 +176,7 @@ impl Recto {
             cx.on_release(Self::released),
         ];
         focus.focus(window, cx);
+        edit::guard_window(window, cx);
         let app = Self {
             id: cx.entity_id(),
             texts,
@@ -229,6 +237,7 @@ impl Recto {
             pinched: 1.0,
             fully_drawn: false,
             window_title: SharedString::default(),
+            desk: edit::Desk::default(),
             focus,
             _subscriptions: subscriptions,
         };
@@ -272,6 +281,11 @@ impl Recto {
         if now.author != written {
             self.author_field
                 .update(cx, |field, cx| field.set_text(&now.author, cx));
+        }
+        if now.author != self.preferences.author {
+            for reader in self.tabs.iter_mut().filter_map(Tab::reader_mut) {
+                reader.sign_as(&now.author);
+            }
         }
         self.preferences = now;
         cx.notify();
@@ -428,5 +442,7 @@ pub fn prepare(cx: &mut App) -> gpui::Result<()> {
     Memory::install(cx);
     actions::bind_keys(cx);
     crate::field::bind_keys(cx);
+    crate::writer::bind_keys(cx);
+    edit::keys::bind_keys(cx);
     Ok(())
 }

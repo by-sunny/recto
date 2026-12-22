@@ -320,10 +320,7 @@ impl Recto {
         match button {
             WindowButton::Minimize => window.minimize_window(),
             WindowButton::Maximize => window.zoom_window(),
-            WindowButton::Close => {
-                self.note_reading(cx);
-                window.remove_window();
-            }
+            WindowButton::Close => self.leave_window(window, cx),
         }
     }
 

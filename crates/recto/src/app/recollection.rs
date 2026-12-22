@@ -17,6 +17,8 @@ impl Recto {
                 is_protected: false,
                 leaves_trace: true,
                 is_asleep: true,
+                rescued: None,
+                loads: 0,
             });
         }
         cx.notify();

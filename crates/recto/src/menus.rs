@@ -4,6 +4,7 @@ use crate::actions::{
     ShowSettings, ShowShortcuts, ShowSinglePage, ShowTwoPages, ShowTwoPagesWithCover,
     ToggleFullScreen, ToggleSidebar, TurnLeft, TurnRight, ZoomIn, ZoomOut,
 };
+use crate::app::edit_actions::{Redo, Save, SaveAs, SaveCopy, Undo};
 use gpui::{App, Menu, MenuItem, OsAction, SystemMenuType};
 use recto_i18n::Texts;
 
@@ -21,12 +22,19 @@ fn menus(texts: Texts) -> Vec<Menu> {
             MenuItem::action(texts.file_open(), OpenFile),
             MenuItem::action(texts.file_new_window(), NewWindow),
             item(),
+            MenuItem::action(texts.file_save(), Save),
+            MenuItem::action(texts.file_save_as(), SaveAs),
+            MenuItem::action(texts.file_save_copy(), SaveCopy),
+            item(),
             MenuItem::action(texts.file_close_tab(), CloseTab),
             MenuItem::action(texts.file_reopen_tab(), ReopenTab),
             item(),
             MenuItem::action(texts.info_open(), ShowInfo),
         ]),
         Menu::new(texts.menu_edit()).items([
+            MenuItem::os_action(texts.edit_undo(), Undo, OsAction::Undo),
+            MenuItem::os_action(texts.edit_redo(), Redo, OsAction::Redo),
+            item(),
             MenuItem::os_action(texts.text_copy(), CopySelection, OsAction::Copy),
             MenuItem::os_action(texts.text_select_all(), SelectAllText, OsAction::SelectAll),
         ]),

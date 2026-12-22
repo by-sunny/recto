@@ -1,4 +1,5 @@
 use super::casing::Casing;
+use super::edit::UNSAVED_ROOM;
 use super::holding::hear_release;
 use super::pages::unfinished_in;
 use super::parts::{drawing, place, snapped};
@@ -103,12 +104,18 @@ impl Recto {
     fn tab_labels(&self, window: &Window) -> Vec<TabLabel> {
         self.tabs
             .iter()
-            .map(|tab| TabLabel {
-                id: tab.id,
-                title: tab.title.clone(),
-                natural: (Lettering::shape(tab.title.clone(), Face::STRONG, window).width()
-                    + TAB_PADDING * 2.0)
-                    .max(SHORTEST_TAB),
+            .map(|tab| {
+                let title = Lettering::shape(tab.title.clone(), Face::STRONG, window);
+                let dot = if self.is_changed(tab.id) {
+                    UNSAVED_ROOM
+                } else {
+                    0.0
+                };
+                TabLabel {
+                    id: tab.id,
+                    title: tab.title.clone(),
+                    natural: (title.width() + TAB_PADDING * 2.0 + dot).max(SHORTEST_TAB),
+                }
             })
             .collect()
     }
@@ -233,6 +240,7 @@ impl Recto {
         self.settle_rail(window, cx);
         moving |= self.rail.advance(beat);
         moving |= self.busy.advance(beat);
+        moving |= self.settle_desk(beat, window, cx);
         moving
     }
 
@@ -279,6 +287,10 @@ impl Recto {
 
     fn name_window(&mut self, window: &mut Window) {
         let title = match self.current_tab() {
+            Some(tab) if self.is_changed(tab.id) => {
+                let edited = self.texts.file_edited();
+                SharedString::from(format!("{} ({edited}) · Recto", tab.title))
+            }
             Some(tab) => SharedString::from(format!("{} · Recto", tab.title)),
             None => SharedString::from("Recto"),
         };
@@ -335,6 +347,8 @@ impl Render for Recto {
         let foot = self.foot(&scene, &backdrop, window, cx);
         let panel = self.panel(&scene, &backdrop, window, cx);
         let notices = self.notices(&scene, &backdrop, window, cx);
+        let desk = self.desk_elements(&scene, &backdrop, window, cx);
+        let dialogs = self.dialogs(&scene, &backdrop, window, cx);
         let canvas = scene.palette.canvas;
         let blackout = self.blackout(&scene);
         let drop_frame = self.drop_frame(&scene);
@@ -344,7 +358,8 @@ impl Render for Recto {
         let palette = scene.palette;
         let root = place(whole)
             .overflow_hidden()
-            .key_context(crate::actions::WINDOW);
+            .key_context(self.window_context());
+        let root = self.listen_to_edits(root, cx);
         let holder = self.holds_something().then(|| {
             let app = cx.entity();
             drawing(move |_, window, _| hear_release(&app, window))
@@ -375,9 +390,11 @@ impl Render for Recto {
             .children(kit)
             .children(foot)
             .children(notices)
+            .children(desk)
             .children(panel)
             .children(top)
             .children(blackout)
+            .children(dialogs)
             .children(drop_frame)
             .into_any_element();
         self.encase(content, palette, window)

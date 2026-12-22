@@ -1,9 +1,13 @@
+use crate::markup::outlines::outline;
+use crate::markup::spot::PageSpot;
+use crate::markup::tracing::{Placement, filled};
 use crate::motion::unit;
 use crate::theme::faded;
 use gpui::{
     App, Font, FontFeatures, FontWeight, Hsla, Pixels, Result, Rgba, ShapedLine, SharedString,
     TextRun, Window, font, point, px,
 };
+use kurbo::{Affine, BezPath};
 use std::borrow::Cow;
 use std::sync::{Arc, LazyLock};
 
@@ -28,6 +32,14 @@ pub fn load_fonts(cx: &App) -> Result<()> {
     text_system.add_fonts([REGULAR, MEDIUM, SEMIBOLD].map(Cow::Borrowed).to_vec())?;
     cx.background_executor()
         .spawn(async move {
+            let on_pages = PAGE_FONTS
+                .into_iter()
+                .chain([crate::signatures::HANDWRITING])
+                .map(Cow::Borrowed)
+                .collect();
+            if let Err(error) = text_system.add_fonts(on_pages) {
+                eprintln!("recto: {error}");
+            }
             let fonts = [Face::STRONG, Face::NUMBER, Face::STRONG_NUMBER, Face::PLAIN]
                 .map(|face| face.font());
             text_system.prewarm_fonts(&fonts);
@@ -112,6 +124,10 @@ impl Ink {
         Self { opacity, ..self }
     }
 
+    pub fn scaled(self, scale: f32) -> Self {
+        Self { scale, ..self }
+    }
+
     pub fn fading(self, ends_at: f32, length: f32) -> Self {
         Self {
             fade: Some(Fade { ends_at, length }),
@@ -190,5 +206,134 @@ fn single_line(text: SharedString) -> SharedString {
         text.replace(['\n', '\r'], " ").into()
     } else {
         text
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Script {
+    Interface,
+    Handwriting,
+    Sans,
+    Serif,
+    Monospace,
+}
+
+static PLAIN_LETTERS: LazyLock<FontFeatures> = LazyLock::new(|| {
+    FontFeatures(Arc::new(
+        ["kern", "liga", "clig", "calt"]
+            .iter()
+            .map(|name| ((*name).to_owned(), 0))
+            .collect(),
+    ))
+});
+
+static PAGE_FONTS: [&[u8]; 3] = [
+    include_bytes!("../../recto-edit/assets/fonts/LiberationSans-Regular.ttf"),
+    include_bytes!("../../recto-edit/assets/fonts/LiberationSerif-Regular.ttf"),
+    include_bytes!("../../recto-edit/assets/fonts/LiberationMono-Regular.ttf"),
+];
+
+impl Script {
+    pub fn bytes(self) -> &'static [u8] {
+        let [sans, serif, monospace] = PAGE_FONTS;
+        match self {
+            Self::Interface => REGULAR,
+            Self::Handwriting => crate::signatures::HANDWRITING,
+            Self::Sans => sans,
+            Self::Serif => serif,
+            Self::Monospace => monospace,
+        }
+    }
+
+    pub fn font(self) -> Font {
+        let family = match self {
+            Self::Interface => return font(FAMILY),
+            Self::Handwriting => return font(crate::signatures::HANDWRITING_FAMILY),
+            Self::Sans => "Liberation Sans",
+            Self::Serif => "Liberation Serif",
+            Self::Monospace => "Liberation Mono",
+        };
+        Font {
+            features: PLAIN_LETTERS.clone(),
+            ..font(family)
+        }
+    }
+}
+
+impl Lettering {
+    pub fn written(
+        text: impl Into<SharedString>,
+        script: Script,
+        size: f32,
+        window: &Window,
+    ) -> Self {
+        let text = single_line(text.into());
+        let run = TextRun {
+            len: text.len(),
+            font: script.font(),
+            color: Hsla::default(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        Self {
+            line: window
+                .text_system()
+                .shape_line(text, px(size), &[run], None),
+        }
+    }
+
+    pub fn paint_turned(
+        &self,
+        (left, baseline): (f32, f32),
+        script: Script,
+        page: PageSpot,
+        color: Hsla,
+        window: &mut Window,
+    ) {
+        let own = window.text_system().resolve_font(&script.font());
+        let size = self.line.font_size;
+        let mut letters = BezPath::new();
+        for run in &self.line.runs {
+            for glyph in &*run.glyphs {
+                let x = left + glyph.position.x.as_f32();
+                let y = baseline + glyph.position.y.as_f32();
+                let known = (run.font_id == own)
+                    .then(|| outline(script, glyph.id.0))
+                    .flatten();
+                if let Some(outline) = known {
+                    let place = Affine::translate((f64::from(x), f64::from(y)))
+                        * Affine::scale(f64::from(size.as_f32()));
+                    letters.extend((place * outline.as_ref()).elements().iter().copied());
+                    continue;
+                }
+                let origin = page.window_point(x, y);
+                let _ = if glyph.is_emoji {
+                    window.paint_emoji(origin, run.font_id, glyph.id, size)
+                } else {
+                    window.paint_glyph(origin, run.font_id, glyph.id, size, color)
+                };
+            }
+        }
+        if let Some(path) = filled(&letters, Placement::at_rest(page)) {
+            window.paint_path(path, color);
+        }
+    }
+
+    pub fn paint_on(&self, left: Pixels, baseline: Pixels, color: Hsla, window: &mut Window) {
+        for run in &self.line.runs {
+            for glyph in &*run.glyphs {
+                let origin = point(left + glyph.position.x, baseline + glyph.position.y);
+                let size = self.line.font_size;
+                let painted = if glyph.is_emoji {
+                    window.paint_emoji(origin, run.font_id, glyph.id, size)
+                } else {
+                    window.paint_glyph(origin, run.font_id, glyph.id, size, color)
+                };
+                if painted.is_err() {
+                    return;
+                }
+            }
+        }
     }
 }

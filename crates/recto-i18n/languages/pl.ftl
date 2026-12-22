@@ -115,8 +115,14 @@ changed-reload = Wczytaj ponownie
 changed-keep = Zachowaj otwartą wersję
 changed-reloaded = Wczytano dokument ponownie
 changed-overwrite = Zastąp
+changed-save-text = Zastąpienie usunie drugą wersję.
 changed-missing-title = Plik „{ $name }” został przeniesiony lub usunięty
 changed-missing-text = Dokument pozostaje otwarty. Zapisanie utworzy plik na nowo.
+
+replace-title = Plik „{ $name }” już istnieje
+replace-text = Zapisanie zastąpi istniejący plik.
+replace-confirm = Zastąp
+recovered-hint = Program Recto został nieoczekiwanie zamknięty. Niezapisane zmiany zostały odzyskane.
 
 sidebar-show = Pokaż panel boczny
 sidebar-hide = Ukryj panel boczny
@@ -237,10 +243,15 @@ annotate-alignment = Wyrównanie
 annotate-align-left = Wyrównaj do lewej
 annotate-align-center = Wyśrodkuj
 annotate-align-right = Wyrównaj do prawej
+annotate-smaller-text = Mniejszy tekst
+annotate-larger-text = Większy tekst
+annotate-missing-characters = Tych znaków nie można tu wyświetlić: { $characters }
 
 edit-undo = Cofnij
 edit-redo = Ponów
 edit-delete = Usuń
+edit-refused-page = Tej strony nie można zmienić.
+edit-refused-annotation = Ta adnotacja jest chroniona i nie można jej zmienić.
 edit-cut = Wytnij
 edit-paste = Wklej
 
@@ -339,6 +350,7 @@ form-unsupported-text = Używa formatu XFA, którego Recto nie obsługuje.
 form-calculated = Pola obliczane nie są aktualizowane. Sprawdź sumy.
 form-script-button = Ten przycisk uruchamia skrypt. Recto nie uruchamia skryptów.
 form-signature-unsupported = Recto nie obsługuje składania podpisów cyfrowych.
+form-button-inactive = Przyciski w formularzach nie działają w programie Recto.
 
 password-title = Plik „{ $name }” jest chroniony
 password-text = Wpisz hasło, aby otworzyć dokument.
@@ -374,6 +386,8 @@ save-failed-other = Nie można zapisać pliku: { $reason }
 
 signed-title = Ten dokument jest podpisany cyfrowo
 signed-text = Zapisanie zmian unieważni podpis. Zapisanie kopii pozostawi podpisany dokument bez zmian.
+signed-text-later-change = Podpis pozostanie ważny, ale dokument będzie oznaczony jako zmieniony po podpisaniu. Zapisanie kopii pozostawi podpisany dokument bez zmian.
+restricted-hint = Autor nie przewidział zmian w tym dokumencie. Mimo to są możliwe.
 signed-save-copy = Zapisz kopię…
 signed-save-anyway = Zapisz mimo to
 

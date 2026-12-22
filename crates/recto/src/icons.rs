@@ -43,6 +43,11 @@ pub enum Icon {
     Leaf,
     Lock,
     Broken,
+    StrikeOut,
+    Squiggly,
+    Trash,
+    Pages,
+    Contents,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -89,7 +94,7 @@ const fn inked(outline: &'static str) -> Line {
 
 use Presence::{Always, Arrives, Fills, Leaves};
 
-const SHAPES: [(Icon, &[Line]); 25] = [
+const SHAPES: [(Icon, &[Line]); 30] = [
     (
         Icon::Sidebar,
         &[
@@ -266,6 +271,62 @@ const SHAPES: [(Icon, &[Line]); 25] = [
             line("M2.6 11.4H5.4", Arrives),
             line("M8.6 11.4H11.4", Arrives),
             line("M14.6 11.4H17.4", Arrives),
+        ],
+    ),
+    (
+        Icon::StrikeOut,
+        &[
+            line(
+                "M13.7 6.4A3.6 3.6 0 0 0 10.2 3.8C8 3.8 6.4 5 6.4 6.8C6.4 8.2 7.4 9.1 9 9.7",
+                Arrives,
+            ),
+            line(
+                "M12.4 11.2A3 3 0 0 1 13.9 13.6C13.9 15.4 12.3 16.4 10.1 16.4A3.8 3.8 0 0 1 6.2 13.6",
+                Arrives,
+            ),
+            line("M3.6 10.4H16.4", Arrives),
+        ],
+    ),
+    (
+        Icon::Squiggly,
+        &[
+            line("M6 2.8V7.8a4 4 0 0 0 8 0V2.8", Arrives),
+            line(
+                "M3.6 16.4C4.7 14.6 5.8 14.6 6.8 15.6S8.9 17.4 10 16.2S12.1 14.5 13.2 15.5S15.4 17.2 16.4 15.6",
+                Arrives,
+            ),
+        ],
+    ),
+    (
+        Icon::Trash,
+        &[
+            line("M4 5.6H16", Always),
+            line(
+                "M7.6 5.4V4.5A1.3 1.3 0 0 1 8.9 3.2h2.2a1.3 1.3 0 0 1 1.3 1.3V5.4",
+                Always,
+            ),
+            line(
+                "M5.4 5.8 6 15a1.8 1.8 0 0 0 1.8 1.7h4.4A1.8 1.8 0 0 0 14 15L14.6 5.8",
+                Always,
+            ),
+        ],
+    ),
+    (
+        Icon::Pages,
+        &[line(
+            "M6.6 3h6.8a1.7 1.7 0 0 1 1.7 1.7v10.6a1.7 1.7 0 0 1-1.7 1.7H6.6a1.7 1.7 0 0 1-1.7-1.7V4.7A1.7 1.7 0 0 1 6.6 3Z",
+            Always,
+        )],
+    ),
+    (
+        Icon::Contents,
+        &[
+            line("M7.6 5.4H16", Always),
+            line("M7.6 10H16", Always),
+            line("M7.6 14.6H13.4", Always),
+            dot("M4 5.4h.01"),
+            dot("M4 10h.01"),
+            dot("M4 14.6h.01"),
         ],
     ),
 ];

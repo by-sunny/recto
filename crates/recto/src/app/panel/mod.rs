@@ -299,7 +299,7 @@ impl Recto {
         }
     }
 
-    pub(super) fn step_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn leave_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.panel.stack.len() < 2 {
             self.close_menu(cx);
             self.focus.focus(window, cx);
@@ -466,6 +466,18 @@ impl Recto {
                 self.close_panel_for_good(window, cx);
                 self.open(path, window, cx);
             }
+            Act::Save => {
+                self.close_panel_for_good(window, cx);
+                self.save_current(window, cx);
+            }
+            Act::SaveAs => {
+                self.close_panel_for_good(window, cx);
+                self.save_as(window, cx);
+            }
+            Act::SaveCopy => {
+                self.close_panel_for_good(window, cx);
+                self.save_copy(window, cx);
+            }
             Act::ClearRecent => Memory::clear(cx),
             Act::FitWidth => self.fit_width(cx),
             Act::FitPage => self.fit(Fit::Page, cx),
@@ -490,15 +502,15 @@ impl Recto {
             }
             Act::Language(language) => {
                 Keeper::change(cx, |preferences| preferences.language = language);
-                self.step_back(window, cx);
+                self.leave_page(window, cx);
             }
             Act::OpeningZoom(zoom) => {
                 Keeper::change(cx, |preferences| preferences.opening_zoom = zoom);
-                self.step_back(window, cx);
+                self.leave_page(window, cx);
             }
             Act::OpeningLayout(layout) => {
                 Keeper::change(cx, |preferences| preferences.opening_layout = layout);
-                self.step_back(window, cx);
+                self.leave_page(window, cx);
             }
             Act::Appearance(appearance) => {
                 Keeper::change(cx, |preferences| preferences.appearance = appearance);
@@ -636,7 +648,7 @@ impl Recto {
                     ..
                 },
             )) if forward => self.perform(act, window, cx),
-            _ if !forward && self.panel.stack.len() > 1 => self.step_back(window, cx),
+            _ if !forward && self.panel.stack.len() > 1 => self.leave_page(window, cx),
             _ => {}
         }
     }

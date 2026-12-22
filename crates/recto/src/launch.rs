@@ -10,7 +10,7 @@ use crate::system::follow_reduced_motion;
 use futures_channel::mpsc::{UnboundedReceiver, unbounded};
 use futures_util::StreamExt;
 use gpui::{
-    App, AppContext, AsyncApp, Bounds, Entity, Pixels, QuitMode, SharedString, Size,
+    App, AppContext, AsyncApp, Bounds, Entity, Global, Pixels, QuitMode, SharedString, Size,
     TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowHandle, WindowOptions, point,
     px, size,
 };
@@ -138,12 +138,24 @@ fn without_detours(path: PathBuf) -> PathBuf {
     direct.unwrap_or(path)
 }
 
+#[derive(Default)]
+struct Homes(Option<Folders>);
+
+impl Global for Homes {}
+
 pub fn launch(
     arguments: impl IntoIterator<Item = PathBuf>,
     when_ready: impl FnOnce(&Entity<Recto>, &mut Window, &mut App) + 'static,
 ) {
+    launch_in(Folders::of_this_user(), arguments, when_ready);
+}
+
+pub fn launch_in(
+    folders: Option<Folders>,
+    arguments: impl IntoIterator<Item = PathBuf>,
+    when_ready: impl FnOnce(&Entity<Recto>, &mut Window, &mut App) + 'static,
+) {
     let visit = visit_from(arguments);
-    let folders = Folders::of_this_user();
     let meeting = folders.as_ref().map_or(Meeting::Alone, |folders| {
         meet(&folders.meeting, &room_of_this_display(), &visit)
     });
@@ -156,6 +168,7 @@ pub fn launch(
     let rest: Vec<_> = paths.collect();
     let reading = Reading::start(shelves.as_ref(), first);
     let (sender, visits) = unbounded::<(Visit, Option<Answer>)>();
+    let is_first = matches!(meeting, Meeting::First(_));
     if let Meeting::First(host) = meeting {
         let sender = sender.clone();
         host.welcome(move |visit, answer| sender.unbounded_send((visit, Some(answer))).is_ok());
@@ -173,6 +186,7 @@ pub fn launch(
         if let Err(error) = prepare(cx) {
             eprintln!("recto: {error}");
         }
+        cx.set_global(Homes(folders));
         follow_reduced_motion(cx);
         let stored = reading.stored();
         let options = options(stored.window, cx);
@@ -189,6 +203,9 @@ pub fn launch(
                 }
                 for path in rest {
                     recto.open(path, window, cx);
+                }
+                if is_first {
+                    recto.restore_unsaved(window, cx);
                 }
             });
             when_ready(&recto, window, cx);
@@ -285,7 +302,15 @@ fn options(shape: Option<WindowShape>, cx: &App) -> WindowOptions {
 
 fn new_recto(window: &mut Window, cx: &mut App) -> Entity<Recto> {
     let texts = texts_of(Keeper::preferences(cx));
-    cx.new(|cx| Recto::new(texts, window, cx))
+    let homes = cx.try_global::<Homes>().and_then(|homes| homes.0.clone());
+    cx.new(|cx| {
+        let mut recto = Recto::new(texts, window, cx);
+        if let Some(folders) = homes {
+            recto.keep_signatures_in(folders.signatures);
+            recto.keep_recovery_copies_in(folders.recovery);
+        }
+        recto
+    })
 }
 
 pub fn open_new_window(paths: Vec<PathBuf>, cx: &mut App) {
@@ -343,10 +368,12 @@ fn seen_window(cx: &mut App) -> Option<WindowHandle<Recto>> {
         .into_iter()
         .filter_map(|window| window.downcast::<Recto>())
         .find(|window| {
-            CAN_COME_FORWARD
-                || window
-                    .update(cx, |_, window, _| window.visibility().is_visible())
-                    .unwrap_or(false)
+            window
+                .update(cx, |recto, window, _| {
+                    let is_seen = CAN_COME_FORWARD || window.visibility().is_visible();
+                    is_seen && !recto.waits_for_an_answer()
+                })
+                .unwrap_or(false)
         })
 }
 

@@ -1,8 +1,12 @@
 use crate::app::Finding;
+use crate::app::{Facts, Hints, Saves, Sheltered};
 use crate::arrangement::{Arrangement, PIXELS_PER_POINT, PageLayout};
 use crate::chrome::TabId;
+use crate::disk::{Content, Fingerprint, Stamp, Watch};
+use crate::edits::Edits;
 use crate::history::Reading;
 use crate::preferences::{OpeningZoom, Preferences};
+use crate::recovery::{Rescued, Shelter};
 use crate::turned::TurnedPictures;
 use crate::turns::Turns;
 use crate::viewport::{Fit, Frame, Spot, Viewport};
@@ -68,11 +72,12 @@ pub struct Opened {
     renderer: Renderer<Picture>,
     turned: TurnedPictures,
     updates: UnboundedReceiver<Update>,
-    is_protected: bool,
+    password: Option<String>,
+    stamp: Option<Stamp>,
 }
 
 impl Opened {
-    fn new(document: Document, password: Option<&str>) -> Self {
+    fn new(document: Document, password: Option<&str>, stamp: Option<Stamp>) -> Self {
         let (sender, updates) = unbounded();
         let settings = Settings {
             password: password.map(str::to_owned),
@@ -94,17 +99,36 @@ impl Opened {
             renderer,
             turned,
             updates,
-            is_protected: password.is_some(),
+            password: password.map(str::to_owned),
+            stamp,
         }
     }
 
     pub fn is_protected(&self) -> bool {
-        self.is_protected
+        self.password.is_some()
     }
 }
 
 pub fn open_file(path: &Path, password: Option<&str>) -> Result<Opened, Refusal> {
+    let stamp = Stamp::of(path);
+    let document = read_document(path, password)?;
+    Ok(Opened::new(document, password, stamp))
+}
+
+pub fn read_document(path: &Path, password: Option<&str>) -> Result<Document, Refusal> {
     let bytes = std::fs::read(path).map_err(|error| Refusal::Failed(describe(&error)))?;
+    document_from(bytes, password)
+}
+
+pub fn open_rescued(rescued: &Rescued, password: Option<&str>) -> Result<Opened, Refusal> {
+    let bytes = rescued
+        .read()
+        .map_err(|error| Refusal::Failed(describe(&error)))?;
+    let document = document_from(bytes, password)?;
+    Ok(Opened::new(document, password, None))
+}
+
+fn document_from(bytes: Vec<u8>, password: Option<&str>) -> Result<Document, Refusal> {
     if bytes.is_empty() {
         return Err(Refusal::Failed(Trouble::Empty));
     }
@@ -112,7 +136,7 @@ pub fn open_file(path: &Path, password: Option<&str>) -> Result<Opened, Refusal>
         .windows(SIGNATURE.len())
         .any(|window| window == SIGNATURE);
     match Document::from_bytes(bytes, password) {
-        Ok(document) => Ok(Opened::new(document, password)),
+        Ok(document) => Ok(document),
         Err(OpenError::PasswordRequired) => Err(Refusal::Locked { rejected: false }),
         Err(OpenError::WrongPassword) => Err(Refusal::Locked { rejected: true }),
         Err(OpenError::UnsupportedEncryption) => Err(Refusal::Failed(Trouble::Encryption)),
@@ -176,11 +200,27 @@ pub struct Reader {
     pub heads_down: bool,
     pub last_zoom: f64,
     pub last_depth: f64,
+    pub path: PathBuf,
+    pub password: Option<String>,
+    pub is_recovered: bool,
+    pub(crate) edits: Option<Box<Edits>>,
+    pub(crate) facts: Option<Facts>,
+    pub(crate) hints: Hints,
+    pub watch: Watch,
+    pub rescued_print: Option<Fingerprint>,
+    pub shelter: Option<Shelter>,
+    pub(crate) sheltered: Option<Sheltered>,
+    pub is_sheltering: bool,
+    pub(crate) saves: Saves,
+    pub edition: u64,
+    pub saves_signed: bool,
+    pub has_text: Option<bool>,
 }
 
 impl Reader {
     pub fn start(
         opened: Opened,
+        path: &Path,
         frame: Frame,
         reading: Option<Reading>,
         preferences: &Preferences,
@@ -191,7 +231,8 @@ impl Reader {
             renderer,
             turned,
             updates,
-            ..
+            password,
+            stamp,
         } = opened;
         let (layout, turns) = reading
             .map_or((preferences.opening_layout, Turns::None), |reading| {
@@ -234,8 +275,27 @@ impl Reader {
             heads_down: true,
             last_zoom: 0.0,
             last_depth: 0.0,
+            path: path.to_owned(),
+            password,
+            is_recovered: false,
+            edits: None,
+            facts: None,
+            hints: Hints::default(),
+            watch: Watch::new(Content::Opened, stamp),
+            rescued_print: None,
+            shelter: None,
+            sheltered: None,
+            is_sheltering: false,
+            saves: Saves::default(),
+            edition: 0,
+            saves_signed: false,
+            has_text: None,
         };
         (reader, updates)
+    }
+
+    pub fn is_changed(&self) -> bool {
+        self.is_recovered || self.edits.as_ref().is_some_and(|edits| edits.is_changed())
     }
 
     pub fn page(&self) -> usize {
@@ -339,6 +399,8 @@ pub struct Tab {
     pub is_protected: bool,
     pub leaves_trace: bool,
     pub is_asleep: bool,
+    pub rescued: Option<Rescued>,
+    pub loads: u64,
 }
 
 impl Tab {

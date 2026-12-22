@@ -267,6 +267,10 @@ fn main() -> Outcome<()> {
     }
     let inter = fs::read_to_string(own.join("assets/fonts/OFL.txt"))?;
     collection.add("Inter", "4.1", "OFL-1.1", &inter);
+    let caveat = fs::read_to_string(own.join("assets/fonts/OFL-Caveat.txt"))?;
+    collection.add("Caveat", "2.000", "OFL-1.1", &caveat);
+    let liberation = fs::read_to_string(own.join("../recto-edit/assets/fonts/LICENSE"))?;
+    collection.add("Liberation Fonts", "2.1.5", "OFL-1.1", &liberation);
     let target = own.join("assets/licences.json");
     let written = serde_json::to_string(&collection.to_json())?;
     if std::env::args().any(|argument| argument == "--check") {

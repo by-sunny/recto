@@ -153,7 +153,7 @@ fn main() {
     recto_render::initialize();
     let started = Instant::now();
     let paths: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
-    recto::launch(paths, move |recto, window, _| {
+    recto::launch_in(Some(trial_folders()), paths, move |recto, window, _| {
         println!("window created {:.0} ms", milliseconds(started));
         let run = Rc::new(RefCell::new(Run {
             started,
@@ -263,4 +263,12 @@ fn report(phase: &Phase, run: &Run, after: &FrameDurationSnapshot) {
         late,
         run.unsharp,
     );
+}
+
+fn trial_folders() -> recto::Folders {
+    let own = std::env::var_os("RECTO_HOME").map(PathBuf::from);
+    let folder = own.unwrap_or_else(|| {
+        std::env::temp_dir().join(format!("recto-measure-{}", std::process::id()))
+    });
+    recto::Folders::inside(&folder)
 }
