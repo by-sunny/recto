@@ -8,5 +8,34 @@ repository.workspace = true
 authors.workspace = true
 publish.workspace = true
 
+[features]
+embedded-models = []
+
+[dependencies]
+recto-document.workspace = true
+recto-render.workspace = true
+recto-text.workspace = true
+miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
+rayon = "1.12"
+rten = { version = "=0.28.0", default-features = false, features = ["onnx_format"] }
+rten-tensor = "=0.28.0"
+sha2 = "0.11.3"
+thiserror.workspace = true
+thread-priority = "3.1.1"
+
+[build-dependencies]
+sha2 = "0.11.3"
+
+[dev-dependencies]
+png = "0.18"
+skrifa = "0.50"
+
+[[bin]]
+name = "recto-ocr-test-helper"
+path = "tests/support/helper.rs"
+test = false
+bench = false
+doc = false
+
 [lints]
 workspace = true
