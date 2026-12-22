@@ -120,22 +120,35 @@ impl Recto {
         lines
     }
 
-    fn paragraph(text: &str, room: f32, window: &Window) -> Vec<Lettering> {
+    pub(super) fn paragraph(text: &str, room: f32, window: &Window) -> Vec<Lettering> {
+        Self::paragraph_in(text, room, Face::PLAIN, window)
+    }
+
+    pub(super) fn paragraph_in(
+        text: &str,
+        room: f32,
+        face: Face,
+        window: &Window,
+    ) -> Vec<Lettering> {
+        Self::lines_in(text, room, face, window)
+            .into_iter()
+            .map(|line| Lettering::shape(line, face, window))
+            .collect()
+    }
+
+    pub(super) fn lines_in(text: &str, room: f32, face: Face, window: &Window) -> Vec<String> {
         let mut lines: Vec<String> = Vec::new();
         for word in text.split_whitespace() {
             let longer = lines
                 .last()
                 .map(|line| format!("{line} {word}"))
-                .filter(|line| Lettering::shape(line.clone(), Face::PLAIN, window).width() <= room);
+                .filter(|line| Lettering::shape(line.clone(), face, window).width() <= room);
             match (longer, lines.last_mut()) {
                 (Some(longer), Some(last)) => *last = longer,
                 _ => lines.push(word.to_owned()),
             }
         }
         lines
-            .into_iter()
-            .map(|line| Lettering::shape(line, Face::PLAIN, window))
-            .collect()
     }
 
     pub(super) fn link_card(

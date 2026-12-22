@@ -7,10 +7,12 @@ use crate::controls::Control;
 use crate::glass::{Backdrop, denser};
 use crate::icons::{Icon, Stamp};
 use crate::lettering::{Face, Ink, Lettering};
+use crate::markup::beads::EditControl;
 use crate::motion::unit;
 use crate::session::Stage;
 use crate::theme::{faded, laid_over};
 use gpui::{AnyElement, Context, Role, SharedString, Window, fill, point, prelude::*, px};
+use recto_edit::MarkupStyle;
 use std::rc::Rc;
 
 const QUICK_HEIGHT: f32 = 42.0;
@@ -258,7 +260,7 @@ impl Recto {
         let anchor = self.quick?;
         let palette = scene.palette;
         let live = self.quick_open;
-        let width = QUICK_PADDING * 2.0 + SHADES_WIDTH + BUTTON * 2.0;
+        let width = QUICK_PADDING * 2.0 + SHADES_WIDTH + BUTTON * 4.0;
         let (scale, drift) = if self.still {
             (1.0, 0.0)
         } else {
@@ -324,16 +326,28 @@ impl Recto {
         }
         for (control, icon, label, x) in [
             (
-                Control::UnderlineSelection,
+                Control::Edit(EditControl::MarkSelection(MarkupStyle::Underline)),
                 Icon::Underline,
                 self.texts.annotate_underline(),
                 QUICK_PADDING + SHADES_WIDTH,
             ),
             (
+                Control::Edit(EditControl::MarkSelection(MarkupStyle::StrikeOut)),
+                Icon::StrikeOut,
+                self.texts.annotate_strike_out(),
+                QUICK_PADDING + SHADES_WIDTH + BUTTON,
+            ),
+            (
+                Control::Edit(EditControl::MarkSelection(MarkupStyle::Squiggly)),
+                Icon::Squiggly,
+                self.texts.annotate_squiggly(),
+                QUICK_PADDING + SHADES_WIDTH + BUTTON * 2.0,
+            ),
+            (
                 Control::CopySelection,
                 Icon::Copy,
                 self.texts.text_copy(),
-                QUICK_PADDING + SHADES_WIDTH + BUTTON,
+                QUICK_PADDING + SHADES_WIDTH + BUTTON * 3.0,
             ),
         ] {
             let what = Touchable {

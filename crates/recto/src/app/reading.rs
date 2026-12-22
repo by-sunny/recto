@@ -36,6 +36,11 @@ pub(crate) struct Finding {
 }
 
 impl Finding {
+    fn into_current(mut self) -> Option<SearchMatch> {
+        let current = self.current.filter(|index| *index < self.matches.len())?;
+        Some(self.matches.swap_remove(current))
+    }
+
     pub fn on_page(&self, page: usize) -> Range<usize> {
         let from = self.matches.partition_point(|found| found.page < page);
         let to = self.matches.partition_point(|found| found.page <= page);
@@ -44,18 +49,27 @@ impl Finding {
 
     fn receive(&mut self, update: SearchUpdate, first_page: usize) {
         self.state = update.state;
-        let split = update
-            .matches
-            .iter()
-            .position(|found| found.page < first_page)
-            .unwrap_or(update.matches.len());
-        let mut later = update.matches;
-        let earlier = later.split_off(split);
-        self.matches.extend(later);
-        let count = earlier.len();
-        let at = self.wrapped;
-        self.matches.splice(at..at, earlier);
-        self.wrapped += count;
+        let mut rest = update.matches.into_iter().peekable();
+        while let Some(first) = rest.next() {
+            let page = first.page;
+            let mut own = vec![first];
+            while let Some(next) = rest.next_if(|found| found.page == page) {
+                own.push(next);
+            }
+            self.insert(own, first_page);
+        }
+    }
+
+    fn insert(&mut self, own: Vec<SearchMatch>, first_page: usize) {
+        let Some(page) = own.first().map(|found| found.page) else {
+            return;
+        };
+        let at = self.matches.partition_point(|found| found.page < page);
+        let count = own.len();
+        self.matches.splice(at..at, own);
+        if page < first_page {
+            self.wrapped += count;
+        }
         if let Some(current) = self.current.as_mut().filter(|current| **current >= at) {
             *current += count;
         }
@@ -64,8 +78,8 @@ impl Finding {
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Drag {
-    from: Point<Pixels>,
-    at: Point<Pixels>,
+    pub from: Point<Pixels>,
+    pub at: Point<Pixels>,
     unit: SelectionUnit,
     started: bool,
     travelled: bool,
@@ -150,7 +164,7 @@ impl Reader {
 }
 
 impl Recto {
-    fn view_spot(&self, position: Point<Pixels>) -> Spot {
+    pub(super) fn view_spot(&self, position: Point<Pixels>) -> Spot {
         Spot::new(
             f64::from(position.x.as_f32() - self.chrome.side.value()),
             f64::from(position.y.as_f32()),
@@ -207,6 +221,7 @@ impl Recto {
     }
 
     pub(super) fn look_under(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        self.look_under_tool(position, cx);
         let view = self.view_spot(position);
         let Some(reader) = self.current_tab().and_then(super::Tab::reader) else {
             return;
@@ -241,6 +256,9 @@ impl Recto {
         self.close_link(cx);
         self.hide_selection_bar(cx);
         self.with_reader(|reader| reader.viewport.stop());
+        if self.press_tool(event, window, cx) {
+            return;
+        }
         let unit = match event.click_count {
             0 | 1 => SelectionUnit::Character,
             2 => SelectionUnit::Word,
@@ -269,6 +287,9 @@ impl Recto {
     }
 
     pub(super) fn drag_page(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.drag_tool(position, cx) {
+            return;
+        }
         let Some(drag) = &mut self.drag else {
             return;
         };
@@ -307,6 +328,7 @@ impl Recto {
         if let (Some(started), Some(drag)) = (started, &mut self.drag) {
             drag.started = started;
         }
+        self.follow_marking();
     }
 
     pub(super) fn scroll_while_selecting(&mut self, seconds: f32) -> bool {
@@ -337,12 +359,22 @@ impl Recto {
         false
     }
 
-    pub(super) fn release_page(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+    pub(super) fn release_page(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.release_tool(position, window, cx) {
+            return;
+        }
+        let marks = self.marks_while_dragging();
         let Some(drag) = self.drag.take() else {
+            self.desk.marking = None;
             return;
         };
         let view = self.view_spot(position);
-        if !drag.travelled {
+        if !drag.travelled && !self.pick_at(position, window, cx) {
             let target = self
                 .current_tab()
                 .and_then(super::Tab::reader)
@@ -367,11 +399,12 @@ impl Recto {
                 reader.selection.is_none()
             })
             .unwrap_or(true);
-        if !is_empty {
+        if marks {
+            self.finish_marking(cx);
+        } else if !is_empty {
+            self.desk.marking = None;
             self.offer_primary_selection(cx);
-            if self.mode != Mode::Markup {
-                self.show_selection_bar(cx);
-            }
+            self.show_selection_bar(cx);
         }
         cx.notify();
     }
@@ -501,6 +534,7 @@ impl Recto {
             return;
         };
         let first_page = reader.page();
+        let own = self.matches_in_edits(query);
         let (results, mut inbox) = unbounded();
         let search = reader.texts.search(pattern, first_page, move |update| {
             let _ = results.unbounded_send(update);
@@ -516,9 +550,10 @@ impl Recto {
             }
         });
         self.with_reader(|reader| {
+            let wrapped = own.partition_point(|found| found.page < first_page);
             reader.finding = Some(Finding {
-                matches: Vec::new(),
-                wrapped: 0,
+                matches: own,
+                wrapped,
                 current: None,
                 state: SearchState::Running,
                 _search: search,
@@ -537,6 +572,7 @@ impl Recto {
         if self.current != Some(id) {
             return;
         }
+        let is_over = update.state == SearchState::Finished;
         let shows_first = self.with_reader(|reader| {
             let finding = reader.finding.as_mut()?;
             finding.receive(update, first_page);
@@ -551,6 +587,13 @@ impl Recto {
         });
         if shows_first.flatten().is_some() {
             self.show_hit();
+        }
+        if is_over
+            && self
+                .finding()
+                .is_some_and(|finding| finding.matches.is_empty())
+        {
+            self.explain_missing_text(cx);
         }
         cx.notify();
     }
@@ -608,7 +651,12 @@ impl Recto {
     }
 
     pub(super) fn finish_search(&mut self, cx: &mut Context<Self>) {
-        self.with_reader(|reader| reader.finding = None);
+        self.with_reader(|reader| {
+            let found = reader.finding.take().and_then(Finding::into_current);
+            if let Some(found) = found.filter(|found| !found.range.is_empty()) {
+                reader.selection = Some(Selection::of_range(found.page, found.range));
+            }
+        });
         cx.notify();
     }
 

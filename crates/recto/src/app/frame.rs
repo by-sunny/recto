@@ -1,3 +1,4 @@
+use super::edit::UNSAVED_ROOM;
 use super::parts::{drawing, place, snapped};
 use super::{Recto, Shown};
 use crate::chrome::{
@@ -95,12 +96,18 @@ impl Recto {
     fn tab_labels(&self, window: &Window) -> Vec<TabLabel> {
         self.tabs
             .iter()
-            .map(|tab| TabLabel {
-                id: tab.id,
-                title: tab.title.clone(),
-                natural: (Lettering::shape(tab.title.clone(), Face::STRONG, window).width()
-                    + TAB_PADDING * 2.0)
-                    .max(SHORTEST_TAB),
+            .map(|tab| {
+                let title = Lettering::shape(tab.title.clone(), Face::STRONG, window);
+                let dot = if self.is_changed(tab.id) {
+                    UNSAVED_ROOM
+                } else {
+                    0.0
+                };
+                TabLabel {
+                    id: tab.id,
+                    title: tab.title.clone(),
+                    natural: (title.width() + TAB_PADDING * 2.0 + dot).max(SHORTEST_TAB),
+                }
             })
             .collect()
     }
@@ -188,6 +195,7 @@ impl Recto {
             }
         });
         moving |= self.settle_side(first, window);
+        moving |= self.settle_desk(beat, window, cx);
         moving
     }
 
@@ -233,6 +241,10 @@ impl Recto {
 
     fn name_window(&mut self, window: &mut Window) {
         let title = match self.current_tab() {
+            Some(tab) if self.is_changed(tab.id) => {
+                let edited = self.texts.file_edited();
+                SharedString::from(format!("{} ({edited}) · Recto", tab.title))
+            }
             Some(tab) => SharedString::from(format!("{} · Recto", tab.title)),
             None => SharedString::from("Recto"),
         };
@@ -286,12 +298,14 @@ impl Render for Recto {
         let foot = self.foot(&scene, &backdrop, window, cx);
         let menu = self.menu(&scene, &backdrop, window, cx);
         let notices = self.notices(&scene, &backdrop, window, cx);
+        let desk = self.desk_elements(&scene, &backdrop, window, cx);
         let canvas = scene.palette.canvas;
         let drop_frame = self.drop_frame(&scene);
         let whole = Rect::new(0.0, 0.0, scene.room.width, scene.room.height);
         let root = place(whole)
             .overflow_hidden()
-            .key_context(crate::actions::WINDOW);
+            .key_context(self.window_context());
+        let root = self.listen_to_edits(root, cx);
         self.listen_to_actions(root, cx)
             .on_mouse_move(
                 cx.listener(|app, event: &gpui::MouseMoveEvent, window, cx| {
@@ -315,6 +329,7 @@ impl Render for Recto {
             .children(foot)
             .children(notices)
             .children(menu)
+            .children(desk)
             .children(drop_frame)
     }
 }

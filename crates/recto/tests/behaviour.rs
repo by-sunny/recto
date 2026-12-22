@@ -439,8 +439,9 @@ fn the_menu_opens_works_by_keyboard_and_closes(cx: &mut TestAppContext) {
     stage.click(Control::More);
     stage.settle();
     assert_eq!(stage.read(|recto| recto.chrome().menu.value()), 1.0);
-    stage.keys("down");
-    stage.keys("down");
+    for _ in 0..5 {
+        stage.keys("down");
+    }
     stage.keys("enter");
     stage.settle();
     assert_eq!(stage.read(|recto| recto.chrome().menu.value()), 0.0);

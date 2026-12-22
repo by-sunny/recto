@@ -1,9 +1,11 @@
 use super::Recto;
+use super::edit::overlay::Easel;
 use super::frame::Scene;
 use super::parts::{drawing, place};
 use crate::arrangement::PIXELS_PER_POINT;
 use crate::chrome::{BAR_HEIGHT, FOOT_HEIGHT, FOOT_MARGIN, PALETTE_WIDTH, Rect};
 use crate::glass::{Backdrop, Sheet, SoftPicture, blur_of};
+use crate::markup::inks::DARK_INK;
 use crate::patches::Inks;
 use crate::session::{Picture, Reader, Tab};
 use crate::theme::{DARK, LIGHT, Palette, blend, faded};
@@ -35,19 +37,18 @@ const CURRENT_HIT: u32 = 0xffab2e;
 const TEXT_ON_CURRENT_HIT: u32 = 0x1a1a1a;
 const JOINED_WITHIN: f32 = 0.2;
 const MOST_CUT_OUT_HITS: usize = 1500;
-const DARK_INK: Rgb = Rgb::new(0xde, 0xde, 0xe0);
 
 #[derive(Clone)]
 pub(super) struct PageSheet {
-    page: usize,
-    bounds: Bounds<Pixels>,
-    pictures: Vec<(Bounds<Pixels>, Picture)>,
+    pub page: usize,
+    pub bounds: Bounds<Pixels>,
+    pub pictures: Vec<(Bounds<Pixels>, Picture)>,
     soft: Vec<SoftPicture>,
     hits: Vec<(Bounds<Pixels>, bool)>,
     selected: Vec<Bounds<Pixels>>,
     slanted: Vec<[gpui::Point<Pixels>; 4]>,
-    failure: Option<Failure>,
-    complete: bool,
+    pub failure: Option<Failure>,
+    pub complete: bool,
 }
 
 fn rgb_of(color: gpui::Rgba) -> Rgb {
@@ -150,9 +151,9 @@ impl Recto {
         }));
     }
 
-    fn glass_places(&self, scene: &Scene) -> Vec<Rect> {
+    fn glass_places(&self, scene: &Scene, window: &Window) -> Vec<Rect> {
         let room = scene.room;
-        let mut places = Vec::new();
+        let mut places = self.desk_glass(scene, window);
         if scene.away < 1.0 {
             places.push(Rect::new(0.0, 0.0, room.width, BAR_HEIGHT + 8.0));
         }
@@ -165,15 +166,15 @@ impl Recto {
             places.push(Rect::new(room.width - width, 0.0, width, room.height));
         }
         if self.menu.is_some() || self.chrome.menu.value() > 0.0 {
-            places.push(Rect::new(room.width - 240.0, 40.0, 240.0, 300.0));
+            places.push(Rect::new(room.width - 240.0, 40.0, 240.0, 420.0));
         }
         if self.quick_open
             && let Some(anchor) = self.quick
         {
             places.push(Rect::new(
-                anchor.x + anchor.width / 2.0 - 110.0,
+                anchor.x + anchor.width / 2.0 - 145.0,
                 anchor.y - 60.0,
-                220.0,
+                290.0,
                 anchor.height + 130.0,
             ));
         }
@@ -209,7 +210,7 @@ impl Recto {
             side: self.chrome.side.value(),
             scale: window.scale_factor(),
         };
-        let glass_places = self.glass_places(scene);
+        let glass_places = self.glass_places(scene, window);
         let thumbnails: Vec<_> = self.side.shown_pages().collect();
         let blur = blur_of(self.preferences.frost) * placing.scale;
         let canvas = if self.chrome.dark.target() > 0.5 {
@@ -217,6 +218,7 @@ impl Recto {
         } else {
             LIGHT.canvas
         };
+        let hides_selection = self.desk.marking.is_some();
         let Some(reader) = self.current_tab_mut().and_then(Tab::reader_mut) else {
             return Vec::new();
         };
@@ -296,7 +298,15 @@ impl Recto {
         });
         let mut sheets = Vec::new();
         for page in visible.clone() {
-            if let Some(sheet) = page_sheet(reader, page, placing, draw_scale, &behind_glass) {
+            let sheet = page_sheet(
+                reader,
+                page,
+                placing,
+                draw_scale,
+                &behind_glass,
+                hides_selection,
+            );
+            if let Some(sheet) = sheet {
                 sheets.push(sheet);
             }
         }
@@ -305,6 +315,7 @@ impl Recto {
         }
         self.prepare_text(visible, cx);
         self.fully_drawn = !sheets.is_empty() && sheets.iter().all(|sheet| sheet.complete);
+        self.follow_drawn_pages(&sheets, cx);
         sheets
     }
 
@@ -345,7 +356,13 @@ impl Recto {
                 failures.extend(self.page_failure(sheet.page, failure, area, scene, window, cx));
             }
         }
-        let spoken = self.spoken_pages(&sheets, side, window);
+        let mut spoken = self.spoken_pages(&sheets, side, window);
+        if window.is_a11y_active() {
+            for sheet in &sheets {
+                spoken.extend(self.spoken_fields(sheet.page, side, cx));
+            }
+        }
+        let written = self.written_on_pages(side, window, cx);
         let label = self
             .current_tab()
             .and_then(Tab::reader)
@@ -356,7 +373,13 @@ impl Recto {
             .unwrap_or_default();
         let app = cx.entity();
         let patches = self.patches.clone();
-        let dragging = self.drag.is_some();
+        let dragging = self.drag.is_some() || self.desk.act.is_some();
+        let easel = Easel {
+            overlays: self.overlays(&sheets),
+            palette,
+            stamps: self.desk.stamps.clone(),
+            app: app.clone(),
+        };
         let hit_paper = if self.chrome.paper.value() > 0.5 {
             (DARK.paper, faded_ink())
         } else {
@@ -370,9 +393,9 @@ impl Recto {
             .id("pages")
             .role(Role::Document)
             .aria_label(label)
-            .key_context(crate::actions::PAGES)
+            .key_context(self.pages_context())
             .track_focus(&self.focus)
-            .cursor(self.under.cursor())
+            .cursor(self.cursor_on_page())
             .on_scroll(cx.listener(|app, event: &gpui::ScrollEvent, _, cx| {
                 app.scroll_pages(event, cx);
             }))
@@ -406,6 +429,7 @@ impl Recto {
                                 window,
                             );
                         }
+                        easel.paint(area, &mut patches, window, cx);
                         patches.sweep(window, cx);
                         if focused {
                             super::parts::paint_ring(area, -3.0, 9.0, &palette, window);
@@ -415,17 +439,13 @@ impl Recto {
                         }
                     })),
             )
+            .children(written)
             .children(failures)
             .children(spoken)
             .into_any_element()
     }
 
-    fn spoken_pages(
-        &self,
-        sheets: &[PageSheet],
-        side: f32,
-        window: &Window,
-    ) -> Vec<gpui::Stateful<gpui::Div>> {
+    fn spoken_pages(&self, sheets: &[PageSheet], side: f32, window: &Window) -> Vec<AnyElement> {
         if !window.is_a11y_active() {
             return Vec::new();
         }
@@ -451,6 +471,7 @@ impl Recto {
                     .role(Role::Article)
                     .aria_label(self.texts.page_label(sheet.page + 1))
                     .aria_value(text)
+                    .into_any_element()
             })
             .collect()
     }
@@ -526,9 +547,9 @@ fn follow_drag(app: gpui::Entity<Recto>, window: &mut Window) {
             moving.update(cx, |app, cx| app.drag_page(event.position, cx));
         }
     });
-    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
         if phase.bubble() && event.button == gpui::MouseButton::Left {
-            app.update(cx, |app, cx| app.release_page(event.position, cx));
+            app.update(cx, |app, cx| app.release_page(event.position, window, cx));
         }
     });
 }
@@ -539,6 +560,7 @@ fn page_sheet(
     placing: &Placing,
     scale: f32,
     behind_glass: &[PageArea],
+    hides_selection: bool,
 ) -> Option<PageSheet> {
     let (bounds, per_point) = placing.sheet(reader, page)?;
     let frame = reader.viewport.frame();
@@ -595,6 +617,7 @@ fn page_sheet(
     let quads = reader
         .selection
         .as_ref()
+        .filter(|_| !hides_selection)
         .filter(|selection| selection.pages().contains(&page))
         .and_then(|selection| {
             let layer = reader.texts.get_if_ready(page)?;

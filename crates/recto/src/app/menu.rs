@@ -31,6 +31,9 @@ const FACE: Face = Face::PLAIN;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Entry {
     Open,
+    Save,
+    SaveAs,
+    SaveCopy,
     Rule,
     FitWidth,
     ActualSize,
@@ -39,8 +42,12 @@ pub enum Entry {
     HideControls,
 }
 
-const ENTRIES: [Entry; 8] = [
+const ENTRIES: [Entry; 12] = [
     Entry::Open,
+    Entry::Rule,
+    Entry::Save,
+    Entry::SaveAs,
+    Entry::SaveCopy,
     Entry::Rule,
     Entry::FitWidth,
     Entry::ActualSize,
@@ -103,6 +110,9 @@ impl Recto {
         }
         match entry {
             Entry::Open => self.choose_files(window, cx),
+            Entry::Save => self.save_current(window, cx),
+            Entry::SaveAs => self.save_as(window, cx),
+            Entry::SaveCopy => self.save_copy(window, cx),
             Entry::FitWidth => self.fit_width(cx),
             Entry::ActualSize => self.actual_size(cx),
             Entry::DarkPages => {
@@ -141,6 +151,15 @@ impl Recto {
         };
         match entry {
             Entry::Open => (texts.file_open().into(), self.keys("O")),
+            Entry::Save => (texts.file_save().into(), self.keys("S")),
+            Entry::SaveAs => {
+                let shift = texts.key_shift();
+                (
+                    texts.file_save_as().into(),
+                    self.keys(&format!("{shift}+S")),
+                )
+            }
+            Entry::SaveCopy => (texts.file_save_copy().into(), SharedString::default()),
             Entry::Rule => Default::default(),
             Entry::FitWidth => (texts.view_fit_width().into(), self.keys("2")),
             Entry::ActualSize => (texts.view_actual_size().into(), self.keys("1")),

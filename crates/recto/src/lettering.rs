@@ -28,6 +28,14 @@ pub fn load_fonts(cx: &App) -> Result<()> {
     text_system.add_fonts([REGULAR, MEDIUM, SEMIBOLD].map(Cow::Borrowed).to_vec())?;
     cx.background_executor()
         .spawn(async move {
+            let on_pages = PAGE_FONTS
+                .into_iter()
+                .chain([crate::signatures::HANDWRITING])
+                .map(Cow::Borrowed)
+                .collect();
+            if let Err(error) = text_system.add_fonts(on_pages) {
+                eprintln!("recto: {error}");
+            }
             let fonts = [Face::STRONG, Face::NUMBER, Face::STRONG_NUMBER, Face::PLAIN]
                 .map(|face| face.font());
             text_system.prewarm_fonts(&fonts);
@@ -194,5 +202,86 @@ fn single_line(text: SharedString) -> SharedString {
         text.replace(['\n', '\r'], " ").into()
     } else {
         text
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Script {
+    Interface,
+    Handwriting,
+    Sans,
+    Serif,
+    Monospace,
+}
+
+static PLAIN_LETTERS: LazyLock<FontFeatures> = LazyLock::new(|| {
+    FontFeatures(Arc::new(
+        ["kern", "liga", "clig", "calt"]
+            .iter()
+            .map(|name| ((*name).to_owned(), 0))
+            .collect(),
+    ))
+});
+
+static PAGE_FONTS: [&[u8]; 3] = [
+    include_bytes!("../../recto-edit/assets/fonts/LiberationSans-Regular.ttf"),
+    include_bytes!("../../recto-edit/assets/fonts/LiberationSerif-Regular.ttf"),
+    include_bytes!("../../recto-edit/assets/fonts/LiberationMono-Regular.ttf"),
+];
+
+impl Script {
+    pub fn font(self) -> Font {
+        let family = match self {
+            Self::Interface => return font(FAMILY),
+            Self::Handwriting => return font(crate::signatures::HANDWRITING_FAMILY),
+            Self::Sans => "Liberation Sans",
+            Self::Serif => "Liberation Serif",
+            Self::Monospace => "Liberation Mono",
+        };
+        Font {
+            features: PLAIN_LETTERS.clone(),
+            ..font(family)
+        }
+    }
+}
+
+impl Lettering {
+    pub fn written(
+        text: impl Into<SharedString>,
+        script: Script,
+        size: f32,
+        window: &Window,
+    ) -> Self {
+        let text = single_line(text.into());
+        let run = TextRun {
+            len: text.len(),
+            font: script.font(),
+            color: Hsla::default(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        Self {
+            line: window
+                .text_system()
+                .shape_line(text, px(size), &[run], None),
+        }
+    }
+
+    pub fn paint_on(&self, left: Pixels, baseline: Pixels, color: Hsla, window: &mut Window) {
+        for run in &self.line.runs {
+            for glyph in &*run.glyphs {
+                let origin = point(left + glyph.position.x, baseline + glyph.position.y);
+                let size = self.line.font_size;
+                let painted = if glyph.is_emoji {
+                    window.paint_emoji(origin, run.font_id, glyph.id, size)
+                } else {
+                    window.paint_glyph(origin, run.font_id, glyph.id, size, color)
+                };
+                if painted.is_err() {
+                    return;
+                }
+            }
+        }
     }
 }

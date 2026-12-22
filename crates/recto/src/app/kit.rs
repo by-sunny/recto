@@ -1,4 +1,5 @@
 use super::Recto;
+use super::edit::bar::{icon_of_line, paint_ink_dot, sample_width};
 use super::frame::Scene;
 use super::parts::{Surface, Touchable, drawing, glass, place, snapped};
 use super::top::icon_of;
@@ -9,6 +10,7 @@ use crate::chrome::{
 use crate::controls::Control;
 use crate::glass::Backdrop;
 use crate::icons::Icon;
+use crate::markup::inks::Inkwell;
 use crate::theme::{Palette, faded, laid_over};
 use gpui::{
     AnyElement, BorderStyle, Bounds, Context, Corners, Role, Toggled, Window, fill, point,
@@ -55,16 +57,24 @@ impl Recto {
         .arriving(share, live)
         .within(zone);
         let ink = self.ink_of_marks(color);
+        let icon = match tool {
+            Tool::Underline => icon_of_line(self.desk.line),
+            _ => icon_of(tool),
+        };
+        let width = (tool == Tool::Draw).then(|| {
+            let width = sample_width(self.desk.thickness);
+            1.55 + (width - 1.55) * 0.55
+        });
         self.touchable(
             what,
             move |bounds, _, window, _| {
                 crate::icons::Stamp {
-                    icon: icon_of(tool),
+                    icon,
                     flow: share,
                     scale: 0.7 + 0.3 * share,
                     opacity: share,
                     turn: 0.0,
-                    width: None,
+                    width,
                     color,
                     ink,
                 }
@@ -108,6 +118,7 @@ impl Recto {
             }
         };
         let halo_center = center(halo);
+        let inkwell = Inkwell::of_tool(self.tool);
         let dots: Vec<_> = Shade::ALL
             .into_iter()
             .map(|shade| {
@@ -122,15 +133,21 @@ impl Recto {
                     rect: Rect::new(at.x.as_f32() - dx, at.y.as_f32() - dy, dx * 2.0, dy * 2.0),
                     radius: step / 2.0,
                     glow: false,
-                    ..Touchable::round(Control::Shade(shade), self.name_of_shade(shade), 0.0, 0.0)
+                    ..Touchable::round(
+                        Control::Shade(shade),
+                        self.name_of_ink(inkwell, shade),
+                        0.0,
+                        0.0,
+                    )
                 }
                 .arriving(share, live)
                 .within(zone);
                 let picked = self.shade == shade;
+                let color = self.color_of_palette_dot(shade, &palette);
                 self.touchable(
                     what,
                     move |bounds, _, window, _| {
-                        paint_dot(bounds.center(), scale, share, shade, &palette, window);
+                        paint_ink_dot(bounds.center(), scale, share, color, &palette, window);
                     },
                     window,
                     cx,
@@ -217,16 +234,11 @@ impl Recto {
         y += SHADES_HEIGHT + PALETTE_GAP;
         let share = self.chrome.kit.share_of(Tool::ALL.len() + 1);
         let undo = Touchable::round(Control::Undo, self.texts.edit_undo(), x, y)
+            .hinted(self.keys("Z"))
             .arriving(share, live)
             .within(Zone::Palette);
-        pieces.push(self.icon_button(
-            undo,
-            Icon::Undo,
-            share,
-            laid_over(palette.ink, palette.tint),
-            window,
-            cx,
-        ));
+        let (flow, ink) = self.look_of_undo(share, &palette);
+        pieces.push(self.icon_button(undo, Icon::Undo, flow, ink, window, cx));
 
         let radius = PALETTE_RADIUS
             .min(bounds.width / 2.0)

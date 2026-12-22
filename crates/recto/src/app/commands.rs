@@ -24,7 +24,7 @@ impl Recto {
             .on_action(cx.listener(|app, _: &ReopenTab, window, cx| app.reopen(window, cx)))
             .on_action(cx.listener(|app, _: &NextTab, window, cx| app.step_tab(1, window, cx)))
             .on_action(cx.listener(|app, _: &PreviousTab, window, cx| app.step_tab(-1, window, cx)))
-            .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))
+            .on_action(cx.listener(|app, _: &Quit, window, cx| app.quit(window, cx)))
             .on_action(cx.listener(|app, _: &Find, window, cx| app.start_search(window, cx)))
             .on_action(cx.listener(|app, _: &FindNext, window, cx| app.step_hit(1, window, cx)))
             .on_action(
@@ -59,11 +59,17 @@ impl Recto {
             .on_action(cx.listener(|app, _: &SelectAllText, _, cx| app.select_all_text(cx)))
             .on_action(cx.listener(|app, _: &Escape, window, cx| app.escape(window, cx)))
             .on_action(cx.listener(|app, _: &FocusNext, window, cx| {
+                if app.enter_form(true, window, cx) {
+                    return;
+                }
                 app.shows_page_focus = true;
                 app.stir(cx);
                 window.focus_next(cx);
             }))
             .on_action(cx.listener(|app, _: &FocusPrevious, window, cx| {
+                if app.enter_form(false, window, cx) {
+                    return;
+                }
                 app.shows_page_focus = true;
                 app.stir(cx);
                 window.focus_prev(cx);
@@ -89,16 +95,15 @@ impl Recto {
             Control::ZoomOut => self.zoom_by(1.0 / ZOOM_STEP, cx),
             Control::ZoomIn => self.zoom_by(ZOOM_STEP, cx),
             Control::Tool(tool) => {
-                self.tool = tool;
-                cx.notify();
+                self.pick_tool(tool, window, cx);
             }
             Control::Shade(shade) => {
-                self.shade = shade;
-                cx.notify();
+                self.pick_shade(shade, window, cx);
             }
-            Control::Undo => self.undo(cx),
+            Control::Undo => self.step_back(window, cx),
             Control::Entry(index) => self.choose_entry(index, window, cx),
-            Control::MarkWith(_) | Control::UnderlineSelection => self.mark_selection(cx),
+            Control::MarkWith(shade) => self.highlight_selection(shade, cx),
+            Control::Edit(control) => self.press_edit(control, window, cx),
             Control::CopySelection => self.copy_selection(cx),
             Control::ShowPages => self.show_side(super::SideView::Pages, cx),
             Control::ShowContents => self.show_side(super::SideView::Contents, cx),
@@ -125,6 +130,9 @@ impl Recto {
         }
         let before = self.mode;
         self.mode = mode;
+        self.drop_marking();
+        self.finish_writing(window, cx);
+        self.let_go(cx);
         self.close_menu(cx);
         self.hide_selection_bar(cx);
         if before == Mode::Search {
@@ -180,7 +188,7 @@ impl Recto {
         if self.menu.is_some() {
             self.close_menu(cx);
             self.focus.focus(window, cx);
-        } else if self.close_link(cx) {
+        } else if self.close_link(cx) || self.leave_edit(window, cx) {
             self.focus.focus(window, cx);
         } else if self.controls_hidden {
             self.hide_controls(false, cx);
@@ -278,14 +286,6 @@ impl Recto {
     pub(super) fn retry_page(&mut self, page: usize, cx: &mut Context<Self>) {
         self.with_reader(|reader| reader.renderer.retry(page));
         cx.notify();
-    }
-
-    fn undo(&mut self, cx: &mut Context<Self>) {
-        cx.notify();
-    }
-
-    fn mark_selection(&mut self, cx: &mut Context<Self>) {
-        self.hide_selection_bar(cx);
     }
 
     pub(super) fn edit_page_number(&mut self, window: &mut Window, cx: &mut Context<Self>) {

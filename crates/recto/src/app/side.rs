@@ -6,9 +6,10 @@ use crate::contents::{Contents, ROW_HEIGHT, item_at};
 use crate::controls::Control;
 use crate::icons::{Icon, Stamp};
 use crate::lettering::{Face, Ink, Lettering};
+use crate::markup::beads::EditControl;
 use crate::motion::{Beat, Spring, mix, unit};
 use crate::scroller::Scroller;
-use crate::theme::{Palette, blend, faded};
+use crate::theme::{Palette, blend, faded, laid_over};
 use gpui::{
     AnyElement, BorderStyle, Bounds, BoxShadow, Context, Corners, Pixels, Role, ScrollDelta,
     SharedString, Window, fill, point, prelude::*, px, quad, size, transparent_black,
@@ -44,6 +45,7 @@ pub enum SideView {
     #[default]
     Pages,
     Contents,
+    Annotations,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -97,6 +99,7 @@ impl Marker {
 
 pub(super) struct Side {
     pub view: SideView,
+    tabs: Vec<SideView>,
     switch: Spring,
     thumbs: Vec<Thumb>,
     pages: Scroller,
@@ -112,6 +115,7 @@ impl Default for Side {
     fn default() -> Self {
         Self {
             view: SideView::Pages,
+            tabs: vec![SideView::Pages],
             switch: Spring::share(0.0, 0.36),
             thumbs: Vec::new(),
             pages: Scroller::default(),
@@ -168,8 +172,12 @@ impl Side {
         !self.contents.rows().is_empty()
     }
 
+    fn has_header(&self) -> bool {
+        self.tabs.len() > 1
+    }
+
     fn header(&self) -> f32 {
-        if self.has_contents() {
+        if self.has_header() {
             self.switch_top + HEADER_REST
         } else {
             0.0
@@ -177,7 +185,7 @@ impl Side {
     }
 
     fn pages_padding(&self) -> f32 {
-        if self.has_contents() {
+        if self.has_header() {
             self.header() + 14.0
         } else {
             TOP_PADDING
@@ -258,17 +266,28 @@ impl Recto {
         self.side.contents = Contents::of(&reader.contents);
         self.side.ring = Marker::default();
         self.side.slab = Marker::default();
-        if !self.side.has_contents() {
+        if !self.side.has_contents() && self.side.view == SideView::Contents {
             self.side.view = SideView::Pages;
         }
     }
 
     pub(super) fn settle_side(&mut self, first: bool, window: &Window) -> bool {
-        let share = if self.side.view == SideView::Pages {
-            0.0
-        } else {
-            1.0
-        };
+        let has_annotations = self.has_annotations();
+        let (view, has_contents) = (self.side.view, self.side.has_contents());
+        self.side.tabs = [SideView::Pages, SideView::Contents, SideView::Annotations]
+            .into_iter()
+            .filter(|tab| match tab {
+                SideView::Pages => true,
+                SideView::Contents => has_contents,
+                SideView::Annotations => has_annotations || view == SideView::Annotations,
+            })
+            .collect();
+        let share = self
+            .side
+            .tabs
+            .iter()
+            .position(|tab| *tab == view)
+            .unwrap_or_default() as f32;
         if first {
             self.side.switch.jump(share);
         } else {
@@ -286,6 +305,7 @@ impl Recto {
         self.side
             .sections
             .measure(f64::from(sections_height), f64::from(height));
+        self.settle_list(self.side.sections_padding(), height);
         let page = self
             .current_tab()
             .and_then(super::Tab::reader)
@@ -314,6 +334,7 @@ impl Recto {
     pub(super) fn advance_side(&mut self, beat: Beat, now: std::time::Instant) -> bool {
         let mut moving = self.side.pages.advance(beat, now);
         moving |= self.side.sections.advance(beat, now);
+        moving |= self.desk.list.scroller.advance(beat, now);
         let items = self
             .tabs
             .iter()
@@ -353,6 +374,7 @@ impl Recto {
         let scroller = match self.side.view {
             SideView::Pages => &mut self.side.pages,
             SideView::Contents => &mut self.side.sections,
+            SideView::Annotations => &mut self.desk.list.scroller,
         };
         match delta {
             ScrollDelta::Pixels(distance) => scroller.drag_by(-f64::from(distance.y.as_f32()), now),
@@ -381,15 +403,27 @@ impl Recto {
         );
         let switch = self.side.switch.value();
         let mut views = Vec::new();
-        if switch < 0.99 {
-            views.push(self.thumbnails(bounds, switch, palette, window, cx));
-        }
-        if switch > 0.01 {
-            views.push(self.sections(bounds, 1.0 - switch, palette, window, cx));
+        for (index, tab) in self.side.tabs.clone().into_iter().enumerate() {
+            let away = index as f32 - switch;
+            if away.abs() > 0.99 {
+                continue;
+            }
+            views.push(match tab {
+                SideView::Pages => self.thumbnails(bounds, -away, palette, window, cx),
+                SideView::Contents => self.sections(bounds, away, palette, window, cx),
+                SideView::Annotations => self.annotation_list(
+                    bounds,
+                    away * SIDE_WIDTH,
+                    self.side.sections_padding(),
+                    palette,
+                    window,
+                    cx,
+                ),
+            });
         }
         let header = self
             .side
-            .has_contents()
+            .has_header()
             .then(|| self.side_switch(palette, window, cx));
         Some(
             place(bounds)
@@ -426,52 +460,64 @@ impl Recto {
         let scrolled = match self.side.view {
             SideView::Pages => self.side.pages.position(),
             SideView::Contents => self.side.sections.position(),
+            SideView::Annotations => self.desk.list.scroller.position(),
         };
         let line = unit(scrolled as f32 / 12.0);
-        let half = SWITCH_WIDTH / 2.0;
+        let tabs = self.side.tabs.clone();
+        let half = SWITCH_WIDTH / tabs.len().max(1) as f32;
         let (switch_top, header) = (self.side.switch_top, self.side.header());
         let texts = self.texts;
-        let mut half_button = |control, label: &'static str, x: f32, chosen: f32| {
-            let face = if chosen > 0.5 {
-                Face::STRONG
-            } else {
-                Face::PLAIN
+        let mut buttons = Vec::new();
+        for (index, tab) in tabs.into_iter().enumerate() {
+            let chosen = unit(1.0 - (share - index as f32).abs());
+            let (control, label, icon) = match tab {
+                SideView::Pages => (Control::ShowPages, texts.sidebar_pages(), Icon::Pages),
+                SideView::Contents => (
+                    Control::ShowContents,
+                    texts.sidebar_contents(),
+                    Icon::Contents,
+                ),
+                SideView::Annotations => (
+                    Control::Edit(EditControl::ShowAnnotations),
+                    texts.sidebar_annotations(),
+                    Icon::Highlighter,
+                ),
             };
-            let text = Lettering::shape(label, face, window);
-            let color = blend(palette.second, palette.ink, chosen);
+            let color = blend(
+                laid_over(palette.second, palette.side),
+                laid_over(palette.ink, palette.side),
+                chosen,
+            );
             let what = Touchable {
                 role: Role::Tab,
-                rect: Rect::new(x, switch_top, half, TAB_HEIGHT),
+                rect: Rect::new(
+                    SWITCH_MARGIN + half * index as f32,
+                    switch_top,
+                    half,
+                    TAB_HEIGHT,
+                ),
                 radius: 9.0,
                 glow: false,
-                tip: false,
                 contained: true,
                 zone: Zone::Side,
                 ..Touchable::round(control, label, 0.0, 0.0)
             };
-            self.touchable(
-                what,
-                move |bounds, _, window, _| {
-                    let left = bounds.center().x - px(text.width() / 2.0);
-                    text.paint(left, bounds.center().y, Ink::new(color), window);
-                },
-                window,
-                cx,
-            )
-            .aria_selected(chosen > 0.5)
-        };
-        let pages = half_button(
-            Control::ShowPages,
-            texts.sidebar_pages(),
-            SWITCH_MARGIN,
-            1.0 - share,
-        );
-        let contents = half_button(
-            Control::ShowContents,
-            texts.sidebar_contents(),
-            SWITCH_MARGIN + half,
-            share,
-        );
+            let element = self
+                .touchable(
+                    what,
+                    move |bounds, _, window, _| {
+                        Stamp {
+                            scale: 0.9,
+                            ..Stamp::new(icon, color)
+                        }
+                        .paint(bounds.center(), window);
+                    },
+                    window,
+                    cx,
+                )
+                .aria_selected(chosen > 0.5);
+            buttons.push(element);
+        }
         place(Rect::new(0.0, 0.0, SIDE_WIDTH, header))
             .occlude()
             .child(drawing(move |bounds, window, _| {
@@ -488,8 +534,7 @@ impl Recto {
                 };
                 window.paint_quad(fill(slab, faded(palette.press, 0.8)).corner_radii(px(9.0)));
             }))
-            .child(pages)
-            .child(contents)
+            .children(buttons)
             .into_any_element()
     }
 

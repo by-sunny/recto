@@ -1,4 +1,5 @@
 mod commands;
+mod edit;
 mod files;
 mod foot;
 mod frame;
@@ -34,6 +35,11 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+pub(crate) use edit::display::Facts;
+pub use edit::keys as edit_actions;
+pub(crate) use edit::messages::Hints;
+pub(crate) use edit::recovering::Sheltered;
+pub(crate) use edit::saving::Saves;
 pub(crate) use reading::Finding;
 pub use side::SideView;
 
@@ -101,6 +107,7 @@ pub struct Recto {
     pinched: f64,
     fully_drawn: bool,
     window_title: SharedString,
+    desk: edit::Desk,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -135,6 +142,7 @@ impl Recto {
             cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
         ];
         focus.focus(window, cx);
+        edit::guard_window(window, cx);
         Self {
             texts,
             preferences: Preferences::default(),
@@ -180,6 +188,7 @@ impl Recto {
             pinched: 1.0,
             fully_drawn: false,
             window_title: SharedString::default(),
+            desk: edit::Desk::default(),
             focus,
             _subscriptions: subscriptions,
         }
@@ -321,5 +330,7 @@ pub fn prepare(cx: &mut App) -> gpui::Result<()> {
     Look::install(cx);
     actions::bind_keys(cx);
     crate::field::bind_keys(cx);
+    crate::writer::bind_keys(cx);
+    edit::keys::bind_keys(cx);
     Ok(())
 }

@@ -1,4 +1,5 @@
 use crate::chrome::{Shade, TabId, Tool};
+use crate::markup::beads::EditControl;
 use crate::motion::{Beat, Spring, advance_all};
 use gpui::{App, FocusHandle, Window};
 use std::collections::HashMap;
@@ -24,7 +25,6 @@ pub enum Control {
     Undo,
     Entry(usize),
     MarkWith(Shade),
-    UnderlineSelection,
     CopySelection,
     ShowPages,
     ShowContents,
@@ -36,6 +36,7 @@ pub enum Control {
     Retry(usize),
     OpenLink,
     CopyLink,
+    Edit(EditControl),
 }
 
 #[derive(Default)]

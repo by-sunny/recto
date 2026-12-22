@@ -2,7 +2,7 @@ use super::Recto;
 use crate::chrome::{Mode, TabId};
 use crate::controls::Control;
 use crate::field::{Field, FieldEvent};
-use crate::session::{Opened, Reader, Refusal, Stage, Tab, open_file, title_of};
+use crate::session::{Opened, Reader, Refusal, Stage, Tab, open_file, open_rescued, title_of};
 use futures_channel::mpsc::UnboundedReceiver;
 use futures_util::StreamExt;
 use gpui::{Context, Entity, Focusable, PathPromptOptions, Window};
@@ -37,10 +37,15 @@ impl Recto {
         cx: &mut Context<Self>,
     ) {
         let id = self.add_tab(path, window, cx);
-        self.receive(id, result, window, cx);
+        self.receive(id, 0, result, window, cx);
     }
 
-    fn add_tab(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) -> TabId {
+    pub(super) fn add_tab(
+        &mut self,
+        path: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> TabId {
         self.next_tab += 1;
         let id = TabId(self.next_tab);
         let after = self
@@ -54,13 +59,15 @@ impl Recto {
                 path: path.to_owned(),
                 title: title_of(path),
                 stage: Stage::Opening,
+                rescued: None,
+                loads: 0,
             },
         );
         self.activate(id, window, cx);
         id
     }
 
-    fn load(
+    pub(super) fn load(
         &mut self,
         id: TabId,
         path: PathBuf,
@@ -68,13 +75,21 @@ impl Recto {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let opening = cx
-            .background_executor()
-            .spawn(async move { open_file(&path, password.as_deref()) });
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) else {
+            return;
+        };
+        tab.loads += 1;
+        let (load, rescued) = (tab.loads, tab.rescued.clone());
+        let opening = cx.background_executor().spawn(async move {
+            match rescued {
+                Some(rescued) => open_rescued(&rescued, password.as_deref()),
+                None => open_file(&path, password.as_deref()),
+            }
+        });
         cx.spawn_in(window, async move |app, cx| {
             let result = opening.await;
             let _ = app.update_in(cx, |app, window, cx| {
-                app.receive(id, result, window, cx);
+                app.receive(id, load, result, window, cx);
             });
         })
         .detach();
@@ -83,24 +98,30 @@ impl Recto {
     fn receive(
         &mut self,
         id: TabId,
+        load: u64,
         result: Result<Opened, Refusal>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let frame = self.page_frame(window);
         let is_current = self.current == Some(id);
-        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) else {
+        let Some(tab) = self
+            .tabs
+            .iter_mut()
+            .find(|tab| tab.id == id && tab.loads == load)
+        else {
             return;
         };
         match result {
             Ok(opened) => {
-                let (reader, updates) = Reader::start(opened, frame);
+                let (reader, updates) = Reader::start(opened, &tab.path, frame);
                 self.listen(id, updates, cx);
                 self.apply_page_colors(&reader);
                 self.read_contents(id, &reader, cx);
                 if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
                     tab.stage = Stage::Open(Box::new(reader));
                 }
+                self.welcome_reader(id, window, cx);
                 if is_current {
                     self.password_field
                         .update(cx, |field, cx| field.set_text("", cx));
@@ -168,6 +189,7 @@ impl Recto {
             self.set_mode(Mode::Read, window, cx);
         }
         self.drag = None;
+        self.leave_document(window, cx);
         self.close_menu(cx);
         self.close_link(cx);
         self.clear_selection(cx);
@@ -201,6 +223,9 @@ impl Recto {
     }
 
     pub(super) fn close(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.may_close_tab(id, window, cx) {
+            return;
+        }
         let Some(position) = self.position_of(id) else {
             return;
         };
