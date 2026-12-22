@@ -195,6 +195,7 @@ impl Recto {
         self.drop_marking();
         self.finish_writing(window, cx);
         self.let_go(cx);
+        self.desk.form.has_refused = false;
         self.close_menu(cx);
         self.hide_selection_bar(cx);
         if before == Mode::Search {

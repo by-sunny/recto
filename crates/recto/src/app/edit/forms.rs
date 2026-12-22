@@ -90,6 +90,7 @@ pub(crate) struct Choices {
 pub(crate) struct FormDesk {
     pub active: Option<(FieldId, usize)>,
     pub hovered: Option<(FieldId, usize)>,
+    pub has_refused: bool,
     pub choices: Option<Choices>,
     pub drying: Vec<Drying>,
     ring_page: usize,
@@ -104,6 +105,7 @@ impl Default for FormDesk {
         Self {
             active: None,
             hovered: None,
+            has_refused: false,
             choices: None,
             drying: Vec::new(),
             ring_page: 0,
@@ -119,6 +121,7 @@ impl FormDesk {
     pub fn forget(&mut self) {
         self.active = None;
         self.hovered = None;
+        self.has_refused = false;
         self.choices = None;
         self.drying.clear();
         self.ring_share.jump(0.0);
@@ -229,10 +232,12 @@ impl Recto {
                 FieldKind::Signature { .. } => self.texts.form_signature_unsupported(),
                 _ => self.texts.form_locked(),
             };
+            self.desk.form.has_refused = true;
             self.say(text, cx);
             return;
         }
         if !self.may_edit(cx) {
+            self.desk.form.has_refused = true;
             return;
         }
         self.hint_before_editing(recto_edit::ChangeKind::FormFields, cx);
@@ -500,6 +505,7 @@ impl Recto {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.desk.form.has_refused = false;
         let was_active = self.desk.form.active.take().is_some();
         if was_active {
             self.close_choices(cx);
