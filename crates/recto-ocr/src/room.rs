@@ -109,6 +109,7 @@ struct Case {
     is_in_front: AtomicBool,
     searches_heard: AtomicU64,
     searches_followed: AtomicU64,
+    times_forgotten: u64,
     visible: AtomicU64,
     counts: AtomicU64,
     state: AtomicU64,
@@ -150,6 +151,7 @@ impl ReadingRoom {
             is_in_front: AtomicBool::new(true),
             searches_heard: AtomicU64::new(0),
             searches_followed: AtomicU64::new(0),
+            times_forgotten: shared.store.as_ref().map_or(0, Store::times_forgotten),
             visible: AtomicU64::new(pack(0, 1)),
             counts: AtomicU64::new(0),
             state: AtomicU64::new(ReadingState::Checking as u64),
@@ -180,6 +182,9 @@ impl ReadingRoom {
 
     pub fn forget_everything(&self, when_done: impl FnOnce(io::Result<()>) + Send + 'static) {
         let shared = Arc::clone(&self.owner.shared);
+        if let Some(store) = &shared.store {
+            store.forget_open_documents();
+        }
         let clear = move || {
             let store = shared.store.as_ref();
             when_done(store.map_or(Ok(()), Store::clear));
@@ -726,7 +731,8 @@ impl Worker {
                     *file.pictures.entry(*picture).or_default() += 1;
                 }
                 if let (Some(store), Some(identity)) = (store, file.known.get(&page)) {
-                    let _ = store.save(identity, &lines);
+                    let since = file.case.times_forgotten;
+                    let _ = store.save_unless_forgotten_since(since, identity, &lines);
                 }
                 if !file.case.is_closed() {
                     layers.add_recognized(page, &lines);
