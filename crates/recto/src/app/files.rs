@@ -2,7 +2,8 @@ use super::Recto;
 use crate::chrome::{Mode, TabId};
 use crate::controls::Control;
 use crate::field::{Field, FieldEvent};
-use crate::session::{Opened, Reader, Refusal, Stage, Tab, open_file, title_of};
+use crate::memory::Memory;
+use crate::session::{Opened, Reader, Refusal, Stage, Tab, Trouble, open_file, title_of};
 use futures_channel::mpsc::UnboundedReceiver;
 use futures_util::StreamExt;
 use gpui::{Context, Entity, Focusable, PathPromptOptions, Window};
@@ -36,7 +37,21 @@ impl Recto {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let id = self.add_tab(path, window, cx);
+        let known = self
+            .tabs
+            .iter_mut()
+            .find(|tab| tab.path == path)
+            .map(|tab| {
+                tab.is_asleep = false;
+                tab.id
+            });
+        let id = match known {
+            Some(id) => {
+                self.activate(id, window, cx);
+                id
+            }
+            None => self.add_tab(path, window, cx),
+        };
         self.receive(id, result, window, cx);
     }
 
@@ -56,13 +71,14 @@ impl Recto {
                 stage: Stage::Opening,
                 is_protected: false,
                 leaves_trace: true,
+                is_asleep: false,
             },
         );
         self.activate(id, window, cx);
         id
     }
 
-    fn load(
+    pub(super) fn load(
         &mut self,
         id: TabId,
         path: PathBuf,
@@ -96,7 +112,8 @@ impl Recto {
         };
         match result {
             Ok(opened) => {
-                let (reader, updates) = Reader::start(opened, frame, None, &self.preferences);
+                let reading = self.remember_opening(id, opened.is_protected(), cx);
+                let (reader, updates) = Reader::start(opened, frame, reading, &self.preferences);
                 self.listen(id, updates, cx);
                 self.apply_page_colors(&reader);
                 self.read_contents(id, &reader, cx);
@@ -120,7 +137,12 @@ impl Recto {
                     self.password_field.focus_handle(cx).focus(window, cx);
                 }
             }
-            Err(Refusal::Failed(trouble)) => tab.stage = Stage::Failed(trouble),
+            Err(Refusal::Failed(trouble)) => {
+                if trouble == Trouble::Missing {
+                    Memory::forget(&tab.path, cx);
+                }
+                tab.stage = Stage::Failed(trouble);
+            }
         }
         cx.notify();
     }
@@ -166,6 +188,7 @@ impl Recto {
         if self.current == Some(id) {
             return;
         }
+        self.note_reading(cx);
         if self.mode == Mode::Search {
             self.set_mode(Mode::Read, window, cx);
         }
@@ -192,6 +215,8 @@ impl Recto {
             self.focus.focus(window, cx);
         }
         self.stir(cx);
+        self.wake(id, window, cx);
+        self.note_session(cx);
         cx.notify();
     }
 
@@ -207,6 +232,7 @@ impl Recto {
             return;
         };
         if self.current == Some(id) {
+            self.note_reading(cx);
             if self.mode != Mode::Read {
                 self.set_mode(Mode::Read, window, cx);
             }
@@ -232,6 +258,7 @@ impl Recto {
             }
         }
         let tab = self.tabs.remove(position);
+        self.note_session(cx);
         self.controls
             .forget(|control| control == Control::Tab(id) || control == Control::CloseTab(id));
         self.closed.push(tab.path);

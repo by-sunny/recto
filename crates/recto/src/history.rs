@@ -46,11 +46,28 @@ pub enum Change {
     Session(Session),
 }
 
-fn rounded(value: f64) -> Value {
-    json!((value * 100_000.0).round() / 100_000.0)
+fn rounded(value: f64) -> f64 {
+    (value * 100_000.0).round() / 100_000.0
 }
 
 impl Reading {
+    pub fn rounded(self) -> Self {
+        let place = self.place;
+        Self {
+            place: ReadingPlace {
+                down: rounded(place.down),
+                across: rounded(place.across),
+                zoom: if place.fit == Fit::Free {
+                    rounded(place.zoom)
+                } else {
+                    1.0
+                },
+                ..place
+            },
+            ..self
+        }
+    }
+
     fn read(entry: &Map<String, Value>) -> Option<Self> {
         let number = |key: &str| entry.get(key).and_then(Value::as_f64);
         let (fit, zoom) = match entry.get("zoom") {
@@ -86,12 +103,12 @@ impl Reading {
             Fit::Automatic => json!("automatic"),
             Fit::Width => json!("width"),
             Fit::Page => json!("page"),
-            Fit::Free => rounded(place.zoom),
+            Fit::Free => json!(rounded(place.zoom)),
         };
         for (key, value) in [
             ("page", json!(place.page + 1)),
-            ("down", rounded(place.down)),
-            ("across", rounded(place.across)),
+            ("down", json!(rounded(place.down))),
+            ("across", json!(rounded(place.across))),
             ("zoom", zoom),
             ("layout", json!(self.layout.tag())),
             ("turned", json!(self.turns.quarters() * 90)),

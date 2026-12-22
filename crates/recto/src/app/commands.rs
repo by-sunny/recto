@@ -2,16 +2,17 @@ use super::Page;
 use super::Recto;
 use crate::actions::{
     ActualSize, CloseTab, CopySelection, Escape, Find, FindNext, FindPrevious, FirstPage, FitPage,
-    FitWidth, FocusNext, FocusPrevious, GoToPage, LastPage, NextPage, NextTab, OpenFile, Present,
-    PreviousPage, PreviousTab, Quit, ReopenTab, ScreenDown, ScreenUp, ScrollDown, ScrollLeft,
-    ScrollRight, ScrollUp, SelectAllText, ShowContinuous, ShowInfo, ShowSettings, ShowShortcuts,
-    ShowSinglePage, ShowTwoPages, ShowTwoPagesWithCover, ToggleControls, ToggleFullScreen,
-    ToggleMarkup, ToggleSidebar, TurnLeft, TurnRight, ZoomIn, ZoomOut,
+    FitWidth, FocusNext, FocusPrevious, GoToPage, LastPage, NewWindow, NextPage, NextTab, OpenFile,
+    Present, PreviousPage, PreviousTab, Quit, ReopenTab, ScreenDown, ScreenUp, ScrollDown,
+    ScrollLeft, ScrollRight, ScrollUp, SelectAllText, ShowContinuous, ShowInfo, ShowSettings,
+    ShowShortcuts, ShowSinglePage, ShowTwoPages, ShowTwoPagesWithCover, ToggleControls,
+    ToggleFullScreen, ToggleMarkup, ToggleSidebar, TurnLeft, TurnRight, ZoomIn, ZoomOut,
 };
 use crate::arrangement::PageLayout;
 use crate::chrome::Mode;
 use crate::controls::Control;
 use crate::field::{Field, FieldEvent};
+use crate::memory::Memory;
 use crate::session::Reader;
 use crate::viewport::{Fit, Spot, ZOOM_STEP};
 use gpui::{Context, Div, Entity, Focusable, Window, prelude::*};
@@ -56,6 +57,9 @@ impl Recto {
             .on_action(
                 cx.listener(|app, _: &TurnRight, window, cx| app.turn_view(true, window, cx)),
             )
+            .on_action(cx.listener(|_, _: &NewWindow, _, cx| {
+                cx.defer(|cx| crate::launch::open_new_window(Vec::new(), cx));
+            }))
             .on_action(cx.listener(|app, _: &Present, window, cx| app.present(window, cx)))
             .on_action(cx.listener(|app, _: &ShowSettings, window, cx| {
                 app.toggle_panel(Page::Settings, window, cx);
@@ -142,6 +146,17 @@ impl Recto {
             Control::Section(row) => self.follow_section(row, cx),
             Control::Unfold(row) => self.unfold_section(row, cx),
             Control::ChooseFile => self.choose_files(window, cx),
+            Control::RecentDocument(index) => {
+                if let Some(path) = self.recent_path(index, cx) {
+                    self.open(path, window, cx);
+                }
+            }
+            Control::ForgetRecent(index) => {
+                if let Some(path) = self.recent_path(index, cx) {
+                    Memory::forget(&path, cx);
+                }
+            }
+            Control::ClearRecent => self.clear_history(cx),
             Control::Unlock => self.unlock(window, cx),
             Control::Retry(page) => self.retry_page(page, cx),
             Control::OpenLink => {

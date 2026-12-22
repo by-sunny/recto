@@ -140,10 +140,10 @@ impl Recto {
         if scene.away >= 0.995 {
             return Vec::new();
         }
-        vec![
-            self.left_group(scene, backdrop, window, cx),
-            self.right_group(scene, backdrop, window, cx),
-        ]
+        let left = (self.chrome.empty.value() < 0.995)
+            .then(|| self.left_group(scene, backdrop, window, cx));
+        let right = self.right_group(scene, backdrop, window, cx);
+        left.into_iter().chain([right]).collect()
     }
 
     fn left_group(
@@ -188,7 +188,7 @@ impl Recto {
         let sidebar = self.icon_button(sidebar, Icon::Sidebar, open, ink, window, cx);
         let tabs_left = padding + BUTTON + mix(4.0, 8.0, scene.narrow);
         let tabs = self.tabs(tabs_left, middle, scene, window, cx);
-        let lift = scene.away * AWAY_UP;
+        let lift = scene.away.max(self.chrome.empty.value()) * AWAY_UP;
         place(Rect {
             y: whole.y + lift,
             ..whole

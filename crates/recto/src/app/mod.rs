@@ -9,8 +9,10 @@ mod pages;
 mod panel;
 mod parts;
 mod reading;
+mod recollection;
 mod shortcuts;
 mod side;
+mod start;
 mod top;
 mod viewing;
 
@@ -28,8 +30,8 @@ use crate::patches::Patches;
 use crate::preferences::Preferences;
 use crate::session::{Picture, Stage, Tab};
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, Pixels, SharedString, Size, Subscription, Task,
-    Window, prelude::*,
+    App, Context, Entity, EntityId, FocusHandle, Focusable, Pixels, SharedString, Size,
+    Subscription, Task, Window, prelude::*,
 };
 use recto_i18n::Texts;
 use recto_render::Update;
@@ -62,6 +64,7 @@ struct Shown {
 }
 
 pub struct Recto {
+    id: EntityId,
     texts: Texts,
     preferences: Preferences,
     tabs: Vec<Tab>,
@@ -140,9 +143,12 @@ impl Recto {
             cx.observe_global_in::<Keeper>(window, Self::follow_preferences),
             cx.observe_global_in::<Memory>(window, |_, _, cx| cx.notify()),
             cx.observe_window_activation(window, Self::window_activated),
+            cx.on_app_quit(Self::quitting),
+            cx.on_release(Self::released),
         ];
         focus.focus(window, cx);
         let app = Self {
+            id: cx.entity_id(),
             texts,
             preferences,
             tabs: Vec::new(),
@@ -356,6 +362,7 @@ impl Recto {
             let _ = app.update(cx, |app, cx| {
                 app.rest = None;
                 app.resting = true;
+                app.note_reading(cx);
                 cx.notify();
             });
         }));

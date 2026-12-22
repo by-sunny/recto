@@ -528,7 +528,7 @@ impl Recto {
         cx.notify();
     }
 
-    fn clear_history(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn clear_history(&mut self, cx: &mut Context<Self>) {
         for tab in &mut self.tabs {
             tab.leaves_trace = false;
         }

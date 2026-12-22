@@ -72,10 +72,6 @@ impl Drifts {
         !self.moves.is_empty()
     }
 
-    pub fn stop(&mut self) {
-        self.moves.clear();
-    }
-
     pub fn advance(&mut self, beat: Beat) -> bool {
         let moving = self.is_moving();
         self.moves.retain(|_, drift| {

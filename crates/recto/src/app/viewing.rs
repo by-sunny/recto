@@ -1,4 +1,4 @@
-use super::{Recto, Tab};
+use super::Recto;
 use crate::arrangement::PageLayout;
 use crate::viewport::Fit;
 use crate::whirl::Whirl;
@@ -68,16 +68,6 @@ impl Recto {
         if self.still {
             self.chrome.arrival.jump(0.0);
             self.chrome.arrival.aim(1.0);
-        }
-    }
-
-    pub(super) fn note_reading(&mut self, cx: &mut Context<Self>) {
-        let noted = self
-            .current_tab()
-            .filter(|tab| tab.leaves_trace)
-            .and_then(|tab: &Tab| Some((tab.path.clone(), tab.reader()?.reading())));
-        if let Some((path, reading)) = noted {
-            crate::memory::Memory::read(&path, reading, cx);
         }
     }
 }

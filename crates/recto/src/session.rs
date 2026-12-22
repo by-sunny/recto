@@ -338,6 +338,7 @@ pub struct Tab {
     pub stage: Stage,
     pub is_protected: bool,
     pub leaves_trace: bool,
+    pub is_asleep: bool,
 }
 
 impl Tab {

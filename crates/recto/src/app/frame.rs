@@ -139,12 +139,11 @@ impl Recto {
         let room = self.room(window);
         let labels = self.tab_labels(window);
         let naturals: Vec<f32> = labels.iter().map(|label| label.natural).collect();
-        let bar = needs_bar(room, &naturals, !self.is_wide());
+        let bar = !self.tabs.is_empty() && needs_bar(room, &naturals, !self.is_wide());
         self.chrome.narrow.aim(share(bar));
         self.chrome.side.aim(room.side);
-        self.chrome
-            .hidden
-            .aim(share(self.controls_hidden || self.tabs.is_empty()));
+        self.chrome.hidden.aim(share(self.controls_hidden));
+        self.chrome.empty.aim(share(self.tabs.is_empty()));
 
         let pieces = self.row_pieces(bar, room, window, cx);
         self.chrome.row.show(&pieces);

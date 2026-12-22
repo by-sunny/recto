@@ -1,7 +1,7 @@
 use crate::history::{Change, History, Reading, Session};
 use crate::storage::{Entries, Shelf};
-use gpui::{App, BorrowAppContext, Global, Task};
-use std::path::{Path, PathBuf};
+use gpui::{App, BorrowAppContext, EntityId, Global, Task};
+use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const WRITES_AFTER: Duration = Duration::from_millis(1200);
@@ -13,6 +13,7 @@ pub struct Memory {
     history: History,
     unwritten: Vec<Change>,
     on_the_way: Vec<Change>,
+    windows: Vec<(EntityId, Session)>,
     writing: Option<Task<()>>,
 }
 
@@ -58,7 +59,11 @@ impl Memory {
     }
 
     pub fn read(path: &Path, reading: Reading, cx: &mut App) {
-        if Self::history(cx).reading_of(path) != Some(reading) {
+        let reading = reading.rounded();
+        let history = Self::history(cx);
+        if history.documents.iter().any(|known| known.path == path)
+            && history.reading_of(path) != Some(reading)
+        {
             let path = path.to_owned();
             Self::note(Change::Read { path, reading }, cx);
         }
@@ -72,8 +77,29 @@ impl Memory {
         Self::note(Change::Clear, cx);
     }
 
-    pub fn session(paths: Vec<PathBuf>, current: usize, cx: &mut App) {
-        let session = Session { paths, current };
+    pub fn window_shows(window: EntityId, session: Session, cx: &mut App) {
+        let windows = &mut cx.global_mut::<Self>().windows;
+        match windows.iter_mut().find(|(known, _)| *known == window) {
+            Some((_, known)) => *known = session,
+            None => windows.push((window, session)),
+        }
+        Self::note_session(cx);
+    }
+
+    pub fn window_closed(window: EntityId, cx: &mut App) {
+        let windows = &mut cx.global_mut::<Self>().windows;
+        if windows.len() > 1 {
+            windows.retain(|(known, _)| *known != window);
+            Self::note_session(cx);
+        }
+    }
+
+    fn note_session(cx: &mut App) {
+        let mut session = Session::default();
+        for (_, shown) in &cx.global::<Self>().windows {
+            session.current = session.paths.len() + shown.current;
+            session.paths.extend(shown.paths.iter().cloned());
+        }
         if Self::history(cx).session != session {
             Self::note(Change::Session(session), cx);
         }
@@ -129,7 +155,7 @@ impl Memory {
         (!self.on_the_way.is_empty()).then(|| (shelf, self.on_the_way.clone()))
     }
 
-    fn write_now(&mut self) {
+    pub fn write_now(&mut self) {
         self.writing = None;
         if let Some((shelf, changes)) = self.job() {
             write(&shelf, &changes);

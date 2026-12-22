@@ -72,6 +72,7 @@ impl Recto {
     ) -> Vec<AnyElement> {
         let mut shown = Vec::new();
         shown.extend(self.central_notice(scene, window, cx));
+        shown.extend(self.recent_list(scene, window, cx));
         shown.extend(self.selection_bar(scene, backdrop, window, cx));
         shown.extend(self.link_card(scene, backdrop, window, cx));
         shown
@@ -131,7 +132,12 @@ impl Recto {
             Notice::Failed => PILL_HEIGHT + 22.0,
         };
         let height = ICON_STROKE_SPACE + 14.0 + 24.0 + 22.0 + extra;
-        let top = (scene.room.height - height) * 0.46;
+        let below = if notice == Notice::Welcome {
+            self.recent_height(scene.room.height - height, cx)
+        } else {
+            0.0
+        };
+        let top = (scene.room.height - height - below) * 0.46;
         let bounds = snapped(Rect::new(side, top, width, height), window);
         let center = width / 2.0;
         let pointer = laid_over(palette.second, palette.canvas);
@@ -199,6 +205,21 @@ impl Recto {
                 .children(controls)
                 .into_any_element(),
         )
+    }
+
+    fn recent_list(
+        &mut self,
+        scene: &Scene,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.notice_shown != Some(Notice::Welcome) {
+            return None;
+        }
+        let height = ICON_STROKE_SPACE + 14.0 + 24.0 + 22.0 + PILL_HEIGHT + 22.0;
+        let room = scene.room.height - height;
+        let top = (room - self.recent_height(room, cx)) * 0.46;
+        self.recent_documents(top + height, room, scene, window, cx)
     }
 
     fn password_controls(

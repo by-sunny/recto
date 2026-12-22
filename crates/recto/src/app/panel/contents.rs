@@ -1,6 +1,7 @@
 use super::items::{Act, INSET, Item, LICENCE_FACE, wrapped};
 use super::{Page, Sheet};
 use crate::app::Recto;
+use crate::app::start::folder_of;
 use crate::arrangement::PageLayout;
 use crate::facts::{Facts, millimetres_of_pixels};
 use crate::glass::{CLEAREST, MOST_FROSTED};
@@ -10,7 +11,6 @@ use crate::session::{Tab, title_of};
 use crate::viewport::Fit;
 use gpui::{Context, SharedString, Window};
 use recto_i18n::Language;
-use std::path::Path;
 
 const MOST_RECENT: usize = 10;
 const NARROWEST_MENU: f32 = 224.0;
@@ -56,13 +56,6 @@ fn zoom_name(texts: recto_i18n::Texts, zoom: OpeningZoom) -> &'static str {
         OpeningZoom::Width => texts.view_fit_width(),
         OpeningZoom::Page => texts.view_fit_page(),
     }
-}
-
-fn folder_name(path: &Path) -> SharedString {
-    path.parent()
-        .and_then(Path::file_name)
-        .map(|name| crate::facts::harmless(&name.to_string_lossy()).into())
-        .unwrap_or_default()
 }
 
 impl Recto {
@@ -163,7 +156,7 @@ impl Recto {
             .map(|document| {
                 Item::row(
                     title_of(&document.path),
-                    folder_name(&document.path),
+                    folder_of(&document.path),
                     Act::OpenRecent(document.path.clone()),
                 )
             })

@@ -654,6 +654,7 @@ pub struct Chrome {
     pub side: Spring,
     pub narrow: Spring,
     pub hidden: Spring,
+    pub empty: Spring,
     pub dark: Spring,
     pub paper: Spring,
     pub tabs: TabStrip,
@@ -674,7 +675,8 @@ impl Default for Chrome {
         Self {
             side: Spring::with_tolerance(0.0, 0.4, 0.2),
             narrow: Spring::share(0.0, 0.42),
-            hidden: Spring::share(1.0, 0.42),
+            hidden: Spring::share(0.0, 0.42),
+            empty: Spring::share(1.0, 0.42),
             dark: Spring::share(0.0, 0.3),
             paper: Spring::share(0.0, 0.3),
             tabs: TabStrip::default(),
@@ -698,6 +700,7 @@ impl Chrome {
             &mut self.side,
             &mut self.narrow,
             &mut self.hidden,
+            &mut self.empty,
             &mut self.pen,
             &mut self.halo,
         ];
