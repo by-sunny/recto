@@ -1,0 +1,774 @@
+use super::Recto;
+use super::frame::Scene;
+use super::parts::{drawing, place};
+use crate::arrangement::PIXELS_PER_POINT;
+use crate::chrome::{BAR_HEIGHT, FOOT_HEIGHT, FOOT_MARGIN, PALETTE_WIDTH, Rect};
+use crate::glass::{Backdrop, Sheet, SoftPicture, blur_of};
+use crate::patches::Inks;
+use crate::session::{Picture, Reader, Tab};
+use crate::theme::{DARK, LIGHT, Palette, blend, faded};
+use crate::viewport::Spot;
+use gpui::{
+    AnyElement, Bounds, BoxShadow, Context, Corners, MouseMoveEvent, MouseUpEvent, PathBuilder,
+    Pixels, Role, ScrollDelta, TouchPhase, Window, fill, point, prelude::*, px, size,
+};
+use recto_document::PageRect;
+use recto_render::{Failure, Glass, PageArea, PageState, ReadingColors, Rgb, View};
+use recto_text::TextQuad;
+use std::time::{Duration, Instant};
+
+const SATURATION: f32 = 1.7;
+const WHEEL_LINE: f64 = 36.0;
+const WHEEL_ZOOM: f64 = 1.1;
+const DRAG_ZOOM: f64 = 0.0022;
+const SMALLEST_PINCH: f64 = 0.05;
+const LARGEST_PINCH: f64 = 50.0;
+const SCREENS_AHEAD: f64 = 1.5;
+const SCREENS_BEHIND: f64 = 0.75;
+const GLASS_MARGIN: f32 = 24.0;
+const GLASS_AHEAD: f32 = 320.0;
+const REDRAW_AFTER: Duration = Duration::from_millis(70);
+const TOLERATED_STRETCH: f64 = 1.6;
+const SMALLEST_THUMBNAIL: u32 = 256;
+const SELECTION_STRENGTH: f32 = 0.3;
+const CURRENT_HIT: u32 = 0xffab2e;
+const TEXT_ON_CURRENT_HIT: u32 = 0x1a1a1a;
+const JOINED_WITHIN: f32 = 0.2;
+const MOST_CUT_OUT_HITS: usize = 1500;
+const DARK_INK: Rgb = Rgb::new(0xde, 0xde, 0xe0);
+
+#[derive(Clone)]
+pub(super) struct PageSheet {
+    page: usize,
+    bounds: Bounds<Pixels>,
+    pictures: Vec<(Bounds<Pixels>, Picture)>,
+    soft: Vec<SoftPicture>,
+    hits: Vec<(Bounds<Pixels>, bool)>,
+    selected: Vec<Bounds<Pixels>>,
+    slanted: Vec<[gpui::Point<Pixels>; 4]>,
+    failure: Option<Failure>,
+    complete: bool,
+}
+
+fn rgb_of(color: gpui::Rgba) -> Rgb {
+    let byte = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+    Rgb::new(byte(color.r), byte(color.g), byte(color.b))
+}
+
+struct Placing {
+    side: f32,
+    scale: f32,
+}
+
+impl Placing {
+    fn sheet(&self, reader: &Reader, page: usize) -> Option<(Bounds<Pixels>, f64)> {
+        let points = reader.document.page_size(page)?;
+        let origin = reader.viewport.page_origin(page, &reader.pages);
+        let snap =
+            |value: f64| ((value * f64::from(self.scale)).round() / f64::from(self.scale)) as f32;
+        let per_point = reader.pixels_per_point();
+        let edge = |points: f32| snap((f64::from(points) * per_point).max(1.0));
+        Some((
+            Bounds {
+                origin: point(px(snap(origin.x) + self.side), px(snap(origin.y))),
+                size: size(px(edge(points.width)), px(edge(points.height))),
+            },
+            per_point,
+        ))
+    }
+}
+
+fn page_area(sheet: Bounds<Pixels>, per_point: f64, wanted: Bounds<Pixels>) -> PageRect {
+    let across = |x: Pixels| (f64::from((x - sheet.left()).as_f32()) / per_point) as f32;
+    let down = |y: Pixels| (f64::from((y - sheet.top()).as_f32()) / per_point) as f32;
+    PageRect {
+        left: across(wanted.left()),
+        top: down(wanted.top()),
+        right: across(wanted.right()),
+        bottom: down(wanted.bottom()),
+    }
+}
+
+fn window_area(sheet: Bounds<Pixels>, per_point: f64, area: PageRect) -> Bounds<Pixels> {
+    let across = |points: f32| sheet.left() + px((f64::from(points) * per_point) as f32);
+    let down = |points: f32| sheet.top() + px((f64::from(points) * per_point) as f32);
+    Bounds::from_corners(
+        point(across(area.left), down(area.top)),
+        point(across(area.right), down(area.bottom)),
+    )
+}
+
+fn bounds_of(rect: Rect) -> Bounds<Pixels> {
+    Bounds {
+        origin: point(px(rect.x), px(rect.y)),
+        size: size(px(rect.width), px(rect.height)),
+    }
+}
+
+impl Reader {
+    fn settle_drawn_zoom(&mut self, now: Instant) -> bool {
+        let zoom = self.viewport.zoom();
+        if self.viewport.is_zooming() {
+            self.drawn_zoom = self.viewport.target_zoom();
+            self.last_zoom = zoom;
+            return false;
+        }
+        if self.last_zoom != zoom {
+            self.last_zoom = zoom;
+            self.zoom_changed_at = Some(now);
+        }
+        if self.drawn_zoom == zoom {
+            self.zoom_changed_at = None;
+            return false;
+        }
+        let rested = self
+            .zoom_changed_at
+            .is_none_or(|changed| now.saturating_duration_since(changed) >= REDRAW_AFTER);
+        let stretch = (zoom / self.drawn_zoom).max(self.drawn_zoom / zoom);
+        if rested || stretch > TOLERATED_STRETCH {
+            self.drawn_zoom = zoom;
+            return false;
+        }
+        true
+    }
+
+    fn note_direction(&mut self) {
+        let depth = self.viewport.position().y;
+        if (depth - self.last_depth).abs() > 0.01 {
+            self.heads_down = depth > self.last_depth;
+            self.last_depth = depth;
+        }
+    }
+}
+
+impl Recto {
+    pub(super) fn apply_page_colors(&self, reader: &Reader) {
+        let dark = self.chrome.paper.target() > 0.5;
+        reader.renderer.set_colors(dark.then(|| ReadingColors {
+            paper: rgb_of(DARK.paper),
+            ink: DARK_INK,
+        }));
+    }
+
+    fn glass_places(&self, scene: &Scene) -> Vec<Rect> {
+        let room = scene.room;
+        let mut places = Vec::new();
+        if scene.away < 1.0 {
+            places.push(Rect::new(0.0, 0.0, room.width, BAR_HEIGHT + 8.0));
+        }
+        if self.chrome.foot.value() > 0.0 || self.chrome.foot.target() > 0.0 {
+            let height = FOOT_HEIGHT + FOOT_MARGIN;
+            places.push(Rect::new(0.0, room.height - height, room.width, height));
+        }
+        if self.chrome.kit.is_visible() || self.chrome.kit.is_open() {
+            let width = PALETTE_WIDTH + 14.0;
+            places.push(Rect::new(room.width - width, 0.0, width, room.height));
+        }
+        if self.menu.is_some() || self.chrome.menu.value() > 0.0 {
+            places.push(Rect::new(room.width - 240.0, 40.0, 240.0, 300.0));
+        }
+        if self.quick_open
+            && let Some(anchor) = self.quick
+        {
+            places.push(Rect::new(
+                anchor.x + anchor.width / 2.0 - 110.0,
+                anchor.y - 60.0,
+                220.0,
+                anchor.height + 130.0,
+            ));
+        }
+        if self.link_open {
+            let anchor = self.link_anchor;
+            places.push(Rect::new(
+                anchor.x + anchor.width / 2.0 - 200.0,
+                anchor.y - 260.0,
+                400.0,
+                anchor.height + 520.0,
+            ));
+        }
+        places
+    }
+
+    pub(super) fn prepare_pages(
+        &mut self,
+        scene: &Scene,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<PageSheet> {
+        let evicted: Vec<_> = self
+            .tabs
+            .iter()
+            .filter_map(Tab::reader)
+            .flat_map(|reader| reader.renderer.take_evicted())
+            .collect();
+        for image in evicted {
+            cx.drop_image(image, Some(window));
+        }
+        let now = cx.background_executor().now();
+        let placing = Placing {
+            side: self.chrome.side.value(),
+            scale: window.scale_factor(),
+        };
+        let glass_places = self.glass_places(scene);
+        let thumbnails: Vec<_> = self.side.shown_pages().collect();
+        let blur = blur_of(self.preferences.frost) * placing.scale;
+        let canvas = if self.chrome.dark.target() > 0.5 {
+            DARK.canvas
+        } else {
+            LIGHT.canvas
+        };
+        let Some(reader) = self.current_tab_mut().and_then(Tab::reader_mut) else {
+            return Vec::new();
+        };
+        let waits = reader.settle_drawn_zoom(now);
+        reader.note_direction();
+        let (reader, placing) = (&*reader, &placing);
+        let visible = reader.viewport.visible_pages(&reader.pages);
+        let draw_scale = (reader.drawn_zoom * PIXELS_PER_POINT) as f32 * placing.scale;
+        let areas_between = |from: f64, to: f64| -> Vec<PageArea> {
+            let frame = reader.viewport.frame();
+            let window_part = Bounds::from_corners(
+                point(px(placing.side), px(from as f32)),
+                point(px(placing.side + frame.width as f32), px(to as f32)),
+            );
+            reader
+                .viewport
+                .pages_between(from, to, &reader.pages)
+                .filter_map(|page| {
+                    let (sheet, per_point) = placing.sheet(reader, page)?;
+                    Some(PageArea {
+                        page,
+                        area: page_area(sheet, per_point, sheet.intersect(&window_part)),
+                        scale: draw_scale,
+                    })
+                })
+                .collect()
+        };
+        let height = reader.viewport.frame().height;
+        let ahead = areas_between(height, height * (1.0 + SCREENS_AHEAD));
+        let behind = areas_between(-height * SCREENS_BEHIND, 0.0);
+        let far_behind = areas_between(-height * SCREENS_AHEAD, 0.0);
+        let near_ahead = areas_between(height, height * (1.0 + SCREENS_BEHIND));
+        let upcoming = if reader.heads_down {
+            [ahead, behind].concat()
+        } else {
+            let mut above = far_behind;
+            above.reverse();
+            [above, near_ahead].concat()
+        };
+        let glass_areas = |grow: f32, down: f32| -> Vec<PageArea> {
+            visible
+                .clone()
+                .flat_map(|page| {
+                    glass_places.iter().filter_map(move |place| {
+                        let (sheet, per_point) = placing.sheet(reader, page)?;
+                        let mut wanted = bounds_of(*place).dilate(px(GLASS_MARGIN));
+                        wanted.size.height += px(grow);
+                        wanted.origin.y += px(down);
+                        let shared = sheet.dilate(px(blur)).intersect(&wanted);
+                        (!shared.is_empty()).then(|| PageArea {
+                            page,
+                            area: page_area(sheet, per_point, shared),
+                            scale: draw_scale,
+                        })
+                    })
+                })
+                .collect()
+        };
+        let behind_glass = glass_areas(0.0, 0.0);
+        let soon_behind_glass = if reader.heads_down {
+            glass_areas(GLASS_AHEAD, 0.0)
+        } else {
+            glass_areas(GLASS_AHEAD, -GLASS_AHEAD)
+        };
+        reader.renderer.show(View {
+            visible: areas_between(0.0, height),
+            upcoming,
+            thumbnails,
+            thumbnail_edge: ((167.0 * placing.scale).ceil() as u32).max(SMALLEST_THUMBNAIL),
+            glass: Glass {
+                behind: behind_glass.clone(),
+                upcoming: soon_behind_glass,
+                canvas: rgb_of(canvas),
+                blur_pixels: blur,
+                saturation: SATURATION,
+            },
+        });
+        let mut sheets = Vec::new();
+        for page in visible.clone() {
+            if let Some(sheet) = page_sheet(reader, page, placing, draw_scale, &behind_glass) {
+                sheets.push(sheet);
+            }
+        }
+        if waits {
+            window.request_animation_frame();
+        }
+        self.prepare_text(visible, cx);
+        self.fully_drawn = !sheets.is_empty() && sheets.iter().all(|sheet| sheet.complete);
+        sheets
+    }
+
+    pub(super) fn backdrop(&self, sheets: &[PageSheet], scene: &Scene) -> Backdrop {
+        Backdrop {
+            canvas: scene.palette.canvas,
+            paper: scene.palette.paper,
+            blur: blur_of(self.preferences.frost),
+            sheets: sheets
+                .iter()
+                .map(|sheet| Sheet {
+                    area: sheet.bounds,
+                    pictures: sheet.soft.clone(),
+                })
+                .collect(),
+        }
+    }
+
+    pub(super) fn pages(
+        &mut self,
+        sheets: Vec<PageSheet>,
+        scene: &Scene,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let palette = scene.palette;
+        let side = self.chrome.side.value();
+        let bounds = Rect::new(side, 0.0, scene.room.width - side, scene.room.height);
+        let mut failures = Vec::new();
+        for sheet in &sheets {
+            if let Some(failure) = sheet.failure {
+                let area = Rect::new(
+                    sheet.bounds.left().as_f32() - side,
+                    sheet.bounds.top().as_f32(),
+                    sheet.bounds.size.width.as_f32(),
+                    sheet.bounds.size.height.as_f32(),
+                );
+                failures.extend(self.page_failure(sheet.page, failure, area, scene, window, cx));
+            }
+        }
+        let spoken = self.spoken_pages(&sheets, side, window);
+        let label = self
+            .current_tab()
+            .and_then(Tab::reader)
+            .map(|reader| {
+                self.texts
+                    .page_position(reader.page() + 1, reader.pages.page_count())
+            })
+            .unwrap_or_default();
+        let app = cx.entity();
+        let patches = self.patches.clone();
+        let dragging = self.drag.is_some();
+        let hit_paper = if self.chrome.paper.value() > 0.5 {
+            (DARK.paper, faded_ink())
+        } else {
+            (LIGHT.paper, gpui::rgb(0x000000))
+        };
+        let shown = self.chrome.arrival.value();
+        let focused = self.focus.is_focused(window)
+            && window.last_input_was_keyboard()
+            && self.shows_page_focus;
+        place(bounds)
+            .id("pages")
+            .role(Role::Document)
+            .aria_label(label)
+            .key_context(crate::actions::PAGES)
+            .track_focus(&self.focus)
+            .cursor(self.under.cursor())
+            .on_scroll(cx.listener(|app, event: &gpui::ScrollEvent, _, cx| {
+                app.scroll_pages(event, cx);
+            }))
+            .on_pinch(cx.listener(|app, event: &gpui::PinchEvent, _, cx| {
+                app.pinch_pages(event, cx);
+            }))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|app, event, window, cx| app.press_page(event, window, cx)),
+            )
+            .on_mouse_move(cx.listener(|app, event: &MouseMoveEvent, _, cx| {
+                if app.drag.is_none() {
+                    app.look_under(event.position, cx);
+                }
+            }))
+            .child(
+                place(Rect::new(0.0, 0.0, bounds.width, bounds.height))
+                    .opacity(shown.clamp(0.0, 1.0))
+                    .child(drawing(move |area, window, cx| {
+                        let mut patches = patches.borrow_mut();
+                        let hits: usize = sheets.iter().map(|sheet| sheet.hits.len()).sum();
+                        let keeps_text = hits <= MOST_CUT_OUT_HITS;
+                        for sheet in &sheets {
+                            paint_page(
+                                sheet,
+                                area,
+                                &palette,
+                                hit_paper,
+                                keeps_text,
+                                &mut patches,
+                                window,
+                            );
+                        }
+                        patches.sweep(window, cx);
+                        if focused {
+                            super::parts::paint_ring(area, -3.0, 9.0, &palette, window);
+                        }
+                        if dragging {
+                            follow_drag(app, window);
+                        }
+                    })),
+            )
+            .children(failures)
+            .children(spoken)
+            .into_any_element()
+    }
+
+    fn spoken_pages(
+        &self,
+        sheets: &[PageSheet],
+        side: f32,
+        window: &Window,
+    ) -> Vec<gpui::Stateful<gpui::Div>> {
+        if !window.is_a11y_active() {
+            return Vec::new();
+        }
+        let Some(reader) = self.current_tab().and_then(Tab::reader) else {
+            return Vec::new();
+        };
+        sheets
+            .iter()
+            .map(|sheet| {
+                let text = reader
+                    .texts
+                    .get_if_ready(sheet.page)
+                    .map(|layer| layer.text())
+                    .unwrap_or_default();
+                let area = Rect::new(
+                    sheet.bounds.left().as_f32() - side,
+                    sheet.bounds.top().as_f32(),
+                    sheet.bounds.size.width.as_f32(),
+                    sheet.bounds.size.height.as_f32(),
+                );
+                place(area)
+                    .id(("page", sheet.page))
+                    .role(Role::Article)
+                    .aria_label(self.texts.page_label(sheet.page + 1))
+                    .aria_value(text)
+            })
+            .collect()
+    }
+
+    fn scroll_pages(&mut self, event: &gpui::ScrollEvent, cx: &mut Context<Self>) {
+        self.stir(cx);
+        let now = cx.background_executor().now();
+        let around = Spot::new(
+            f64::from(event.position.x.as_f32() - self.chrome.side.value()),
+            f64::from(event.position.y.as_f32()),
+        );
+        let zooms = event.modifiers.control || event.modifiers.platform;
+        let delta = event.delta;
+        self.with_reader(|reader| match (delta, zooms) {
+            (ScrollDelta::Pixels(distance), true) => {
+                let factor = (f64::from(distance.y.as_f32()) * DRAG_ZOOM).exp();
+                reader.viewport.zoom_directly(factor, around, &reader.pages);
+            }
+            (ScrollDelta::Lines(lines), true) => {
+                let factor = WHEEL_ZOOM.powf(f64::from(lines.y) / 3.0 * 2.0);
+                reader.viewport.zoom_by(factor, Some(around), &reader.pages);
+            }
+            (ScrollDelta::Pixels(distance), false) => {
+                let distance = Spot::new(
+                    -f64::from(distance.x.as_f32()),
+                    -f64::from(distance.y.as_f32()),
+                );
+                reader.viewport.drag_by(distance, now, &reader.pages);
+            }
+            (ScrollDelta::Lines(lines), false) => {
+                let distance = Spot::new(
+                    -f64::from(lines.x) * WHEEL_LINE,
+                    -f64::from(lines.y) * WHEEL_LINE,
+                );
+                reader.viewport.roll_by(distance, &reader.pages);
+            }
+        });
+        self.hide_selection_bar(cx);
+        self.close_link(cx);
+        cx.notify();
+    }
+
+    fn pinch_pages(&mut self, event: &gpui::PinchEvent, cx: &mut Context<Self>) {
+        self.stir(cx);
+        let around = Spot::new(
+            f64::from(event.position.x.as_f32() - self.chrome.side.value()),
+            f64::from(event.position.y.as_f32()),
+        );
+        if event.phase == TouchPhase::Started {
+            self.pinched = 1.0;
+        }
+        let pinched = (self.pinched + f64::from(event.delta)).clamp(SMALLEST_PINCH, LARGEST_PINCH);
+        let factor = pinched / self.pinched;
+        self.pinched = pinched;
+        if factor != 1.0 {
+            self.with_reader(|reader| {
+                reader.viewport.zoom_directly(factor, around, &reader.pages);
+            });
+            self.hide_selection_bar(cx);
+            cx.notify();
+        }
+    }
+}
+
+fn faded_ink() -> gpui::Rgba {
+    gpui::rgb(0xdedee0)
+}
+
+fn follow_drag(app: gpui::Entity<Recto>, window: &mut Window) {
+    let moving = app.clone();
+    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+        if phase.bubble() {
+            moving.update(cx, |app, cx| app.drag_page(event.position, cx));
+        }
+    });
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+        if phase.bubble() && event.button == gpui::MouseButton::Left {
+            app.update(cx, |app, cx| app.release_page(event.position, cx));
+        }
+    });
+}
+
+fn page_sheet(
+    reader: &Reader,
+    page: usize,
+    placing: &Placing,
+    scale: f32,
+    behind_glass: &[PageArea],
+) -> Option<PageSheet> {
+    let (bounds, per_point) = placing.sheet(reader, page)?;
+    let frame = reader.viewport.frame();
+    let seen = bounds.intersect(&Bounds {
+        origin: point(px(placing.side), px(0.0)),
+        size: size(px(frame.width as f32), px(frame.height as f32)),
+    });
+    let shown = reader.renderer.pictures(PageArea {
+        page,
+        area: page_area(bounds, per_point, seen),
+        scale,
+    });
+    let pictures = shown
+        .placements
+        .into_iter()
+        .map(|placement| {
+            (
+                window_area(bounds, per_point, placement.area),
+                placement.image,
+            )
+        })
+        .collect();
+    let mut soft: Vec<SoftPicture> = Vec::new();
+    for area in behind_glass.iter().filter(|area| area.page == page) {
+        for placement in reader.renderer.blurred(*area).placements {
+            if soft
+                .iter()
+                .any(|known| known.image.id == placement.image.id)
+            {
+                continue;
+            }
+            soft.push(SoftPicture {
+                area: window_area(bounds, per_point, placement.area),
+                image: placement.image,
+            });
+        }
+    }
+    let hits = reader
+        .finding
+        .as_ref()
+        .map(|finding| {
+            finding
+                .on_page(page)
+                .flat_map(|index| {
+                    let is_current = finding.current == Some(index);
+                    joined(&finding.matches[index].areas)
+                        .into_iter()
+                        .map(move |area| (window_area(bounds, per_point, area), is_current))
+                })
+                .filter(|(area, _)| area.intersects(&seen))
+                .collect()
+        })
+        .unwrap_or_default();
+    let quads = reader
+        .selection
+        .as_ref()
+        .filter(|selection| selection.pages().contains(&page))
+        .and_then(|selection| {
+            let layer = reader.texts.get_if_ready(page)?;
+            Some(selection.areas_on(page, &layer))
+        })
+        .unwrap_or_default();
+    let selected = joined(&quads)
+        .into_iter()
+        .map(|area| window_area(bounds, per_point, area))
+        .filter(|area| area.intersects(&seen))
+        .collect();
+    let slanted = quads
+        .iter()
+        .filter(|area| !area.is_axis_aligned())
+        .map(|area| {
+            area.corners().map(|corner| {
+                point(
+                    bounds.left() + px((f64::from(corner.x) * per_point) as f32),
+                    bounds.top() + px((f64::from(corner.y) * per_point) as f32),
+                )
+            })
+        })
+        .collect();
+    let failure = match shown.state {
+        PageState::Failed(failure) => Some(failure),
+        PageState::Complete | PageState::Drawing => None,
+    };
+    Some(PageSheet {
+        page,
+        bounds,
+        pictures,
+        soft,
+        hits,
+        selected,
+        slanted,
+        failure,
+        complete: shown.state == PageState::Complete,
+    })
+}
+
+fn paint_page(
+    sheet: &PageSheet,
+    area: Bounds<Pixels>,
+    palette: &Palette,
+    paper_and_ink: (gpui::Rgba, gpui::Rgba),
+    keeps_text: bool,
+    patches: &mut crate::patches::Patches,
+    window: &mut Window,
+) {
+    let bounds = sheet.bounds;
+    let hairline = px(1.0 / window.scale_factor());
+    let square = Corners::default();
+    let edge = (0.5 * window.scale_factor()).min(1.0);
+    window.paint_drop_shadows(
+        bounds,
+        square,
+        &[
+            BoxShadow::new(px(0.0), px(8.0), faded(palette.sheet_shade, 1.0))
+                .blur_radius(px(11.0))
+                .spread_radius(px(-12.0)),
+            BoxShadow::new(px(0.0), px(1.0), faded(palette.sheet_shade, 0.35)).blur_radius(px(1.5)),
+            BoxShadow::new(px(0.0), px(0.0), faded(palette.sheet_edge, edge))
+                .spread_radius(hairline),
+        ],
+    );
+    window.paint_quad(fill(bounds, palette.paper));
+    let mask = gpui::ContentMask {
+        bounds: bounds.intersect(&area),
+    };
+    window.with_content_mask(Some(mask), |window| {
+        for (place, picture) in &sheet.pictures {
+            let _ = window.paint_image(*place, *place, square, picture.clone(), 0, false);
+        }
+        for (place, is_current) in &sheet.hits {
+            let (surface, text) = if *is_current {
+                (gpui::rgb(CURRENT_HIT), gpui::rgb(TEXT_ON_CURRENT_HIT))
+            } else {
+                (palette.marks[0], paper_and_ink.1)
+            };
+            let inks = Inks {
+                paper: paper_and_ink.0,
+                ink: paper_and_ink.1,
+                surface,
+                text,
+            };
+            let is_cut_out = (*is_current || keeps_text)
+                && patches.paint_round(*place, &sheet.pictures, inks, window);
+            if !is_cut_out {
+                window.paint_quad(fill(*place, faded(surface, 0.45)).corner_radii(px(2.0)));
+            }
+        }
+        let selection = Inks {
+            paper: paper_and_ink.0,
+            ink: paper_and_ink.1,
+            surface: blend(paper_and_ink.0, palette.accent, SELECTION_STRENGTH),
+            text: paper_and_ink.1,
+        };
+        for place in &sheet.selected {
+            if !patches.paint(*place, &sheet.pictures, selection, window) {
+                window.paint_quad(fill(*place, faded(palette.accent, SELECTION_STRENGTH)));
+            }
+        }
+        for corners in &sheet.slanted {
+            paint_slanted(corners, palette, window);
+        }
+    });
+}
+
+fn paint_slanted(corners: &[gpui::Point<Pixels>; 4], palette: &Palette, window: &mut Window) {
+    let [first, rest @ ..] = *corners;
+    let mut outline = PathBuilder::fill();
+    outline.move_to(first);
+    for corner in rest {
+        outline.line_to(corner);
+    }
+    outline.close();
+    if let Ok(path) = outline.build() {
+        window.paint_path(path, faded(palette.accent, SELECTION_STRENGTH));
+    }
+}
+
+fn joined(quads: &[TextQuad]) -> Vec<PageRect> {
+    let mut areas: Vec<PageRect> = Vec::new();
+    for area in quads
+        .iter()
+        .filter(|quad| quad.is_axis_aligned())
+        .map(TextQuad::bounds)
+    {
+        let line = area.height().min(area.width());
+        let neighbour = areas.last_mut().filter(|last| {
+            let level = (last.top - area.top).abs() < line * JOINED_WITHIN
+                && (last.bottom - area.bottom).abs() < line * JOINED_WITHIN;
+            let near = area.left < last.right + line * JOINED_WITHIN
+                && area.right > last.left - line * JOINED_WITHIN;
+            level && near
+        });
+        match neighbour {
+            Some(last) => *last = last.union(&area),
+            None => areas.push(area),
+        }
+    }
+    areas
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use recto_document::PagePoint;
+
+    fn quad(left: f32, top: f32, right: f32, bottom: f32) -> TextQuad {
+        let at = |x, y| PagePoint { x, y };
+        TextQuad {
+            top_start: at(left, top),
+            top_end: at(right, top),
+            bottom_end: at(right, bottom),
+            bottom_start: at(left, bottom),
+        }
+    }
+
+    #[test]
+    fn pieces_of_a_word_become_one_area() {
+        let pieces = [
+            quad(10.0, 5.0, 40.0, 20.0),
+            quad(40.5, 5.0, 80.0, 20.0),
+            quad(10.0, 25.0, 60.0, 40.0),
+        ];
+        let areas = joined(&pieces);
+        assert_eq!(areas.len(), 2);
+        assert_eq!((areas[0].left, areas[0].right), (10.0, 80.0));
+    }
+
+    #[test]
+    fn distant_pieces_stay_apart() {
+        let pieces = [quad(10.0, 5.0, 40.0, 20.0), quad(200.0, 5.0, 240.0, 20.0)];
+        assert_eq!(joined(&pieces).len(), 2);
+    }
+}

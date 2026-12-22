@@ -1,0 +1,103 @@
+use crate::keys::main_key;
+use gpui::{App, KeyBinding, actions};
+
+actions!(
+    recto,
+    [
+        OpenFile,
+        CloseTab,
+        ReopenTab,
+        NextTab,
+        PreviousTab,
+        Quit,
+        Find,
+        FindNext,
+        FindPrevious,
+        ZoomIn,
+        ZoomOut,
+        ActualSize,
+        FitWidth,
+        NextPage,
+        PreviousPage,
+        FirstPage,
+        LastPage,
+        ScrollDown,
+        ScrollUp,
+        ScrollLeft,
+        ScrollRight,
+        ScreenDown,
+        ScreenUp,
+        GoToPage,
+        ToggleSidebar,
+        ToggleMarkup,
+        ToggleControls,
+        ToggleFullScreen,
+        CopySelection,
+        SelectAllText,
+        Escape,
+        FocusNext,
+        FocusPrevious,
+        MenuDown,
+        MenuUp,
+    ]
+);
+
+pub const WINDOW: &str = "Recto";
+pub const PAGES: &str = "Pages";
+pub const MENU: &str = "Menu";
+
+pub fn bind_keys(cx: &mut App) {
+    let everywhere = Some(WINDOW);
+    let reading = Some(PAGES);
+    let menu = Some(MENU);
+    cx.bind_keys([
+        KeyBinding::new(main_key!("o"), OpenFile, everywhere),
+        KeyBinding::new(main_key!("w"), CloseTab, everywhere),
+        KeyBinding::new(main_key!("f4"), CloseTab, everywhere),
+        KeyBinding::new(main_key!("shift-t"), ReopenTab, everywhere),
+        KeyBinding::new("ctrl-tab", NextTab, everywhere),
+        KeyBinding::new("ctrl-shift-tab", PreviousTab, everywhere),
+        KeyBinding::new("ctrl-pagedown", NextTab, everywhere),
+        KeyBinding::new("ctrl-pageup", PreviousTab, everywhere),
+        KeyBinding::new(main_key!("q"), Quit, everywhere),
+        KeyBinding::new(main_key!("f"), Find, everywhere),
+        KeyBinding::new(main_key!("g"), FindNext, everywhere),
+        KeyBinding::new(main_key!("shift-g"), FindPrevious, everywhere),
+        KeyBinding::new("f3", FindNext, everywhere),
+        KeyBinding::new("shift-f3", FindPrevious, everywhere),
+        KeyBinding::new(main_key!("+"), ZoomIn, everywhere),
+        KeyBinding::new(main_key!("="), ZoomIn, everywhere),
+        KeyBinding::new(main_key!("-"), ZoomOut, everywhere),
+        KeyBinding::new(main_key!("1"), ActualSize, everywhere),
+        KeyBinding::new(main_key!("0"), ActualSize, everywhere),
+        KeyBinding::new(main_key!("2"), FitWidth, everywhere),
+        KeyBinding::new(main_key!("home"), FirstPage, everywhere),
+        KeyBinding::new(main_key!("end"), LastPage, everywhere),
+        KeyBinding::new(main_key!("l"), GoToPage, everywhere),
+        KeyBinding::new(main_key!("shift-n"), GoToPage, everywhere),
+        KeyBinding::new("f9", ToggleSidebar, everywhere),
+        KeyBinding::new(main_key!("b"), ToggleSidebar, everywhere),
+        KeyBinding::new(main_key!("e"), ToggleMarkup, everywhere),
+        KeyBinding::new(main_key!("shift-h"), ToggleControls, everywhere),
+        KeyBinding::new("f11", ToggleFullScreen, everywhere),
+        KeyBinding::new("escape", Escape, everywhere),
+        KeyBinding::new("tab", FocusNext, everywhere),
+        KeyBinding::new("shift-tab", FocusPrevious, everywhere),
+        KeyBinding::new(main_key!("c"), CopySelection, reading),
+        KeyBinding::new(main_key!("a"), SelectAllText, reading),
+        KeyBinding::new("right", NextPage, reading),
+        KeyBinding::new("left", PreviousPage, reading),
+        KeyBinding::new("pagedown", NextPage, reading),
+        KeyBinding::new("pageup", PreviousPage, reading),
+        KeyBinding::new("home", FirstPage, reading),
+        KeyBinding::new("end", LastPage, reading),
+        KeyBinding::new("down", ScrollDown, reading),
+        KeyBinding::new("up", ScrollUp, reading),
+        KeyBinding::new("shift-left", ScrollLeft, reading),
+        KeyBinding::new("shift-right", ScrollRight, reading),
+        KeyBinding::new("space", ScreenDown, reading),
+        KeyBinding::new("shift-space", ScreenUp, reading),
+        KeyBinding::new("down", MenuDown, menu),
+        KeyBinding::new("up", MenuUp, menu),
+    ]);
+}

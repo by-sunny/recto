@@ -1,0 +1,569 @@
+use super::Recto;
+use super::frame::{Room, Scene};
+use super::parts::{Surface, Touchable, arriving_opacity, drawing, glass, place};
+use crate::chrome::{
+    Arrival, BAR_HEIGHT, BAR_PADDING, BUTTON, FIELD_WIDTH, GROUP_PADDING, Mode, NARROWEST_HITS,
+    Piece, PlacedSlot, PlacedTab, Rect, SHADES_WIDTH, SLOT_GAP, Slot, TAB_HEIGHT, TAB_PADDING,
+    Tool, Zone,
+};
+use crate::controls::Control;
+use crate::glass::Backdrop;
+use crate::icons::{Icon, Stamp};
+use crate::lettering::{Face, Ink, Lettering};
+use crate::motion::{mix, unit};
+use crate::theme::{Palette, blend, faded, laid_over};
+use gpui::{
+    AnyElement, App, Bounds, Context, MouseButton, Pixels, Role, SharedString, Window, fill, point,
+    prelude::*, px, size,
+};
+use std::rc::Rc;
+
+const AWAY_UP: f32 = -80.0;
+const TAB_RADIUS: f32 = 9.0;
+const TITLE_FADE: f32 = 14.0;
+const CLOSE_AREA: f32 = 20.0;
+const CLOSE_SCALE: f32 = 0.62;
+const ZOOM_VALUE_WIDTH: f32 = 50.0;
+const HITS_PADDING: f32 = 6.0;
+const NARROWEST_QUERY: f32 = 60.0;
+const ROOM_FOR_ZOOM: f32 = 640.0;
+const ROOM_FOR_PAGE_NUMBER: f32 = 520.0;
+
+pub(super) fn icon_of(tool: Tool) -> Icon {
+    match tool {
+        Tool::Highlight => Icon::Highlighter,
+        Tool::Underline => Icon::Underline,
+        Tool::Draw => Icon::Draw,
+        Tool::Text => Icon::Text,
+        Tool::Note => Icon::Note,
+        Tool::Signature => Icon::Signature,
+    }
+}
+
+impl Recto {
+    pub(super) fn name_of(&self, tool: Tool) -> &'static str {
+        match tool {
+            Tool::Highlight => self.texts.annotate_highlight(),
+            Tool::Underline => self.texts.annotate_underline(),
+            Tool::Draw => self.texts.annotate_draw(),
+            Tool::Text => self.texts.annotate_text(),
+            Tool::Note => self.texts.annotate_note(),
+            Tool::Signature => self.texts.annotate_signature(),
+        }
+    }
+
+    pub(super) fn row_pieces(
+        &self,
+        bar: bool,
+        room: Room,
+        window: &Window,
+        cx: &App,
+    ) -> Vec<Piece> {
+        let button = |slot| Piece::Slot(slot, BUTTON);
+        let mode = if self.has_document() {
+            self.mode
+        } else {
+            Mode::Read
+        };
+        match mode {
+            Mode::Search => vec![
+                button(Slot::Search),
+                Piece::Slot(Slot::Field, self.query_width(bar, room, window)),
+                Piece::Slot(Slot::Hits, self.hits_width(window)),
+                button(Slot::Previous),
+                button(Slot::Next),
+                button(Slot::CloseSearch),
+            ],
+            Mode::Markup if bar => Tool::ALL
+                .into_iter()
+                .map(|tool| button(Slot::Tool(tool)))
+                .chain([
+                    Piece::Slot(Slot::Shades, SHADES_WIDTH),
+                    button(Slot::Undo),
+                    button(Slot::Pen),
+                ])
+                .collect(),
+            Mode::Read if !self.has_document() => vec![button(Slot::More)],
+            Mode::Read | Mode::Markup => {
+                let mut pieces = Vec::new();
+                if bar && (room.width >= ROOM_FOR_PAGE_NUMBER || self.editing_page) {
+                    pieces.push(Piece::Slot(
+                        Slot::PageNumber,
+                        self.page_number_width(window, cx),
+                    ));
+                    pieces.push(Piece::Gap);
+                }
+                if bar && room.width >= ROOM_FOR_ZOOM {
+                    pieces.extend([
+                        button(Slot::ZoomOut),
+                        Piece::Slot(Slot::ZoomValue, ZOOM_VALUE_WIDTH),
+                        button(Slot::ZoomIn),
+                        Piece::Gap,
+                    ]);
+                }
+                pieces.extend([button(Slot::Search), button(Slot::Pen), button(Slot::More)]);
+                pieces
+            }
+        }
+    }
+
+    fn query_width(&self, bar: bool, room: Room, window: &Window) -> f32 {
+        if !bar {
+            return FIELD_WIDTH;
+        }
+        let others = BUTTON * 5.0 + self.hits_width(window) + SLOT_GAP * 5.0;
+        (room.width - BAR_PADDING * 3.0 - others).clamp(NARROWEST_QUERY, FIELD_WIDTH)
+    }
+
+    fn hits_width(&self, window: &Window) -> f32 {
+        let (number, rest) = self.hits_lettering(window);
+        (number.width() + rest.width() + HITS_PADDING * 2.0)
+            .ceil()
+            .max(NARROWEST_HITS)
+    }
+
+    fn hits_lettering(&self, window: &Window) -> (Lettering, Lettering) {
+        let (number, rest) = self.hits_text();
+        (
+            Lettering::shape(number, Face::STRONG_NUMBER, window),
+            Lettering::shape(rest, Face::NUMBER, window),
+        )
+    }
+
+    pub(super) fn top(
+        &mut self,
+        scene: &Scene,
+        backdrop: &Rc<Backdrop>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        if scene.away >= 0.995 {
+            return Vec::new();
+        }
+        vec![
+            self.left_group(scene, backdrop, window, cx),
+            self.right_group(scene, backdrop, window, cx),
+        ]
+    }
+
+    fn left_group(
+        &mut self,
+        scene: &Scene,
+        backdrop: &Rc<Backdrop>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let bounds = scene.groups.left;
+        let whole = if scene.groups.merged {
+            Rect::new(0.0, 0.0, scene.room.width, bounds.height)
+        } else {
+            bounds
+        };
+        let surface = Surface::group(scene.groups.radius, self.preferences.frost, scene.narrow);
+        let padding = mix(GROUP_PADDING, BAR_PADDING, scene.narrow);
+        let middle = bounds.height / 2.0;
+        let palette = scene.palette;
+        let sidebar = Touchable::round(
+            Control::Sidebar,
+            if self.side_open {
+                self.texts.sidebar_hide()
+            } else {
+                self.texts.sidebar_show()
+            },
+            padding,
+            middle - BUTTON / 2.0,
+        )
+        .hinted("F9");
+        let open = unit(self.chrome.side.value() / crate::chrome::SIDE_WIDTH);
+        let ink = laid_over(palette.ink, palette.tint);
+        let (sidebar, ink) = if self.has_document() || self.side_open {
+            (sidebar, ink)
+        } else {
+            let resting = Touchable {
+                live: false,
+                ..sidebar
+            };
+            (resting, blend(ink, palette.tint, 0.65))
+        };
+        let sidebar = self.icon_button(sidebar, Icon::Sidebar, open, ink, window, cx);
+        let tabs_left = padding + BUTTON + mix(4.0, 8.0, scene.narrow);
+        let tabs = self.tabs(tabs_left, middle, scene, window, cx);
+        let lift = scene.away * AWAY_UP;
+        place(Rect {
+            y: whole.y + lift,
+            ..whole
+        })
+        .occlude()
+        .child(bar_shadow(scene.narrow, palette))
+        .child(glass(&self.panes.left, surface, backdrop, palette))
+        .child(sidebar)
+        .child(tabs)
+        .into_any_element()
+    }
+
+    fn tabs(
+        &mut self,
+        left: f32,
+        middle: f32,
+        scene: &Scene,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let palette = scene.palette;
+        let strip = &self.chrome.tabs;
+        let (width, slab, has_slab) = (strip.width(), strip.slab(), strip.has_slab());
+        let placed = strip.placed();
+        let tabs: Vec<_> = placed
+            .into_iter()
+            .map(|tab| self.tab(tab, palette, window, cx))
+            .collect();
+        place(Rect::new(
+            left,
+            middle - TAB_HEIGHT / 2.0,
+            width,
+            TAB_HEIGHT,
+        ))
+        .id("tabs")
+        .role(Role::TabList)
+        .aria_label(self.texts.file_tabs())
+        .overflow_hidden()
+        .child(drawing(move |bounds, window, _| {
+            if has_slab {
+                let slab = Bounds {
+                    origin: bounds.origin + point(px(slab.start), px(0.0)),
+                    size: size(px(slab.end - slab.start), px(TAB_HEIGHT)),
+                };
+                window
+                    .paint_quad(fill(slab, faded(palette.press, 1.0)).corner_radii(px(TAB_RADIUS)));
+            }
+        }))
+        .children(tabs)
+        .into_any_element()
+    }
+
+    fn tab(
+        &mut self,
+        tab: PlacedTab,
+        palette: Palette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = tab.label.id;
+        let slab = self.chrome.tabs.slab();
+        let overlap = (slab.end.min(tab.x + tab.width) - slab.start.max(tab.x)).max(0.0);
+        let chosen = unit(overlap / tab.width.max(1.0));
+        let is_current = self.current == Some(id);
+        let face = if chosen > 0.5 {
+            Face::STRONG
+        } else {
+            Face::PLAIN
+        };
+        let title = Lettering::shape(tab.label.title.clone(), face, window);
+        let over = self
+            .controls
+            .warmth(Control::Tab(id))
+            .max(self.controls.warmth(Control::CloseTab(id)));
+        let color = blend(palette.second, palette.ink, chosen);
+        let share = tab.share;
+        let inner = tab.width - TAB_PADDING * 2.0;
+        let is_cut = title.width() > inner + 0.5;
+        let title_x = TAB_PADDING.max((tab.width - title.width()) / 2.0);
+        let close_edge = tab.width - CLOSE_AREA - 5.0 - TAB_PADDING;
+        let what = Touchable {
+            role: Role::Tab,
+            rect: Rect::new(tab.x, 0.0, tab.width, TAB_HEIGHT),
+            radius: TAB_RADIUS,
+            glow: false,
+            tip: is_cut,
+            contained: true,
+            ..Touchable::round(Control::Tab(id), tab.label.title.clone(), 0.0, 0.0)
+        }
+        .arriving(share, tab.live);
+        let element = self.touchable(
+            what,
+            move |bounds, feel, window, _| {
+                if chosen < 0.5 {
+                    window.paint_quad(
+                        fill(
+                            bounds,
+                            faded(palette.hover, feel.warmth * share * (1.0 - chosen)),
+                        )
+                        .corner_radii(px(TAB_RADIUS)),
+                    );
+                }
+                let mut ink = Ink::new(color).at(arriving_opacity(share));
+                let end = mix(
+                    if is_cut {
+                        inner
+                    } else {
+                        title.width() + TITLE_FADE
+                    },
+                    close_edge - 4.0,
+                    over,
+                );
+                if is_cut || over > 0.0 {
+                    ink = ink.fading(end.min(inner + TAB_PADDING), TITLE_FADE);
+                }
+                title.paint(bounds.left() + px(title_x), bounds.center().y, ink, window);
+            },
+            window,
+            cx,
+        );
+        let close = Touchable {
+            rect: Rect::new(
+                tab.width - CLOSE_AREA - 5.0,
+                (TAB_HEIGHT - CLOSE_AREA) / 2.0,
+                CLOSE_AREA,
+                CLOSE_AREA,
+            ),
+            radius: CLOSE_AREA / 2.0,
+            tip: false,
+            ..Touchable::round(Control::CloseTab(id), self.texts.file_close_tab(), 0.0, 0.0)
+        }
+        .arriving(share, tab.live && tab.width > CLOSE_AREA * 2.0);
+        let close = self
+            .touchable(
+                close,
+                move |bounds, _, window, _| {
+                    Stamp {
+                        flow: over,
+                        scale: CLOSE_SCALE,
+                        opacity: over * share,
+                        ..Stamp::new(Icon::Close, palette.ink)
+                    }
+                    .paint(bounds.center(), window);
+                },
+                window,
+                cx,
+            )
+            .into_any_element();
+        element
+            .aria_selected(is_current)
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(move |app, _, window, cx| app.close(id, window, cx)),
+            )
+            .child(close)
+            .into_any_element()
+    }
+
+    fn right_group(
+        &mut self,
+        scene: &Scene,
+        backdrop: &Rc<Backdrop>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let bounds = scene.groups.right;
+        let surface = Surface::group(scene.groups.radius, self.preferences.frost, scene.narrow);
+        let palette = scene.palette;
+        let middle = bounds.height / 2.0;
+        let right = bounds.width - scene.groups.right_padding;
+        let placed = self.chrome.row.placed();
+        let slots: Vec<_> = placed
+            .into_iter()
+            .map(|slot| self.slot(slot, right - slot.from_right, middle, scene, window, cx))
+            .collect();
+        let lift = scene.away * AWAY_UP;
+        let group = place(Rect {
+            y: bounds.y + lift,
+            ..bounds
+        })
+        .occlude()
+        .overflow_hidden();
+        let group = group.children(slots);
+        let group = place(Rect {
+            y: bounds.y + lift,
+            ..bounds
+        })
+        .child(if scene.groups.merged {
+            gpui::Empty.into_any_element()
+        } else {
+            glass(&self.panes.right, surface, backdrop, palette).into_any_element()
+        })
+        .child(group.left_0().top_0());
+        group.into_any_element()
+    }
+
+    fn slot(
+        &mut self,
+        placed: PlacedSlot,
+        x: f32,
+        middle: f32,
+        scene: &Scene,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let texts = self.texts;
+        let palette = scene.palette;
+        let y = middle - BUTTON / 2.0;
+        let PlacedSlot { share, live, .. } = placed;
+        let button = |control, label: &'static str| {
+            Touchable::round(control, label, x, y).arriving(share, live)
+        };
+        let ink = laid_over(palette.ink, palette.tint);
+        let area = Rect::new(x, y, placed.width, BUTTON);
+        match placed.slot {
+            Slot::Search => {
+                let what = button(Control::Search, texts.search_open()).hinted(self.keys("F"));
+                self.icon_button(what, Icon::Search, 1.0, ink, window, cx)
+            }
+            Slot::Pen => {
+                let flow = self.chrome.pen.value();
+                let label = if self.mode == Mode::Markup {
+                    texts.annotate_done()
+                } else {
+                    texts.annotate_start()
+                };
+                let what = button(Control::Pen, label).hinted(self.keys("E"));
+                self.icon_button(what, Icon::Markup, flow, ink, window, cx)
+            }
+            Slot::More => {
+                let what = button(Control::More, texts.common_more());
+                self.icon_button(what, Icon::More, 1.0, ink, window, cx)
+            }
+            Slot::Previous => {
+                let what = button(Control::PreviousHit, texts.search_previous());
+                self.icon_button(what, Icon::Up, share, ink, window, cx)
+            }
+            Slot::Next => {
+                let what = button(Control::NextHit, texts.search_next());
+                self.icon_button(what, Icon::Down, share, ink, window, cx)
+            }
+            Slot::CloseSearch => {
+                let what =
+                    button(Control::CloseSearch, texts.search_close()).hinted(texts.key_escape());
+                self.icon_button(what, Icon::Close, share, ink, window, cx)
+            }
+            Slot::Undo => {
+                let what = button(Control::Undo, texts.edit_undo());
+                self.icon_button(what, Icon::Undo, share, ink, window, cx)
+            }
+            Slot::ZoomOut => {
+                let what = button(Control::ZoomOut, texts.view_zoom_out());
+                self.icon_button(what, Icon::Minus, 1.0, ink, window, cx)
+            }
+            Slot::ZoomIn => {
+                let what = button(Control::ZoomIn, texts.view_zoom_in());
+                self.icon_button(what, Icon::Plus, 1.0, ink, window, cx)
+            }
+            Slot::ZoomValue => self.zoom_value(area, share, palette, window),
+            Slot::PageNumber => self.page_number(area, share, live, palette, window, cx),
+            Slot::Tool(tool) => self.tool_button(
+                tool,
+                (x, y),
+                Arrival {
+                    share,
+                    live,
+                    zone: Zone::Top,
+                },
+                palette,
+                window,
+                cx,
+            ),
+            Slot::Shades => self.shades(
+                area,
+                false,
+                Arrival {
+                    share,
+                    live,
+                    zone: Zone::Top,
+                },
+                palette,
+                window,
+                cx,
+            ),
+            Slot::Hits => {
+                let (number, rest) = self.hits_lettering(window);
+                let spoken = SharedString::from(self.hits_spoken());
+                place(area)
+                    .id("hits")
+                    .role(Role::Status)
+                    .aria_label(spoken)
+                    .child(drawing(move |bounds, window, _| {
+                        let opacity = arriving_opacity(share);
+                        let right = bounds.right() - px(HITS_PADDING);
+                        let rest_x = right - px(rest.width());
+                        let middle = bounds.center().y;
+                        rest.paint(rest_x, middle, Ink::new(palette.second).at(opacity), window);
+                        number.paint(
+                            rest_x - px(number.width()),
+                            middle,
+                            Ink::new(palette.ink).at(opacity),
+                            window,
+                        );
+                    }))
+                    .into_any_element()
+            }
+            Slot::Field => {
+                let field = place(Rect::new(x + 4.0, y, placed.width - 10.0, BUTTON))
+                    .opacity(arriving_opacity(share));
+                if live {
+                    field.child(self.search_field.clone()).into_any_element()
+                } else {
+                    field
+                        .child(self.leaving_query(palette, window))
+                        .into_any_element()
+                }
+            }
+        }
+    }
+
+    pub(super) fn zoom_value(
+        &self,
+        area: Rect,
+        share: f32,
+        palette: Palette,
+        window: &Window,
+    ) -> AnyElement {
+        let zoom = self
+            .current_tab()
+            .and_then(super::Tab::reader)
+            .map_or(1.0, |reader| reader.viewport.zoom());
+        let text = Lettering::shape(self.texts.percent(zoom as f32), Face::NUMBER, window);
+        place(area)
+            .child(drawing(move |bounds, window, _| {
+                let left = bounds.center().x - px(text.width() / 2.0);
+                let ink = Ink::new(palette.second).at(arriving_opacity(share));
+                text.paint(left, bounds.center().y, ink, window);
+            }))
+            .into_any_element()
+    }
+
+    fn leaving_query(&self, palette: Palette, window: &Window) -> impl IntoElement + use<> {
+        let text = Lettering::shape(self.texts.search_open(), Face::PLAIN, window);
+        drawing(move |bounds, window, _| {
+            text.paint(
+                bounds.left(),
+                bounds.center().y,
+                Ink::new(palette.second),
+                window,
+            );
+        })
+    }
+
+    pub(super) fn keys(&self, key: &str) -> SharedString {
+        if cfg!(target_os = "macos") {
+            format!("⌘{key}").into()
+        } else {
+            format!("{}+{key}", self.texts.key_control()).into()
+        }
+    }
+}
+
+fn bar_shadow(narrow: f32, palette: Palette) -> impl IntoElement {
+    drawing(move |bounds: Bounds<Pixels>, window, _| {
+        if narrow <= 0.0 {
+            return;
+        }
+        window.paint_drop_shadows(
+            bounds,
+            gpui::Corners::default(),
+            &[
+                gpui::BoxShadow::new(px(0.0), px(6.0), faded(palette.shade, narrow))
+                    .blur_radius(px(9.0))
+                    .spread_radius(px(-14.0 + 4.0 * (1.0 - bounds.size.height / px(BAR_HEIGHT)))),
+            ],
+        );
+    })
+}

@@ -1,0 +1,320 @@
+use super::Recto;
+use crate::chrome::{Mode, TabId};
+use crate::controls::Control;
+use crate::field::{Field, FieldEvent};
+use crate::session::{Opened, Reader, Refusal, Stage, Tab, open_file, title_of};
+use futures_channel::mpsc::UnboundedReceiver;
+use futures_util::StreamExt;
+use gpui::{Context, Entity, Focusable, PathPromptOptions, Window};
+use recto_render::Update;
+use std::path::{Path, PathBuf};
+
+const REMEMBERED_CLOSED_TABS: usize = 20;
+
+impl Recto {
+    pub fn open(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(open) = self.tabs.iter_mut().find(|tab| tab.path == path) {
+            let id = open.id;
+            let is_retried = matches!(open.stage, Stage::Failed(_));
+            if is_retried {
+                open.stage = Stage::Opening;
+            }
+            self.activate(id, window, cx);
+            if is_retried {
+                self.load(id, path, None, window, cx);
+            }
+            return;
+        }
+        let id = self.add_tab(&path, window, cx);
+        self.load(id, path, None, window, cx);
+    }
+
+    pub fn open_ready(
+        &mut self,
+        path: &Path,
+        result: Result<Opened, Refusal>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = self.add_tab(path, window, cx);
+        self.receive(id, result, window, cx);
+    }
+
+    fn add_tab(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) -> TabId {
+        self.next_tab += 1;
+        let id = TabId(self.next_tab);
+        let after = self
+            .current
+            .and_then(|current| self.position_of(current))
+            .map_or(self.tabs.len(), |position| position + 1);
+        self.tabs.insert(
+            after,
+            Tab {
+                id,
+                path: path.to_owned(),
+                title: title_of(path),
+                stage: Stage::Opening,
+            },
+        );
+        self.activate(id, window, cx);
+        id
+    }
+
+    fn load(
+        &mut self,
+        id: TabId,
+        path: PathBuf,
+        password: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let opening = cx
+            .background_executor()
+            .spawn(async move { open_file(&path, password.as_deref()) });
+        cx.spawn_in(window, async move |app, cx| {
+            let result = opening.await;
+            let _ = app.update_in(cx, |app, window, cx| {
+                app.receive(id, result, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn receive(
+        &mut self,
+        id: TabId,
+        result: Result<Opened, Refusal>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let frame = self.page_frame(window);
+        let is_current = self.current == Some(id);
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) else {
+            return;
+        };
+        match result {
+            Ok(opened) => {
+                let (reader, updates) = Reader::start(opened, frame);
+                self.listen(id, updates, cx);
+                self.apply_page_colors(&reader);
+                self.read_contents(id, &reader, cx);
+                if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
+                    tab.stage = Stage::Open(Box::new(reader));
+                }
+                if is_current {
+                    self.password_field
+                        .update(cx, |field, cx| field.set_text("", cx));
+                    self.focus.focus(window, cx);
+                    self.stir(cx);
+                }
+            }
+            Err(Refusal::Locked { rejected }) => {
+                tab.stage = Stage::Locked {
+                    rejected,
+                    trying: false,
+                };
+                if is_current {
+                    self.password_field.update(cx, Field::select_all);
+                    self.password_field.focus_handle(cx).focus(window, cx);
+                }
+            }
+            Err(Refusal::Failed(trouble)) => tab.stage = Stage::Failed(trouble),
+        }
+        cx.notify();
+    }
+
+    fn listen(&self, id: TabId, mut updates: UnboundedReceiver<Update>, cx: &mut Context<Self>) {
+        cx.spawn(async move |app, cx| {
+            while let Some(update) = updates.next().await {
+                let heard = app.update(cx, |app, cx| app.hear(id, update, cx));
+                if heard.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn read_contents(&self, id: TabId, reader: &Reader, cx: &mut Context<Self>) {
+        let document = reader.document.clone();
+        let reading = cx
+            .background_executor()
+            .spawn(async move { document.outline() });
+        cx.spawn(async move |app, cx| {
+            let contents = reading.await;
+            let _ = app.update(cx, |app, cx| {
+                if let Some(reader) = app
+                    .tabs
+                    .iter_mut()
+                    .find(|tab| tab.id == id)
+                    .and_then(Tab::reader_mut)
+                {
+                    reader.contents = contents;
+                }
+                if app.current == Some(id) {
+                    app.refresh_contents();
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn activate(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.current == Some(id) {
+            return;
+        }
+        if self.mode == Mode::Search {
+            self.set_mode(Mode::Read, window, cx);
+        }
+        self.drag = None;
+        self.close_menu(cx);
+        self.close_link(cx);
+        self.clear_selection(cx);
+        if let Some(reader) = self.current_tab().and_then(Tab::reader) {
+            reader.step_back();
+        }
+        self.current = Some(id);
+        self.editing_page = false;
+        if let Some(reader) = self.current_tab().and_then(Tab::reader) {
+            reader.come_forward();
+        }
+        self.chrome.arrival.jump(0.0);
+        self.chrome.arrival.aim(1.0);
+        self.refresh_contents();
+        self.password_field
+            .update(cx, |field, cx| field.set_text("", cx));
+        if self.is_locked() {
+            self.password_field.focus_handle(cx).focus(window, cx);
+        } else {
+            self.focus.focus(window, cx);
+        }
+        self.stir(cx);
+        cx.notify();
+    }
+
+    pub(super) fn close_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.current {
+            Some(id) => self.close(id, window, cx),
+            None => window.remove_window(),
+        }
+    }
+
+    pub(super) fn close(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(position) = self.position_of(id) else {
+            return;
+        };
+        if self.current == Some(id) {
+            if self.mode != Mode::Read {
+                self.set_mode(Mode::Read, window, cx);
+            }
+            let neighbour = self
+                .tabs
+                .get(position + 1)
+                .or_else(|| {
+                    position
+                        .checked_sub(1)
+                        .and_then(|before| self.tabs.get(before))
+                })
+                .map(|tab| tab.id);
+            match neighbour {
+                Some(neighbour) => self.activate(neighbour, window, cx),
+                None => {
+                    self.current = None;
+                    self.side_open = false;
+                    self.close_menu(cx);
+                    self.close_link(cx);
+                    self.clear_selection(cx);
+                    self.focus.focus(window, cx);
+                }
+            }
+        }
+        let tab = self.tabs.remove(position);
+        self.controls
+            .forget(|control| control == Control::Tab(id) || control == Control::CloseTab(id));
+        self.closed.push(tab.path);
+        if self.closed.len() > REMEMBERED_CLOSED_TABS {
+            self.closed.remove(0);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn reopen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(path) = self.closed.pop() {
+            self.open(path, window, cx);
+        }
+    }
+
+    pub(super) fn step_tab(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let count = self.tabs.len() as isize;
+        let position = self.current.and_then(|current| self.position_of(current));
+        if let Some(position) = position
+            && count > 1
+        {
+            let next = (position as isize + step).rem_euclid(count) as usize;
+            self.activate(self.tabs[next].id, window, cx);
+        }
+    }
+
+    pub(super) fn choose_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some(self.texts.welcome_title().into()),
+        });
+        cx.spawn_in(window, async move |app, cx| {
+            if let Ok(Ok(Some(paths))) = chosen.await {
+                let _ = app.update_in(cx, |app, window, cx| app.open_all(paths, window, cx));
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn open_all(
+        &mut self,
+        paths: impl IntoIterator<Item = PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for path in paths {
+            if !path.is_dir() {
+                self.open(path, window, cx);
+            }
+        }
+    }
+
+    pub(super) fn password_changed(
+        &mut self,
+        _: &Entity<Field>,
+        event: &FieldEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            FieldEvent::Submitted { .. } => self.unlock(window, cx),
+            FieldEvent::Changed => cx.notify(),
+            FieldEvent::Left => self.focus.focus(window, cx),
+        }
+    }
+
+    pub(super) fn unlock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let password = self.password_field.read(cx).text().to_owned();
+        if password.is_empty() {
+            self.password_field.focus_handle(cx).focus(window, cx);
+            return;
+        }
+        let Some(tab) = self.current_tab_mut() else {
+            return;
+        };
+        let Stage::Locked { trying, .. } = &mut tab.stage else {
+            return;
+        };
+        if std::mem::replace(trying, true) {
+            return;
+        }
+        let (id, path) = (tab.id, tab.path.clone());
+        self.load(id, path, Some(password), window, cx);
+        cx.notify();
+    }
+}

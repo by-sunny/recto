@@ -12,6 +12,14 @@ publish = false
 
 [workspace.dependencies]
 recto-document = { path = "crates/recto-document" }
+recto-edit = { path = "crates/recto-edit" }
+recto-i18n = { path = "crates/recto-i18n" }
+recto-render = { path = "crates/recto-render" }
+recto-text = { path = "crates/recto-text" }
+
+gpui = "=0.3.0"
+gpui_platform = "=0.3.0"
+gpui_renderer_wgpu = "=0.3.0"
 
 hayro = "=0.10.0"
 hayro-interpret = "=0.10.0"

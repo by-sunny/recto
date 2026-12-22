@@ -1,0 +1,37 @@
+[package]
+name = "recto"
+description = "A fast PDF viewer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+futures-channel = "0.3"
+futures-util = { version = "0.3", default-features = false }
+gpui.workspace = true
+gpui_platform = { workspace = true, features = ["font-kit", "wayland", "x11"] }
+image = { version = "0.25", default-features = false }
+kurbo.workspace = true
+recto-document.workspace = true
+recto-i18n.workspace = true
+recto-render.workspace = true
+recto-text.workspace = true
+unicode-segmentation = "1"
+url = "2"
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+ashpd = { version = "0.13", default-features = false, features = ["settings"] }
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["profiler", "test-support"] }
+gpui_platform = { workspace = true, features = ["test-support"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[target.'cfg(not(windows))'.dev-dependencies]
+gpui_renderer_wgpu = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

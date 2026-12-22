@@ -1,0 +1,393 @@
+use super::parts::{drawing, place, snapped};
+use super::{Recto, Shown};
+use crate::chrome::{
+    BAR_HEIGHT, BAR_PADDING, BUTTON, GROUP_MARGIN, GROUP_PADDING, Kit, Mode, Rect, Row, SIDE_WIDTH,
+    TAB_PADDING, TabLabel, TabStrip, TopGroups, top_groups,
+};
+use crate::controls::Control;
+use crate::lettering::{Face, Lettering};
+use crate::look::Look;
+use crate::motion::{Beat, mix};
+use crate::theme::Palette;
+use crate::viewport::Frame;
+use gpui::{Context, ExternalPaths, Focusable, SharedString, Window, fill, prelude::*, px};
+use std::rc::Rc;
+
+const WIDE_TOP: f32 = 76.0;
+const WIDE_BOTTOM: f32 = 76.0;
+const NARROW_TOP: f32 = 74.0;
+const NARROW_BOTTOM: f32 = 28.0;
+const PAGE_AT_ACTUAL_SIZE: f32 = 794.0;
+const PAGE_ROOM: f32 = 56.0;
+const TEXT_MARGIN: f32 = 0.127;
+const TOLERATED_OVERLAP_LEFT: f32 = 0.25;
+const TOLERATED_OVERLAP_RIGHT: f32 = 0.05;
+const COMFORTABLE_TAB: f32 = 104.0;
+const COMFORTABLE_SHARE: f32 = 0.75;
+const SHORTEST_TAB: f32 = 84.0;
+const RELUCTANCE: f32 = 16.0;
+const LEFT_GROUP_REST: f32 = GROUP_PADDING + BUTTON + 4.0 + 7.0;
+const RIGHT_GROUP: f32 = 118.0;
+const BAR_REST: f32 = BAR_PADDING + BUTTON + 8.0 + 14.0;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Room {
+    pub width: f32,
+    pub height: f32,
+    pub side: f32,
+}
+
+fn room_for_tabs(width: f32) -> f32 {
+    let page = (width - PAGE_ROOM).min(PAGE_AT_ACTUAL_SIZE);
+    let text = page * (1.0 - 2.0 * TEXT_MARGIN);
+    let text_left = (width - text) / 2.0;
+    text_left + text * TOLERATED_OVERLAP_LEFT - GROUP_MARGIN - LEFT_GROUP_REST
+}
+
+fn right_group_is_clear(width: f32) -> bool {
+    let page = (width - PAGE_ROOM).min(PAGE_AT_ACTUAL_SIZE);
+    let text = page * (1.0 - 2.0 * TEXT_MARGIN);
+    let covered = (width + text) / 2.0 - (width - GROUP_MARGIN - RIGHT_GROUP);
+    covered <= text * TOLERATED_OVERLAP_RIGHT
+}
+
+pub(super) fn needs_bar(room: Room, tabs: &[f32], is_bar: bool) -> bool {
+    let reluctance = if is_bar { RELUCTANCE } else { 0.0 };
+    let width = room.width - room.side - reluctance;
+    let needed: f32 = tabs
+        .iter()
+        .map(|natural| (natural * COMFORTABLE_SHARE).min(COMFORTABLE_TAB) + 2.0)
+        .sum();
+    room.height - reluctance < Kit::lowest_window()
+        || !right_group_is_clear(width)
+        || room_for_tabs(width) < needed
+}
+
+pub(super) struct Scene {
+    pub groups: TopGroups,
+    pub palette: Palette,
+    pub narrow: f32,
+    pub away: f32,
+    pub room: Room,
+}
+
+impl Recto {
+    fn room(&self, window: &Window) -> Room {
+        let size = window.viewport_size();
+        Room {
+            width: size.width.as_f32(),
+            height: size.height.as_f32(),
+            side: if self.side_open { SIDE_WIDTH } else { 0.0 },
+        }
+    }
+
+    pub(super) fn page_frame(&self, window: &Window) -> Frame {
+        let size = window.viewport_size();
+        let narrow = self.chrome.narrow.target();
+        Frame {
+            width: f64::from(size.width.as_f32() - self.chrome.side.value()),
+            height: f64::from(size.height.as_f32()),
+            top: f64::from(mix(WIDE_TOP, NARROW_TOP, narrow)),
+            bottom: f64::from(mix(WIDE_BOTTOM, NARROW_BOTTOM, narrow)),
+        }
+    }
+
+    fn tab_labels(&self, window: &Window) -> Vec<TabLabel> {
+        self.tabs
+            .iter()
+            .map(|tab| TabLabel {
+                id: tab.id,
+                title: tab.title.clone(),
+                natural: (Lettering::shape(tab.title.clone(), Face::STRONG, window).width()
+                    + TAB_PADDING * 2.0)
+                    .max(SHORTEST_TAB),
+            })
+            .collect()
+    }
+
+    pub(super) fn is_wide(&self) -> bool {
+        self.chrome.narrow.target() < 0.5
+    }
+
+    fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let now = cx.background_executor().now();
+        let first = self.shown.is_none();
+        let shown = Shown {
+            window: window.viewport_size(),
+            scale: window.scale_factor(),
+        };
+        let resized = self.shown.is_some_and(|before| before != shown);
+        self.shown = Some(shown);
+        self.still = cx.reduce_motion();
+        let seconds = self.metronome.beat(now, window.refresh_interval(cx));
+        let beat = Beat {
+            seconds: if first { 0.0 } else { seconds },
+            instant: self.still || first,
+        };
+        let share = |on: bool| if on { 1.0 } else { 0.0 };
+
+        let dark = self.preferences.appearance.is_dark(window.appearance());
+        self.chrome.dark.aim(share(dark));
+        self.chrome
+            .paper
+            .aim(share(dark && self.preferences.dark_pages));
+        if let Some(reader) = self.current_tab().and_then(super::Tab::reader) {
+            self.apply_page_colors(reader);
+        }
+
+        let room = self.room(window);
+        let labels = self.tab_labels(window);
+        let naturals: Vec<f32> = labels.iter().map(|label| label.natural).collect();
+        let bar = needs_bar(room, &naturals, !self.is_wide());
+        self.chrome.narrow.aim(share(bar));
+        self.chrome.side.aim(room.side);
+        self.chrome
+            .hidden
+            .aim(share(self.controls_hidden || self.tabs.is_empty()));
+
+        let pieces = self.row_pieces(bar, room, window, cx);
+        self.chrome.row.show(&pieces);
+        let tab_room = if bar {
+            room.width - BAR_REST - Row::natural_width(&pieces) - BAR_PADDING
+        } else {
+            room_for_tabs(room.width - room.side)
+        };
+        let tab_room = tab_room.min(TabStrip::natural_width(&labels)).max(0.0);
+        self.chrome
+            .tabs
+            .show(&labels, self.current, tab_room, resized);
+
+        let has_document = self.has_document();
+        let marking = self.mode == Mode::Markup && has_document;
+        self.chrome.pen.aim(share(marking));
+        self.chrome.halo.aim(self.shade.index() as f32);
+        let foot_in_use = self.foot_hovered
+            || self.editing_page
+            || matches!(
+                self.controls.focused(window),
+                Some(Control::PageNumber | Control::ZoomOut | Control::ZoomIn)
+            );
+        self.chrome.foot.aim(share(
+            has_document && !bar && (!self.resting || foot_in_use),
+        ));
+        self.chrome.menu.aim(share(self.menu.is_some()));
+        self.settle_kit(marking && !bar, room, resized);
+        self.settle_notices();
+
+        let mut moving = self.chrome.advance(beat);
+        moving |= self.controls.advance(beat);
+        moving |= self.side.advance(beat);
+        moving |= self.advance_side(beat, now);
+        moving |= self.scroll_while_selecting(beat.seconds);
+
+        let frame = self.page_frame(window);
+        self.with_reader(|reader| {
+            reader.viewport.resize(frame, &reader.pages);
+            if reader.viewport.advance(beat, now, &reader.pages) {
+                moving = true;
+            }
+        });
+        moving |= self.settle_side(first, window);
+        moving
+    }
+
+    fn settle_kit(&mut self, open: bool, room: Room, resized: bool) {
+        let pen = self
+            .chrome
+            .row
+            .center_from_right(crate::chrome::Slot::Pen)
+            .unwrap_or(BUTTON * 1.5 + 2.0);
+        let center = room.width - GROUP_MARGIN - GROUP_PADDING - pen;
+        let origin = Rect::new(
+            center - BUTTON / 2.0,
+            GROUP_MARGIN + GROUP_PADDING,
+            BUTTON,
+            BUTTON,
+        );
+        let goal = Kit::goal(room.width, room.height);
+        let origin = if self.still { goal } else { origin };
+        self.chrome.kit.aim(open, origin, goal, resized);
+    }
+
+    fn scene(&self, window: &Window) -> Scene {
+        let room = self.room(window);
+        let narrow = self.chrome.narrow.value();
+        let mut groups = top_groups(
+            room.width,
+            self.chrome.side.value(),
+            narrow,
+            self.chrome.tabs.width(),
+            self.chrome.row.width(),
+        );
+        groups.left = snapped(groups.left, window);
+        groups.right = snapped(groups.right, window);
+        Scene {
+            groups,
+            palette: Palette::between(self.chrome.dark.value())
+                .with_pages_of(Palette::between(self.chrome.paper.value())),
+            narrow,
+            away: self.chrome.hidden.value(),
+            room,
+        }
+    }
+
+    fn name_window(&mut self, window: &mut Window) {
+        let title = match self.current_tab() {
+            Some(tab) => SharedString::from(format!("{} · Recto", tab.title)),
+            None => SharedString::from("Recto"),
+        };
+        if self.window_title != title {
+            window.set_window_title(&title);
+            self.window_title = title;
+        }
+    }
+
+    fn keep_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editing_page && !self.page_field.focus_handle(cx).is_focused(window) {
+            self.editing_page = false;
+        }
+        let Some(focused) = window.focused(cx) else {
+            self.focus.focus(window, cx);
+            return;
+        };
+        if focused.is_rendered(window) {
+            self.unseen_focus = None;
+        } else if self.unseen_focus.as_ref() == Some(&focused) {
+            self.unseen_focus = None;
+            self.focus.focus(window, cx);
+        } else {
+            self.unseen_focus = Some(focused);
+            window.request_animation_frame();
+        }
+    }
+}
+
+impl Render for Recto {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.keep_focus(window, cx);
+        self.name_window(window);
+        let moving = self.settle(window, cx);
+        if moving {
+            window.request_animation_frame();
+        } else {
+            self.metronome.rest();
+        }
+        let scene = self.scene(window);
+        cx.set_global(Look {
+            palette: scene.palette,
+        });
+
+        let sheets = self.prepare_pages(&scene, window, cx);
+        let backdrop = Rc::new(self.backdrop(&sheets, &scene));
+        let pages = self.pages(sheets, &scene, window, cx);
+        let side = self.side(&scene, window, cx);
+        let top = self.top(&scene, &backdrop, window, cx);
+        let kit = self.kit(&scene, &backdrop, window, cx);
+        let foot = self.foot(&scene, &backdrop, window, cx);
+        let menu = self.menu(&scene, &backdrop, window, cx);
+        let notices = self.notices(&scene, &backdrop, window, cx);
+        let canvas = scene.palette.canvas;
+        let drop_frame = self.drop_frame(&scene);
+        let whole = Rect::new(0.0, 0.0, scene.room.width, scene.room.height);
+        let root = place(whole)
+            .overflow_hidden()
+            .key_context(crate::actions::WINDOW);
+        self.listen_to_actions(root, cx)
+            .on_mouse_move(
+                cx.listener(|app, event: &gpui::MouseMoveEvent, window, cx| {
+                    app.pointer_moved(event.position, window, cx);
+                }),
+            )
+            .on_drag_move::<ExternalPaths>(cx.listener(|app, _, _, cx| {
+                app.set_drag_over(true, cx);
+            }))
+            .on_drop(cx.listener(|app, paths: &ExternalPaths, window, cx| {
+                app.set_drag_over(false, cx);
+                app.open_all(paths.paths().to_vec(), window, cx);
+            }))
+            .child(drawing(move |bounds, window, _| {
+                window.paint_quad(fill(bounds, canvas));
+            }))
+            .child(pages)
+            .children(side)
+            .children(kit)
+            .children(top)
+            .children(foot)
+            .children(notices)
+            .children(menu)
+            .children(drop_frame)
+    }
+}
+
+impl Recto {
+    fn pointer_moved(
+        &mut self,
+        position: gpui::Point<gpui::Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.stir(cx);
+        let edge = px(8.0);
+        if self.controls_hidden
+            && (position.y < edge || position.y > window.viewport_size().height - edge)
+        {
+            self.hide_controls(false, cx);
+        }
+        if self.drag_over && !cx.has_active_drag() {
+            self.set_drag_over(false, cx);
+        }
+    }
+
+    fn set_drag_over(&mut self, over: bool, cx: &mut Context<Self>) {
+        if self.drag_over != over {
+            self.drag_over = over;
+            cx.notify();
+        }
+    }
+}
+
+pub(super) fn side_top(narrow: f32) -> f32 {
+    BAR_HEIGHT * narrow
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn room(width: f32) -> Room {
+        Room {
+            width,
+            height: 800.0,
+            side: 0.0,
+        }
+    }
+
+    #[test]
+    fn a_wide_window_keeps_its_groups() {
+        assert!(!needs_bar(room(1280.0), &[183.0, 135.0], false));
+        assert!(!needs_bar(room(960.0), &[183.0, 135.0], false));
+        assert!(!needs_bar(room(1280.0), &[200.0; 4], false));
+    }
+
+    #[test]
+    fn a_narrow_or_low_window_gets_the_bar() {
+        assert!(needs_bar(room(760.0), &[183.0, 135.0], false));
+        assert!(needs_bar(room(1280.0), &[200.0; 9], false));
+        let low = Room {
+            height: 420.0,
+            ..room(1280.0)
+        };
+        assert!(needs_bar(low, &[183.0], false));
+    }
+
+    #[test]
+    fn the_switch_does_not_flicker_at_its_edge() {
+        let edge = (600..1400)
+            .map(|width| width as f32)
+            .find(|width| !needs_bar(room(*width), &[183.0, 135.0], false));
+        let edge = edge.unwrap_or_default();
+        assert!(edge > 840.0 && edge < 940.0, "{edge}");
+        assert!(needs_bar(room(edge), &[183.0, 135.0], true));
+        assert!(!needs_bar(room(edge + 17.0), &[183.0, 135.0], true));
+    }
+}
