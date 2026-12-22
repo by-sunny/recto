@@ -12,7 +12,9 @@ NAMED = ["gpui", "hayro", "Inter", "Caveat", "Liberation Fonts"]
 def third_party():
     stored = json.loads((ROOT / "crates/recto/assets/licences.json").read_text("utf-8"))
     components, texts = stored["components"], stored["texts"]
-    missing = [name for name in NAMED if all(part[0] != name for part in components)]
+    reads_scans = "recto-ocr" in (ROOT / "crates/recto/Cargo.toml").read_text("utf-8")
+    named = [*NAMED, "rten"] if reads_scans else NAMED
+    missing = [name for name in named if all(part[0] != name for part in components)]
     if missing:
         sys.exit(f"the list of licences lacks {', '.join(missing)}")
     components.append(["Rust standard library", "", "MIT OR Apache-2.0", len(texts)])
