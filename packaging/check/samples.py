@@ -71,7 +71,11 @@ def scanned(folder):
         % SCAN,
         raw.read_bytes(),
     )
-    drawing = b"q %d 0 0 %d 0 0 cm /I Do Q" % (WIDTH, HEIGHT)
+    drawing = b"q %d 0 0 %d 0 0 cm /I Do Q\n0.078 0.549 0.353 rg 0 130 %d 150 re f" % (
+        WIDTH,
+        HEIGHT,
+        WIDTH,
+    )
     return document([*page(b"/XObject<</I 5 0 R>>"), stream(b"", drawing), picture])
 
 

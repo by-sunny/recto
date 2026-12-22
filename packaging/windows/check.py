@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 import ctypes
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -13,6 +12,9 @@ from pathlib import Path
 from package import manifest_tool
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "check"))
+from shell import Failure, powershell
+
 START = HERE.parent / "check/start.py"
 CLASSES = r"Software\Classes"
 EXTENSION = rf"{CLASSES}\.pdf"
@@ -70,12 +72,9 @@ def wait_until(what, condition, seconds=60):
 
 
 def check_details(program, work):
-    script = f"(Get-Item '{program}').VersionInfo | ConvertTo-Json"
-    details = subprocess.run(
-        ["powershell", "-NoProfile", "-Command", script], capture_output=True, text=True, check=True
-    ).stdout
-    if not re.search(r'"FileDescription":\s*"Recto"', details):
-        fail(f"the program does not name itself: {details}")
+    details = powershell(f"(Get-Item -LiteralPath '{program}').VersionInfo.FileDescription").strip()
+    if details != "Recto":
+        fail(f"the program calls itself {details!r}")
     manifest = work / "read.manifest"
     subprocess.run(
         [manifest_tool(), "-nologo", f"-inputresource:{program};#1", f"-out:{manifest}"], check=True
@@ -132,7 +131,8 @@ def check_setup(setup, work, report):
         if value(path, name) != wanted:
             fail(f"registry {path} [{name}] is {value(path, name)!r} instead of {wanted!r}")
     after = defaults()
-    if before[0] and after != before:
+    is_taken = "recto" in after[0].lower() and "recto" not in before[0].lower()
+    if is_taken or after[1:] != before[1:] or (before[0] and after != before):
         fail(f"PDF documents opened with {before}, now with {after}")
     say(f"installed for this user, offered under Open with, PDF documents still open with {after}")
     start(program, report / "setup")
@@ -172,8 +172,11 @@ def main():
     report.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
         work = Path(work).resolve()
-        check_archive(next(packages.glob("*.zip")), work, report)
-        check_setup(next(packages.glob("*-setup.exe")), work, report)
+        try:
+            check_archive(next(packages.glob("*.zip")), work, report)
+            check_setup(next(packages.glob("*-setup.exe")), work, report)
+        except (Failure, OSError, subprocess.SubprocessError) as failure:
+            fail(failure)
 
 
 main()

@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 import picture
+from shell import Failure, powershell
 
 HERE = Path(__file__).resolve().parent
 COLOURED = HERE / "coloured page.pdf"
@@ -17,7 +18,9 @@ SCANNED = HERE / "scanned page.pdf"
 DRAWING = "--recto-draw-pages"
 READING = "--recto-read-text"
 SETTINGS = {"language": "en", "appearance": "light", "dark-pages": False}
-VISIBLE = 0.08
+FIRST_PAGE = (200, 30, 120)
+SECOND_PAGE = (20, 140, 90)
+VISIBLE = {FIRST_PAGE: 0.08, SECOND_PAGE: 0.02}
 GONE = 0.01
 SCREEN = (1400, 1000)
 PRIVATE = [
@@ -30,10 +33,6 @@ PRIVATE = [
 ]
 
 
-class Failure(Exception):
-    pass
-
-
 def wait_for(what, seconds, look):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
@@ -44,17 +43,11 @@ def wait_for(what, seconds, look):
     raise Failure(f"{what}: not within {seconds} seconds")
 
 
-def powershell(script, seconds=60):
-    command = ["powershell", "-NoProfile", "-NonInteractive", "-Command", script]
-    done = subprocess.run(command, capture_output=True, text=True, timeout=seconds)
-    if done.returncode:
-        raise Failure(f"PowerShell failed: {done.stderr.strip()}")
-    return done.stdout
 
 
 class Linux:
     def __init__(self, program, home, report):
-        self.command = [shutil.which(program) or str(Path(program).resolve())]
+        self.command = [str(Path(shutil.which(program) or program).resolve())]
         self.home = home
         self.report = report
         self.environment = {
@@ -214,7 +207,6 @@ class Windows:
 
     def processes(self):
         text = powershell(
-            "[Console]::OutputEncoding = [Text.Encoding]::UTF8;"
             "ConvertTo-Json -Compress @(Get-CimInstance Win32_Process -Filter \"Name='recto.exe'\""
             " | Select-Object ProcessId, ExecutablePath, CommandLine)"
         )
@@ -247,7 +239,7 @@ class Windows:
         script = (
             "Get-WinEvent -FilterHashtable @{LogName='Application'; Level=2;"
             " StartTime=(Get-Date).AddMinutes(-10)} -ErrorAction SilentlyContinue"
-            " | Format-List TimeCreated, ProviderName, Message"
+            " | Format-List TimeCreated, ProviderName, Message; exit 0"
         )
         (self.report / "events.txt").write_text(powershell(script), "utf-8")
 
@@ -264,6 +256,8 @@ class Check:
         self.desk = desk
         self.home = home
         self.report = report
+        self.last = None
+        self.before = {}
 
     def say(self, text):
         print(f"ok: {text}", flush=True)
@@ -280,28 +274,32 @@ class Check:
                 return program
         return None
 
-    def share(self):
+    def share(self, colour):
         self.last = self.desk.screen()
-        return self.last.share_of()
+        return self.last.share_of(colour) - self.before.get(colour, 0)
+
+    def shows(self, colour):
+        return self.share(colour) > VISIBLE[colour]
 
     def keep(self, name):
         self.last.write(self.report / name)
 
     def opens_a_document(self):
+        self.before = {colour: self.share(colour) for colour in VISIBLE}
         began = time.monotonic()
-        first = self.desk.start(COLOURED, "program.log")
+        self.desk.start(COLOURED, "program.log")
         number, program = wait_for("the program runs", 30, self.main_process)
         self.say(f"the program runs: {program}")
         helper = wait_for("the helper process for drawing runs", 30, lambda: self.helper(DRAWING))
         if helper != program:
             raise Failure(f"the helper process is another program: {helper}")
         self.say("its helper process for drawing runs from the same file")
-        wait_for("the page is on the screen", 60, lambda: self.share() > VISIBLE)
+        wait_for("the page is on the screen", 60, lambda: self.shows(FIRST_PAGE))
         self.keep("1-coloured-page.png")
         self.say(f"the page is on the screen, {time.monotonic() - began:.1f} s after the start")
-        return first, number
+        return number
 
-    def hands_over(self):
+    def hands_over(self, number):
         second = self.desk.start(SCANNED, "second-start.log")
         try:
             code = second.wait(20)
@@ -309,14 +307,20 @@ class Check:
             raise Failure("the second start did not hand its document over") from None
         if code:
             raise Failure(f"the second start ended with code {code}")
-        wait_for("the second document is on the screen", 30, lambda: self.share() < GONE)
+        wait_for("the second document is on the screen", 30, lambda: self.shows(SECOND_PAGE))
+        if self.last.share_of(FIRST_PAGE) - self.before[FIRST_PAGE] > GONE:
+            raise Failure("both documents are on the screen, so there are two windows")
+        now = self.main_process()
+        if not now or now[0] != number:
+            raise Failure(f"the second document is shown by another process: {now}")
+        self.keep("2-handed-over.png")
         self.say("a second start hands its document to the running window")
 
     def reads_a_scan(self):
         folder = self.home / "recto/recognized-text"
         wait_for("recognised text of the scan", 180, lambda: any(folder.glob("*.page")))
-        self.share()
-        self.keep("2-scanned-page.png")
+        self.share(SECOND_PAGE)
+        self.keep("3-scanned-page.png")
         self.say("the text of a scanned page is recognised with the built-in models")
 
     def leaves_nothing(self, number):
@@ -325,8 +329,8 @@ class Check:
         self.say("the program and its helper processes end together")
 
     def run(self):
-        _, number = self.opens_a_document()
-        self.hands_over()
+        number = self.opens_a_document()
+        self.hands_over(number)
         if os.environ.get("CHECK_WITHOUT_RECOGNITION") != "1":
             self.reads_a_scan()
         self.leaves_nothing(number)
@@ -348,11 +352,14 @@ def main():
         check.run()
     except (Failure, OSError, subprocess.SubprocessError) as failure:
         print(f"{'::error::' if 'GITHUB_ACTIONS' in os.environ else 'FAILED: '}{failure}")
-        if getattr(check, "last", None):
+        if check.last:
             check.keep("failed.png")
-        for number, (program, line) in desk.processes().items():
-            print(f"running: {number} {program} {' '.join(line)}")
-        desk.evidence()
+        try:
+            for number, (program, line) in desk.processes().items():
+                print(f"running: {number} {program} {' '.join(line)}")
+            desk.evidence()
+        except (Failure, OSError, subprocess.SubprocessError) as another:
+            print(f"collecting the evidence failed too: {another}")
         for log in sorted(report.glob("*.log")):
             lines = log.read_text("utf-8", "replace").splitlines()[-20:]
             print("\n".join([f"last lines of {log.name}:", *lines]))

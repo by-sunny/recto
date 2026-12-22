@@ -1,7 +1,6 @@
 import struct
 import zlib
 
-PAGE = (200, 30, 120)
 NEAR = 45
 
 
@@ -11,7 +10,7 @@ class Picture:
         self.height = height
         self.rows = rows
 
-    def share_of(self, colour=PAGE):
+    def share_of(self, colour):
         step = max(1, self.width // 480)
         seen = near = 0
         for row in self.rows[::step]:
