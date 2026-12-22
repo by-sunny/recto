@@ -107,7 +107,8 @@ struct Case {
     report: Box<dyn Fn(Progress) + Send + Sync>,
     is_closed: AtomicBool,
     is_in_front: AtomicBool,
-    is_searched: AtomicBool,
+    searches_heard: AtomicU64,
+    searches_followed: AtomicU64,
     visible: AtomicU64,
     counts: AtomicU64,
     state: AtomicU64,
@@ -147,7 +148,8 @@ impl ReadingRoom {
             report: Box::new(report),
             is_closed: AtomicBool::new(false),
             is_in_front: AtomicBool::new(true),
-            is_searched: AtomicBool::new(false),
+            searches_heard: AtomicU64::new(0),
+            searches_followed: AtomicU64::new(0),
             visible: AtomicU64::new(pack(0, 1)),
             counts: AtomicU64::new(0),
             state: AtomicU64::new(ReadingState::Checking as u64),
@@ -156,7 +158,7 @@ impl ReadingRoom {
             let (shared, case) = (Arc::downgrade(shared), Arc::downgrade(&case));
             Arc::new(move || {
                 if let (Some(shared), Some(case)) = (shared.upgrade(), case.upgrade()) {
-                    case.is_searched.store(true, Ordering::Release);
+                    case.searches_heard.fetch_add(1, Ordering::AcqRel);
                     shared.wake_worker();
                 }
             })
@@ -280,7 +282,12 @@ impl Case {
     }
 
     fn is_searched(&self) -> bool {
-        self.is_searched.load(Ordering::Acquire)
+        self.searches_heard.load(Ordering::Acquire) > 0
+    }
+
+    fn is_behind(&self) -> bool {
+        let followed = self.searches_followed.load(Ordering::Acquire);
+        self.searches_heard.load(Ordering::Acquire) != followed
     }
 
     fn visible(&self) -> Range<usize> {
@@ -293,6 +300,7 @@ impl Case {
     }
 
     fn progress(&self, page: Option<usize>) -> Progress {
+        let is_behind = self.is_behind();
         let (read, expected) = unpack(self.counts.load(Ordering::Acquire));
         let states = [
             ReadingState::Checking,
@@ -301,11 +309,16 @@ impl Case {
             ReadingState::Unavailable,
         ];
         let state = self.state.load(Ordering::Acquire) as usize;
+        let state = states.get(state).copied().unwrap_or(ReadingState::Checking);
         Progress {
             page,
             read,
             expected,
-            state: states.get(state).copied().unwrap_or(ReadingState::Checking),
+            state: if is_behind && state == ReadingState::Finished {
+                ReadingState::Checking
+            } else {
+                state
+            },
         }
     }
 }
@@ -482,9 +495,13 @@ impl File {
 
     fn follow_the_user(&mut self) {
         let was_finished = self.pages.state() == ReadingState::Finished;
+        let searches = self.case.searches_heard.load(Ordering::Acquire);
+        let is_searched_again = self.case.is_behind();
         self.open_for_the_user();
         self.publish();
-        if was_finished && self.pages.state() != ReadingState::Finished {
+        let followed = &self.case.searches_followed;
+        followed.store(searches, Ordering::Release);
+        if is_searched_again || was_finished && self.pages.state() != ReadingState::Finished {
             self.report(self.case.progress(None));
         }
     }
@@ -740,7 +757,10 @@ fn attention_for(shared: &Shared, files: &[File], index: usize, page: usize) -> 
                     && file.pages.has_work_in(&file.case.visible())
             })
     };
-    if current.is_closed() || !is_in_sight && has_more_urgent_page() {
+    let is_searched_elsewhere = files.iter().enumerate().any(|(other, file)| {
+        other != index && file.case.is_in_front() && !file.case.is_closed() && file.case.is_behind()
+    });
+    if current.is_closed() || is_searched_elsewhere || !is_in_sight && has_more_urgent_page() {
         return Attention::Stop;
     }
     let rest = shared.rest_needed();
