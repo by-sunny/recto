@@ -14,7 +14,7 @@ use gpui::{
     TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowHandle, WindowOptions, point,
     px, size,
 };
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 use std::sync::mpsc::{Receiver, channel};
 use std::thread::{self, JoinHandle};
@@ -29,6 +29,7 @@ const USUAL_SHAPE: WindowShape = WindowShape {
     is_maximized: false,
 };
 const OWN_FRAME: &str = "RECTO_OWN_FRAME";
+const CAN_COME_FORWARD: bool = cfg!(any(windows, target_os = "macos"));
 const DRAWS_ITS_TITLEBAR: bool = cfg!(any(windows, target_os = "macos"));
 
 type FirstFile = (PathBuf, Result<Opened, Refusal>);
@@ -55,7 +56,7 @@ impl Shelves {
     fn in_folders(folders: &Folders) -> Self {
         Self {
             settings: Shelf::new(&folders.settings, "settings"),
-            memory: Shelf::new(&folders.memory, "history"),
+            memory: Shelf::new(&folders.memory, "history").without_copies(),
         }
     }
 
@@ -120,10 +121,21 @@ pub fn visit_from(arguments: impl IntoIterator<Item = PathBuf>) -> Visit {
             visit.new_window = true;
         } else {
             let path = std::path::absolute(&argument).unwrap_or(argument);
-            visit.paths.push(path);
+            visit.paths.push(without_detours(path));
         }
     }
     visit
+}
+
+fn without_detours(path: PathBuf) -> PathBuf {
+    if !path.components().any(|part| part == Component::ParentDir) {
+        return path;
+    }
+    let direct = path.parent().and_then(|folder| {
+        let folder = folder.canonicalize().ok()?;
+        Some(folder.join(path.file_name()?))
+    });
+    direct.unwrap_or(path)
 }
 
 pub fn launch(
@@ -297,6 +309,9 @@ pub fn open_new_window(paths: Vec<PathBuf>, cx: &mut App) {
 
 async fn receive_visits(mut visits: UnboundedReceiver<(Visit, Option<Answer>)>, cx: &mut AsyncApp) {
     while let Some((visit, answer)) = visits.next().await {
+        if answer.as_ref().is_some_and(|answer| !answer.is_awaited()) {
+            continue;
+        }
         cx.update(|cx| welcome(visit, cx));
         if let Some(answer) = answer {
             answer.taken();
@@ -328,9 +343,10 @@ fn seen_window(cx: &mut App) -> Option<WindowHandle<Recto>> {
         .into_iter()
         .filter_map(|window| window.downcast::<Recto>())
         .find(|window| {
-            window
-                .update(cx, |_, window, _| window.visibility().is_visible())
-                .unwrap_or(false)
+            CAN_COME_FORWARD
+                || window
+                    .update(cx, |_, window, _| window.visibility().is_visible())
+                    .unwrap_or(false)
         })
 }
 
@@ -345,5 +361,17 @@ mod tests {
         assert_eq!(visit.paths.len(), 2);
         assert!(visit.paths.iter().all(|path| path.is_absolute()));
         assert!(visit.paths[0].ends_with("a.pdf"));
+    }
+
+    #[test]
+    fn a_way_back_in_a_path_is_taken_out() {
+        let folder = std::env::temp_dir().canonicalize().expect("a folder");
+        let around = folder
+            .join("..")
+            .join(folder.file_name().unwrap_or_default());
+        let visit = visit_from([around.join("a.pdf")]);
+        assert_eq!(visit.paths, [folder.join("a.pdf")]);
+        let missing = PathBuf::from("/nowhere/at/../all.pdf");
+        assert_eq!(visit_from([missing.clone()]).paths, [missing]);
     }
 }

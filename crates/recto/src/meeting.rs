@@ -39,6 +39,16 @@ impl Answer {
     pub fn taken(mut self) {
         let _ = writeln!(self.0, "{TAKEN}");
     }
+
+    pub fn is_awaited(&self) -> bool {
+        let mut stream = &self.0;
+        if stream.set_nonblocking(true).is_err() {
+            return true;
+        }
+        let read = stream.read(&mut [0_u8; 1]);
+        let _ = stream.set_nonblocking(false);
+        read.is_err_and(|error| error.kind() == io::ErrorKind::WouldBlock)
+    }
 }
 
 impl Visit {
@@ -219,6 +229,20 @@ mod tests {
             Meeting::Alone
         ));
         assert!(started.elapsed() < PATIENCE * 2);
+    }
+
+    #[test]
+    fn a_visitor_who_has_left_is_noticed() {
+        let folder = empty_folder();
+        let (sender, answers) = channel();
+        host_in(&folder).welcome(move |_, answer| sender.send(answer).is_ok());
+        let place = folder.join("open-test.socket");
+        let visitor = UnixStream::connect(place).expect("the door is open");
+        writeln!(&visitor, "{{\"paths\":[]}}").expect("a message");
+        let answer = answers.recv().expect("an answer");
+        assert!(answer.is_awaited());
+        drop(visitor);
+        assert!(!answer.is_awaited());
     }
 
     #[test]

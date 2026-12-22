@@ -14,6 +14,12 @@ const BETWEEN_TRIES: Duration = Duration::from_millis(10);
 #[derive(Debug, Clone)]
 pub struct Shelf {
     path: PathBuf,
+    keeps_damaged: bool,
+}
+
+struct Hold {
+    _lock: File,
+    is_alone: bool,
 }
 
 enum Contents {
@@ -26,6 +32,14 @@ impl Shelf {
     pub fn new(folder: &Path, name: &str) -> Self {
         Self {
             path: folder.join(name).with_extension("json"),
+            keeps_damaged: true,
+        }
+    }
+
+    pub fn without_copies(self) -> Self {
+        Self {
+            keeps_damaged: false,
+            ..self
         }
     }
 
@@ -40,19 +54,23 @@ impl Shelf {
         if let Some(folder) = self.path.parent() {
             create_private_folder(folder)?;
         }
-        let _lock = self.lock()?;
-        let mut entries = match self.contents()? {
+        let hold = self.lock()?;
+        let contents = self.contents()?;
+        let is_damaged = matches!(contents, Contents::Damaged);
+        if is_damaged && self.keeps_damaged {
+            fs::rename(&self.path, self.path.with_extension("damaged.json"))?;
+        }
+        let mut entries = match contents {
             Contents::Whole(entries) => entries,
-            Contents::Missing => Entries::new(),
-            Contents::Damaged => {
-                fs::rename(&self.path, self.path.with_extension("damaged.json"))?;
-                Entries::new()
-            }
+            Contents::Missing | Contents::Damaged => Entries::new(),
         };
         let before = entries.clone();
         change(&mut entries);
-        if entries != before {
-            self.write(&entries)?;
+        let unfinished = self.unfinished(&hold);
+        if entries != before || is_damaged {
+            self.write(&entries, &unfinished)?;
+        } else if hold.is_alone {
+            let _ = fs::remove_file(&unfinished);
         }
         Ok(entries)
     }
@@ -70,7 +88,7 @@ impl Shelf {
         Ok(serde_json::from_slice(&bytes).map_or(Contents::Damaged, Contents::Whole))
     }
 
-    fn lock(&self) -> io::Result<File> {
+    fn lock(&self) -> io::Result<Hold> {
         let lock = File::options()
             .create(true)
             .truncate(false)
@@ -78,10 +96,18 @@ impl Shelf {
             .open(self.path.with_extension("lock"))?;
         for _ in 0..TRIES {
             match lock.try_lock() {
-                Ok(()) => return Ok(lock),
+                Ok(()) => {
+                    return Ok(Hold {
+                        _lock: lock,
+                        is_alone: true,
+                    });
+                }
                 Err(TryLockError::WouldBlock) => thread::sleep(BETWEEN_TRIES),
                 Err(TryLockError::Error(error)) if error.kind() == ErrorKind::Unsupported => {
-                    return Ok(lock);
+                    return Ok(Hold {
+                        _lock: lock,
+                        is_alone: false,
+                    });
                 }
                 Err(TryLockError::Error(error)) => return Err(error),
             }
@@ -89,17 +115,29 @@ impl Shelf {
         Err(ErrorKind::TimedOut.into())
     }
 
-    fn write(&self, entries: &Entries) -> io::Result<()> {
-        let target = fs::canonicalize(&self.path).unwrap_or_else(|_| self.path.clone());
-        let unfinished = target.with_extension(format!("{}.unfinished", std::process::id()));
-        let written = write_whole(&unfinished, entries).and_then(|()| {
+    fn target(&self) -> PathBuf {
+        fs::canonicalize(&self.path).unwrap_or_else(|_| self.path.clone())
+    }
+
+    fn unfinished(&self, hold: &Hold) -> PathBuf {
+        let target = self.target();
+        if hold.is_alone {
+            target.with_extension("unfinished")
+        } else {
+            target.with_extension(format!("{}.unfinished", std::process::id()))
+        }
+    }
+
+    fn write(&self, entries: &Entries, unfinished: &Path) -> io::Result<()> {
+        let target = self.target();
+        let written = write_whole(unfinished, entries).and_then(|()| {
             if let Ok(known) = fs::metadata(&target) {
-                fs::set_permissions(&unfinished, known.permissions())?;
+                fs::set_permissions(unfinished, known.permissions())?;
             }
-            fs::rename(&unfinished, &target)
+            fs::rename(unfinished, &target)
         });
         if written.is_err() {
-            let _ = fs::remove_file(&unfinished);
+            let _ = fs::remove_file(unfinished);
         }
         written
     }
