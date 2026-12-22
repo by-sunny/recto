@@ -7,7 +7,8 @@ use crate::actions::{
     PreviousSlide, PreviousTab, Quit, ReopenTab, ScreenDown, ScreenUp, ScrollDown, ScrollLeft,
     ScrollRight, ScrollUp, SelectAllText, ShowContinuous, ShowInfo, ShowSettings, ShowShortcuts,
     ShowSinglePage, ShowTwoPages, ShowTwoPagesWithCover, ToggleBlack, ToggleControls,
-    ToggleFullScreen, ToggleMarkup, ToggleSidebar, TurnLeft, TurnRight, ZoomIn, ZoomOut,
+    ToggleFullScreen, ToggleMarkup, ToggleMenu, ToggleSidebar, TurnLeft, TurnRight, ZoomIn,
+    ZoomOut,
 };
 use crate::arrangement::PageLayout;
 use crate::chrome::Mode;
@@ -71,6 +72,7 @@ impl Recto {
             .on_action(cx.listener(|app, _: &ShowSettings, window, cx| {
                 app.toggle_panel(Page::Settings, window, cx);
             }))
+            .on_action(cx.listener(|app, _: &ToggleMenu, window, cx| app.toggle_menu(window, cx)))
             .on_action(cx.listener(|app, _: &ShowShortcuts, window, cx| {
                 app.toggle_panel(Page::Shortcuts, window, cx);
             }))

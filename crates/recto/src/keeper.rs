@@ -1,6 +1,6 @@
-use crate::preferences::Preferences;
+use crate::preferences::{Appearance, Preferences};
 use crate::storage::{Entries, Shelf};
-use gpui::{App, BorrowAppContext, Global, SharedString, Task};
+use gpui::{App, BorrowAppContext, Global, SharedString, Task, WindowAppearance};
 use std::time::Duration;
 
 const WRITES_AFTER: Duration = Duration::from_millis(400);
@@ -34,7 +34,7 @@ impl Keeper {
             keeper.now = keeper.stored.clone();
             keeper.shelf = Some(shelf);
         });
-        Self::apply_motion(cx);
+        Self::apply(cx);
     }
 
     pub fn preferences(cx: &App) -> &Preferences {
@@ -52,7 +52,7 @@ impl Keeper {
             keeper.now != before
         });
         if changed {
-            Self::apply_motion(cx);
+            Self::apply(cx);
             Self::write_soon(cx);
         }
     }
@@ -77,12 +77,17 @@ impl Keeper {
 
     pub fn hear_system_motion(reduced: bool, cx: &mut App) {
         cx.update_global(|keeper: &mut Self, _| keeper.system_reduces_motion = reduced);
-        Self::apply_motion(cx);
+        Self::apply(cx);
     }
 
-    fn apply_motion(cx: &mut App) {
+    fn apply(cx: &mut App) {
         let reduced = Self::reduces_motion(cx);
         cx.set_reduce_motion(reduced);
+        cx.set_window_appearance(match Self::preferences(cx).appearance {
+            Appearance::System => None,
+            Appearance::Light => Some(WindowAppearance::Light),
+            Appearance::Dark => Some(WindowAppearance::Dark),
+        });
     }
 
     fn write_soon(cx: &mut App) {
@@ -112,7 +117,7 @@ impl Keeper {
                     }
                     Err(error) => keeper.failure = Some(error.to_string().into()),
                 });
-                Self::apply_motion(cx);
+                Self::apply(cx);
             });
         });
         cx.global_mut::<Self>().writing = Some(writing);
@@ -154,7 +159,7 @@ impl Keeper {
                     let before = keeper.stored.clone();
                     keeper.adopt(&entries, &before);
                 });
-                Self::apply_motion(cx);
+                Self::apply(cx);
             });
         });
         cx.global_mut::<Self>().checking = Some(checking);

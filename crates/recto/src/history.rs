@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 const DOCUMENTS: &str = "documents";
 const SESSION: &str = "session";
 const CURRENT: &str = "current";
+const WINDOW: &str = "window";
 const MOST_DOCUMENTS: usize = 200;
 const LONGEST_SESSION: usize = 60;
 
@@ -31,8 +32,16 @@ pub struct Session {
     pub current: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WindowShape {
+    pub width: f32,
+    pub height: f32,
+    pub is_maximized: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct History {
+    pub window: Option<WindowShape>,
     pub documents: Vec<Remembered>,
     pub session: Session,
 }
@@ -44,6 +53,7 @@ pub enum Change {
     Forget(PathBuf),
     Clear,
     Session(Session),
+    Window(WindowShape),
 }
 
 fn rounded(value: f64) -> f64 {
@@ -194,6 +204,14 @@ impl Change {
                 entries.insert(SESSION.to_owned(), json!(paths));
                 entries.insert(CURRENT.to_owned(), json!(session.current));
             }
+            Self::Window(shape) => {
+                let shape = json!({
+                    "width": shape.width.round(),
+                    "height": shape.height.round(),
+                    "maximized": shape.is_maximized,
+                });
+                entries.insert(WINDOW.to_owned(), shape);
+            }
         }
     }
 }
@@ -223,7 +241,21 @@ impl History {
             .take(LONGEST_SESSION)
             .collect();
         let current = entries.get(CURRENT).and_then(Value::as_u64).unwrap_or(0);
+        let window = entries.get(WINDOW).and_then(|shape| {
+            let edge = |key: &str| {
+                shape
+                    .get(key)
+                    .and_then(Value::as_f64)
+                    .map(|edge| edge as f32)
+            };
+            Some(WindowShape {
+                width: edge("width")?,
+                height: edge("height")?,
+                is_maximized: shape.get("maximized").and_then(Value::as_bool) == Some(true),
+            })
+        });
         Self {
+            window,
             documents,
             session: Session {
                 paths,

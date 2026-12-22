@@ -15,6 +15,7 @@ mod licences;
 mod look;
 mod meeting;
 mod memory;
+mod menus;
 mod momentum;
 mod patches;
 mod scroller;

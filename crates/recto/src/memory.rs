@@ -1,4 +1,4 @@
-use crate::history::{Change, History, Reading, Session};
+use crate::history::{Change, History, Reading, Session, WindowShape};
 use crate::storage::{Entries, Shelf};
 use gpui::{App, BorrowAppContext, EntityId, Global, Task};
 use std::path::Path;
@@ -91,6 +91,12 @@ impl Memory {
         if windows.len() > 1 {
             windows.retain(|(known, _)| *known != window);
             Self::note_session(cx);
+        }
+    }
+
+    pub fn window_is(shape: WindowShape, cx: &mut App) {
+        if Self::history(cx).window != Some(shape) {
+            Self::note(Change::Window(shape), cx);
         }
     }
 

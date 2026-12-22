@@ -26,6 +26,7 @@ use crate::chrome::{Chrome, Mode, Rect, Shade, TabId, Tool};
 use crate::controls::{Control, Controls};
 use crate::field::{Field, Kind};
 use crate::glass::Pane;
+use crate::history::WindowShape;
 use crate::keeper::Keeper;
 use crate::lettering::Face;
 use crate::look::Look;
@@ -95,6 +96,7 @@ pub struct Recto {
     panel: panel::Panel,
     rail: rail::Rail,
     casing: casing::Casing,
+    shape: Option<WindowShape>,
     pretended_frame: Option<Pretended>,
     moves_window_from: Option<gpui::Point<Pixels>>,
     held_tab: Option<ordering::HeldTab>,
@@ -157,6 +159,7 @@ impl Recto {
             cx.observe_global_in::<Keeper>(window, Self::follow_preferences),
             cx.observe_global_in::<Memory>(window, |_, _, cx| cx.notify()),
             cx.observe_window_activation(window, Self::window_activated),
+            cx.observe_window_bounds(window, Self::note_window),
             cx.on_app_quit(Self::quitting),
             cx.on_release(Self::released),
         ];
@@ -187,6 +190,7 @@ impl Recto {
             panel: panel::Panel::default(),
             rail: rail::Rail::default(),
             casing: casing::Casing::default(),
+            shape: None,
             pretended_frame: None,
             moves_window_from: None,
             held_tab: None,
@@ -221,6 +225,7 @@ impl Recto {
             _subscriptions: subscriptions,
         };
         app.describe_fields(cx);
+        crate::menus::show(texts, cx);
         app
     }
 
@@ -252,6 +257,7 @@ impl Recto {
         let now = Keeper::preferences(cx).clone();
         if now.language != self.preferences.language {
             self.texts = texts_of(&now);
+            crate::menus::show(self.texts, cx);
             self.describe_fields(cx);
         }
         let written = self.author_field.read(cx).text().trim().to_owned();

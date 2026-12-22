@@ -1,9 +1,9 @@
 use super::Recto;
 use crate::chrome::TabId;
-use crate::history::{Reading, Session};
+use crate::history::{Reading, Session, WindowShape};
 use crate::memory::Memory;
 use crate::session::{Stage, Tab, title_of};
-use gpui::{App, Context, Window};
+use gpui::{App, Context, Window, WindowBounds};
 
 impl Recto {
     pub fn lay_asleep(&mut self, session: Session, cx: &mut Context<Self>) {
@@ -85,14 +85,36 @@ impl Recto {
         Memory::window_shows(self.id, session, cx);
     }
 
+    pub(super) fn note_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (bounds, is_maximized) = match window.inner_window_bounds() {
+            WindowBounds::Windowed(bounds) => (bounds, false),
+            WindowBounds::Maximized(bounds) => (bounds, true),
+            WindowBounds::Fullscreen(_) => return,
+        };
+        self.shape = Some(WindowShape {
+            width: bounds.size.width.as_f32().round(),
+            height: bounds.size.height.as_f32().round(),
+            is_maximized,
+        });
+        cx.notify();
+    }
+
     pub(super) fn quitting(&mut self, cx: &mut Context<Self>) -> std::future::Ready<()> {
         self.note_reading(cx);
+        self.note_shape(cx);
         cx.global_mut::<Memory>().write_now();
         std::future::ready(())
     }
 
     pub(super) fn released(&mut self, cx: &mut App) {
         self.note_reading(cx);
+        self.note_shape(cx);
         Memory::window_closed(self.id, cx);
+    }
+
+    fn note_shape(&self, cx: &mut App) {
+        if let Some(shape) = self.shape {
+            Memory::window_is(shape, cx);
+        }
     }
 }

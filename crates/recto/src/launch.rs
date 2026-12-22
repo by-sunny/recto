@@ -1,5 +1,5 @@
 use crate::app::{Recto, prepare, texts_of};
-use crate::history::{History, Session};
+use crate::history::{History, Session, WindowShape};
 use crate::keeper::Keeper;
 use crate::meeting::{Answer, Meeting, Visit, meet, room_of_this_display};
 use crate::memory::Memory;
@@ -10,14 +10,23 @@ use crate::system::follow_reduced_motion;
 use futures_channel::mpsc::{UnboundedReceiver, unbounded};
 use futures_util::StreamExt;
 use gpui::{
-    App, AppContext, AsyncApp, Bounds, Entity, QuitMode, SharedString, TitlebarOptions, Window,
-    WindowBounds, WindowDecorations, WindowHandle, WindowOptions, point, px, size,
+    App, AppContext, AsyncApp, Bounds, Entity, Pixels, QuitMode, SharedString, Size,
+    TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowHandle, WindowOptions, point,
+    px, size,
 };
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, channel};
 use std::thread::{self, JoinHandle};
 
 const NAME: &str = "Recto";
 const APP_ID: &str = "recto";
+const LEAST: Size<Pixels> = size(px(480.0), px(360.0));
+const LARGEST: Size<Pixels> = size(px(8000.0), px(8000.0));
+const USUAL_SHAPE: WindowShape = WindowShape {
+    width: 1280.0,
+    height: 860.0,
+    is_maximized: false,
+};
 const OWN_FRAME: &str = "RECTO_OWN_FRAME";
 const DRAWS_ITS_TITLEBAR: bool = cfg!(any(windows, target_os = "macos"));
 
@@ -29,9 +38,14 @@ struct Shelves {
 }
 
 #[derive(Default)]
-struct Beginning {
+struct Stored {
     settings: Entries,
     memory: Entries,
+    window: Option<WindowShape>,
+}
+
+#[derive(Default)]
+struct Beginning {
     first: Option<FirstFile>,
     asleep: Session,
 }
@@ -50,31 +64,41 @@ impl Shelves {
     }
 }
 
+impl Stored {
+    fn read(shelves: Option<&Shelves>) -> (Self, Session) {
+        let Some(shelves) = shelves else {
+            return Default::default();
+        };
+        let (settings, memory) = (shelves.settings.read(), shelves.memory.read());
+        let History {
+            window, session, ..
+        } = History::read(&memory);
+        let session = if Preferences::read(&settings).reopens {
+            session
+        } else {
+            Session::default()
+        };
+        let stored = Self {
+            settings,
+            memory,
+            window,
+        };
+        (stored, session)
+    }
+}
+
 impl Beginning {
-    fn read(shelves: Option<&Shelves>, path: Option<PathBuf>) -> Self {
-        let (settings, memory) = shelves
-            .map(|shelves| (shelves.settings.read(), shelves.memory.read()))
-            .unwrap_or_default();
-        let mut asleep = Session::default();
-        if Preferences::read(&settings).reopens {
-            asleep = History::read(&memory).session;
-            asleep.paths.retain(|known| Some(known) != path.as_ref());
-        }
+    fn open(path: Option<PathBuf>, mut asleep: Session) -> Self {
+        asleep.paths.retain(|known| Some(known) != path.as_ref());
         let path = path.or_else(|| {
             let current = asleep.current.min(asleep.paths.len().saturating_sub(1));
-            asleep.current = current;
             asleep.paths.get(current).cloned()
         });
         let first = path.map(|path| {
             let result = open_file(&path, None);
             (path, result)
         });
-        Self {
-            settings,
-            memory,
-            first,
-            asleep,
-        }
+        Self { first, asleep }
     }
 }
 
@@ -117,7 +141,7 @@ pub fn launch(
     let mut paths = visit.paths.into_iter();
     let first = paths.next();
     let rest: Vec<_> = paths.collect();
-    let beginning = start_reading(shelves.as_ref(), first);
+    let reading = Reading::start(shelves.as_ref(), first);
     let (sender, visits) = unbounded::<(Visit, Option<Answer>)>();
     if let Meeting::First(host) = meeting {
         let sender = sender.clone();
@@ -137,11 +161,13 @@ pub fn launch(
             eprintln!("recto: {error}");
         }
         follow_reduced_motion(cx);
-        let opened = cx.open_window(options(cx), move |window, cx| {
-            let beginning = beginning.join();
-            if let Some(shelves) = shelves {
-                shelves.put_to_use(&beginning.settings, beginning.memory, cx);
-            }
+        let stored = reading.stored();
+        let options = options(stored.window, cx);
+        if let Some(shelves) = shelves {
+            shelves.put_to_use(&stored.settings, stored.memory, cx);
+        }
+        let opened = cx.open_window(options, move |window, cx| {
+            let beginning = reading.beginning();
             let recto = new_recto(window, cx);
             recto.update(cx, |recto, cx| {
                 recto.lay_asleep(beginning.asleep, cx);
@@ -167,39 +193,63 @@ pub fn launch(
     });
 }
 
-enum Reading {
-    Running(JoinHandle<Beginning>),
-    Done(Box<Beginning>),
+struct Reading {
+    stored: Receiver<Stored>,
+    beginning: Option<JoinHandle<Beginning>>,
+    path: Option<PathBuf>,
 }
 
 impl Reading {
-    fn join(self) -> Beginning {
-        match self {
-            Self::Running(reading) => reading.join().unwrap_or_default(),
-            Self::Done(beginning) => *beginning,
+    fn start(shelves: Option<&Shelves>, first: Option<PathBuf>) -> Self {
+        let own = shelves.map(|shelves| Shelves {
+            settings: shelves.settings.clone(),
+            memory: shelves.memory.clone(),
+        });
+        let (sender, stored) = channel();
+        let path = first.clone();
+        let beginning = thread::Builder::new()
+            .name("recto-open".into())
+            .spawn(move || {
+                let (stored, session) = Stored::read(own.as_ref());
+                let _ = sender.send(stored);
+                Beginning::open(first, session)
+            })
+            .ok();
+        Self {
+            stored,
+            beginning,
+            path,
         }
+    }
+
+    fn stored(&self) -> Stored {
+        self.stored.recv().unwrap_or_default()
+    }
+
+    fn beginning(self) -> Beginning {
+        self.beginning
+            .and_then(|beginning| beginning.join().ok())
+            .unwrap_or_else(|| Beginning::open(self.path, Session::default()))
     }
 }
 
-fn start_reading(shelves: Option<&Shelves>, first: Option<PathBuf>) -> Reading {
-    let own = shelves.map(|shelves| Shelves {
-        settings: shelves.settings.clone(),
-        memory: shelves.memory.clone(),
-    });
-    let path = first.clone();
-    thread::Builder::new()
-        .name("recto-open".into())
-        .spawn(move || Beginning::read(own.as_ref(), path))
-        .map_or_else(
-            |_| Reading::Done(Box::new(Beginning::read(shelves, first))),
-            Reading::Running,
-        )
-}
-
-fn options(cx: &App) -> WindowOptions {
-    let bounds = Bounds::centered(None, size(px(1280.0), px(860.0)), cx);
+fn options(shape: Option<WindowShape>, cx: &App) -> WindowOptions {
+    let shape = shape.unwrap_or(USUAL_SHAPE);
+    let whole = cx
+        .primary_display()
+        .map_or(LARGEST, |display| display.bounds().size);
+    let edge = |wanted: f32, least: Pixels, most: Pixels| px(wanted).min(most).max(least);
+    let wanted = size(
+        edge(shape.width, LEAST.width, whole.width),
+        edge(shape.height, LEAST.height, whole.height),
+    );
+    let bounds = Bounds::centered(None, wanted, cx);
     WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_bounds: Some(if shape.is_maximized {
+            WindowBounds::Maximized(bounds)
+        } else {
+            WindowBounds::Windowed(bounds)
+        }),
         titlebar: Some(TitlebarOptions {
             title: Some(SharedString::from(NAME)),
             appears_transparent: DRAWS_ITS_TITLEBAR,
@@ -208,7 +258,7 @@ fn options(cx: &App) -> WindowOptions {
         app_owns_titlebar_drag: cfg!(target_os = "macos"),
         window_decorations: std::env::var_os(OWN_FRAME).map(|_| WindowDecorations::Client),
         app_id: Some(APP_ID.to_owned()),
-        window_min_size: Some(size(px(480.0), px(360.0))),
+        window_min_size: Some(LEAST),
         inactive_frame_interval: None,
         ..WindowOptions::default()
     }
@@ -220,7 +270,8 @@ fn new_recto(window: &mut Window, cx: &mut App) -> Entity<Recto> {
 }
 
 pub fn open_new_window(paths: Vec<PathBuf>, cx: &mut App) {
-    let opened = cx.open_window(options(cx), move |window, cx| {
+    let shape = Memory::history(cx).window;
+    let opened = cx.open_window(options(shape, cx), move |window, cx| {
         let recto = new_recto(window, cx);
         recto.update(cx, |recto, cx| {
             for path in paths {
