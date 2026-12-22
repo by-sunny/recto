@@ -56,3 +56,6 @@ jobs:
       - name: Run tests
         if: ${{ !cancelled() }}
         run: cargo test --workspace --locked --no-fail-fast
+      - name: Show how the printing test went on Windows
+        if: ${{ runner.os == 'Windows' && !cancelled() }}
+        run: cargo test --workspace --locked --lib chosen_pages_arrive_in_a_file -- --nocapture
