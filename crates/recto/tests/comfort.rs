@@ -2,14 +2,15 @@
 mod support;
 
 use gpui::{
-    Decorations, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, Tiling,
-    WindowButton, WindowButtonLayout, point, px, size,
+    AppContext, Context, Decorations, Modifiers, MouseButton, MouseExitEvent, MouseMoveEvent,
+    ScrollDelta, ScrollEvent, TestAppContext, Tiling, Window, WindowButton, WindowButtonLayout,
+    WindowOptions, point, px, size,
 };
 use recto::arrangement::PageLayout;
 use recto::chrome::TabId;
 use recto::preferences::{Appearance, Preferences};
-use recto::{Control, Page, remember_in, remembered_session};
-use recto_i18n::Language;
+use recto::{Control, Page, Recto, SideView, remember_in, remembered_session};
+use recto_i18n::{Language, Texts};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -273,6 +274,17 @@ fn recent_documents_can_be_opened_forgotten_and_cleared(cx: &mut TestAppContext)
         stage.settle();
     }
     assert!(stage.bounds(Control::RecentDocument(2)).is_some());
+    let folder_of_newest = files[2].parent().expect("a folder");
+    let elsewhere = folder_of_newest.with_extension("unplugged");
+    fs::rename(folder_of_newest, &elsewhere).expect("the drive is unplugged");
+    stage.click(Control::RecentDocument(0));
+    stage.settle();
+    assert_eq!(stage.read(|recto| recto.tab_titles()), ["Three"]);
+    stage.keys("secondary-w");
+    stage.settle();
+    assert!(stage.bounds(Control::RecentDocument(2)).is_some());
+    fs::rename(&elsewhere, folder_of_newest).expect("the drive is back");
+    fs::write(folder_of_newest.join("Neighbour.pdf"), "").expect("a neighbour");
     fs::remove_file(&files[2]).expect("the newest file disappears");
     stage.click(Control::RecentDocument(0));
     stage.settle();
@@ -730,4 +742,368 @@ fn random_comfort_never_breaks_anything(cx: &mut TestAppContext) {
     stage.play(Duration::from_secs(2));
     let asked: usize = (0..120).map(|_| stage.frame()).sum();
     assert_eq!(asked, 0);
+}
+
+fn act(stage: &mut Stage, act: impl FnOnce(&mut Recto, &mut Window, &mut Context<Recto>)) {
+    let app = stage.app.clone();
+    stage
+        .cx
+        .update(|window, cx| app.update(cx, |recto, cx| act(recto, window, cx)));
+    stage.settle();
+}
+
+fn clear_the_list(stage: &mut Stage) {
+    open_page(stage, Page::Recent);
+    stage.keys("up");
+    stage.keys("enter");
+    stage.keys("escape");
+    stage.settle();
+}
+
+fn move_to(stage: &mut Stage, x: f32, y: f32, pressed: Option<MouseButton>) {
+    stage.cx.simulate_event(MouseMoveEvent {
+        position: point(px(x), px(y)),
+        pressed_button: pressed,
+        modifiers: Modifiers::default(),
+    });
+    stage.frame();
+}
+
+fn press_at(stage: &mut Stage, x: f32, y: f32) {
+    let position = point(px(x), px(y));
+    stage
+        .cx
+        .simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
+    stage.frame();
+}
+
+fn release_at(stage: &mut Stage, x: f32, y: f32) {
+    let position = point(px(x), px(y));
+    stage
+        .cx
+        .simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+    stage.settle();
+}
+
+fn middle_of(stage: &mut Stage, control: Control) -> (f32, f32) {
+    let middle = stage.bounds(control).expect("a control").center();
+    (middle.x.as_f32(), middle.y.as_f32())
+}
+
+#[gpui::test]
+fn a_locked_document_is_not_written_while_it_waits(cx: &mut TestAppContext) {
+    let folder = own_folder();
+    let mut stage = Stage::open(cx, 1280.0, 800.0);
+    remember(&mut stage, &folder);
+    stage.show(&[Sample::of_pages(2).file("Known.pdf"), encrypted()]);
+    wait_until_written(&mut stage);
+    let history = stored(&folder, "history.json");
+    assert!(history.contains("Known"), "{history}");
+    assert!(!history.contains("Secret"), "{history}");
+}
+
+#[gpui::test]
+fn a_cleared_list_stays_empty_with_two_windows(cx: &mut TestAppContext) {
+    let folder = own_folder();
+    let mut stage = Stage::open(cx, 1280.0, 800.0);
+    remember(&mut stage, &folder);
+    stage.show(&[Sample::of_pages(2).file("First.pdf")]);
+    let second = stage.cx.update(|_, cx| {
+        cx.open_window(WindowOptions::default(), |window, cx| {
+            cx.new(|cx| Recto::new(Texts::new(Language::En), window, cx))
+        })
+    });
+    stage.settle();
+    drop(second);
+    let other = stage
+        .cx
+        .cx
+        .windows()
+        .into_iter()
+        .filter_map(|window| window.downcast::<Recto>())
+        .next_back()
+        .expect("a second window");
+    for name in ["One.pdf", "Two.pdf"] {
+        let file = Sample::of_pages(2).file(name);
+        other
+            .update(stage.cx, |recto, window, cx| recto.open(file, window, cx))
+            .expect("the second window is there");
+        stage.settle();
+    }
+    wait_until_written(&mut stage);
+    let history = stored(&folder, "history.json");
+    assert!(history.contains("First") && history.contains("Two"));
+    clear_the_list(&mut stage);
+    other
+        .update(stage.cx, |recto, window, cx| {
+            recto.activate(TabId(1), window, cx);
+        })
+        .expect("the second window is there");
+    stage.settle();
+    wait_until_written(&mut stage);
+    let history = stored(&folder, "history.json");
+    assert!(!history.contains(".pdf"), "{history}");
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn clearing_is_made_up_for_after_a_failed_write(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = own_folder();
+    let mut stage = Stage::open(cx, 1280.0, 800.0);
+    remember(&mut stage, &folder);
+    stage.show(&[Sample::of_pages(2).file("Known.pdf")]);
+    wait_until_written(&mut stage);
+    assert!(stored(&folder, "history.json").contains("Known"));
+    let allow = |mode| {
+        fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).expect("the own folder");
+    };
+    allow(0o500);
+    clear_the_list(&mut stage);
+    wait_until_written(&mut stage);
+    allow(0o700);
+    for _ in 0..3 {
+        wait_until_written(&mut stage);
+    }
+    let history = stored(&folder, "history.json");
+    assert!(!history.contains("Known"), "{history}");
+}
+
+#[gpui::test]
+fn no_copy_keeps_a_cleared_list(cx: &mut TestAppContext) {
+    let folder = own_folder();
+    let damaged = "{\"documents\":[{\"path\":\"/home/ada/Old.pdf\"}],\"session\":[";
+    fs::write(folder.join("history.json"), damaged).expect("a damaged file");
+    fs::write(folder.join("history.unfinished"), damaged).expect("a file from a crash");
+    let mut stage = Stage::open(cx, 1280.0, 800.0);
+    remember(&mut stage, &folder);
+    stage.show(&[Sample::of_pages(2).file("Known.pdf")]);
+    wait_until_written(&mut stage);
+    clear_the_list(&mut stage);
+    wait_until_written(&mut stage);
+    for entry in fs::read_dir(&folder).expect("the own folder").flatten() {
+        let content = fs::read_to_string(entry.path()).unwrap_or_default();
+        assert!(!content.contains(".pdf\""), "{:?}", entry.path());
+    }
+}
+
+#[gpui::test]
+fn a_setting_changed_back_during_the_write_stays_changed(cx: &mut TestAppContext) {
+    let folder = own_folder();
+    let mut stage = Stage::open(cx, 1280.0, 800.0);
+    remember(&mut stage, &folder);
+    let set = |stage: &mut Stage, reopens: bool| {
+        let app = stage.app.clone();
+        stage.cx.update(|_, cx| {
+            app.update(cx, |recto, cx| {
+                let preferences = Preferences {
+                    reopens,
+                    ..recto.preferences().clone()
+                };
+                recto.set_preferences(preferences, cx);
+            });
+        });
+    };
+    set(&mut stage, true);
+    let is_written = || stored(&folder, "settings.json").contains("true");
+    for _ in 0..100 {
+        let executor = stage.cx.executor();
+        while !is_written() && executor.tick() {}
+        if let Some(clock) = executor.dispatcher().as_test() {
+            clock.advance_clock_to_next_timer();
+        }
+        if is_written() {
+            break;
+        }
+    }
+    assert!(is_written());
+    set(&mut stage, false);
+    wait_until_written(&mut stage);
+    wait_until_written(&mut stage);
+    assert!(!stage.read(|recto| recto.preferences().reopens));
+    assert!(!stored(&folder, "settings.json").contains("true"));
+}
+
+#[gpui::test]
+fn nothing_follows_the_pointer_without_a_button(cx: &mut TestAppContext) {
+    let mut stage = Stage::open(cx, 1280.0, 800.0);
+    let files = ["One.pdf", "Two.pdf", "Three.pdf"].map(|name| Sample::of_pages(1).file(name));
+    stage.show(&files);
+    let (first, last) = (
+        middle_of(&mut stage, Control::Tab(TabId(1))),
+        middle_of(&mut stage, Control::Tab(TabId(3))),
+    );
+    press_at(&mut stage, first.0, first.1);
+    move_to(&mut stage, first.0 + 20.0, 400.0, None);
+    move_to(&mut stage, last.0 + 5.0, 400.0, None);
+    stage.settle();
+    let titles = stage.read(|recto| recto.tab_titles());
+    assert_eq!(titles, ["One", "Two", "Three"]);
+
+    press_at(&mut stage, last.0, last.1);
+    stage.keys("f5");
+    stage.settle();
+    release_at(&mut stage, last.0, last.1);
+    stage.keys("escape");
+    stage.settle();
+    move_to(&mut stage, last.0 - 20.0, 400.0, None);
+    move_to(&mut stage, first.0 - 5.0, 400.0, None);
+    stage.settle();
+    let titles = stage.read(|recto| recto.tab_titles());
+    assert_eq!(titles, ["One", "Two", "Three"]);
+}
+
+#[gpui::test]
+fn the_scroll_mark_is_let_go_in_every_case(cx: &mut TestAppContext) {
+    for (height, key, back) in [
+        (1400.0, "ctrl-tab", "ctrl-tab"),
+        (800.0, "ctrl-tab", "ctrl-tab"),
+        (800.0, "f5", "escape"),
+    ] {
+        let mut app = cx.new_app();
+        let mut stage = Stage::open(&mut app, 1280.0, height);
+        stage.show(&[
+            Sample::of_pages(1).file("Short.pdf"),
+            Sample::of_pages(500).file("Long.pdf"),
+        ]);
+        move_to(&mut stage, 1275.0, 60.0, None);
+        stage.settle();
+        press_at(&mut stage, 1275.0, 60.0);
+        move_to(&mut stage, 1275.0, 100.0, Some(MouseButton::Left));
+        assert!(page(&mut stage) > 0);
+        stage.keys(key);
+        stage.settle();
+        release_at(&mut stage, 1275.0, 100.0);
+        stage.keys(back);
+        stage.settle();
+        let before = page(&mut stage);
+        move_to(&mut stage, 1275.0, 300.0, None);
+        move_to(&mut stage, 640.0, 600.0, None);
+        stage.settle();
+        assert_eq!(page(&mut stage), before, "{height} {key}");
+    }
+}
+
+#[gpui::test]
+fn the_glass_slider_is_let_go_with_its_page(cx: &mut TestAppContext) {
+    let mut stage = Stage::open(cx, 1280.0, 800.0);
+    stage.show(&[Sample::of_pages(3).file("One.pdf")]);
+    open_page(&mut stage, Page::Menu);
+    act(&mut stage, |recto, window, cx| {
+        recto.show_page(Page::Settings, window, cx);
+    });
+    let row = stage.bounds(Control::Entry(3)).expect("the slider");
+    let (x, y) = (row.right().as_f32() - 100.0, row.center().y.as_f32());
+    press_at(&mut stage, x, y);
+    stage.keys("escape");
+    stage.settle();
+    release_at(&mut stage, x, y);
+    act(&mut stage, |recto, window, cx| {
+        recto.show_page(Page::Settings, window, cx);
+    });
+    let before = stage.read(|recto| recto.preferences().frost);
+    move_to(&mut stage, 300.0, 500.0, None);
+    stage.settle();
+    assert_eq!(stage.read(|recto| recto.preferences().frost), before);
+}
+
+#[gpui::test]
+fn the_scroll_mark_goes_when_the_pointer_leaves(cx: &mut TestAppContext) {
+    let mut stage = Stage::open(cx, 1280.0, 800.0);
+    stage.show(&[Sample::of_pages(50).file("Fifty.pdf")]);
+    move_to(&mut stage, 1275.0, 300.0, None);
+    stage.play(Duration::from_millis(500));
+    assert!(stage.read(|recto| recto.scroll_mark_opacity()) > 0.9);
+    stage.cx.simulate_event(MouseExitEvent {
+        position: point(px(1281.0), px(300.0)),
+        pressed_button: None,
+        modifiers: Modifiers::default(),
+    });
+    stage.play(Duration::from_secs(5));
+    assert_eq!(stage.read(|recto| recto.scroll_mark_opacity()), 0.0);
+}
+
+#[gpui::test]
+fn one_swipe_turns_one_slide(cx: &mut TestAppContext) {
+    let mut stage = Stage::open(cx, 1280.0, 800.0);
+    stage.show(&[Sample::of_pages(40).file("Talk.pdf")]);
+    stage.keys("f5");
+    stage.settle();
+    let swipe = |stage: &mut Stage, distance: f32| {
+        for _ in 0..20 {
+            stage.cx.simulate_event(ScrollEvent {
+                position: point(px(640.0), px(400.0)),
+                delta: ScrollDelta::Pixels(point(px(0.0), px(-distance))),
+                ..ScrollEvent::default()
+            });
+            stage.frame();
+        }
+    };
+    swipe(&mut stage, 25.0);
+    assert_eq!(page(&mut stage), 1);
+    swipe(&mut stage, -25.0);
+    assert_eq!(page(&mut stage), 0);
+    for slide in 1..=3 {
+        stage.play(Duration::from_millis(300));
+        swipe(&mut stage, 25.0);
+        assert_eq!(page(&mut stage), slide);
+    }
+}
+
+#[gpui::test]
+fn the_sidebar_switch_works_below_the_own_frame(cx: &mut TestAppContext) {
+    let mut stage = Stage::open(cx, 1600.0, 900.0);
+    let sections = [("A", 0), ("B", 20)];
+    stage.show(&[Sample::of_pages(30)
+        .with_sections(&sections)
+        .file("Sections.pdf")]);
+    let buttons = WindowButtonLayout {
+        left: [None; 3],
+        right: [
+            Some(WindowButton::Minimize),
+            Some(WindowButton::Close),
+            None,
+        ],
+    };
+    let frame = Decorations::Client {
+        tiling: Tiling::default(),
+    };
+    act(&mut stage, |recto, _, cx| {
+        recto.pretend_decorations((frame, Some(buttons)), cx);
+    });
+    stage.keys("f9");
+    stage.settle();
+    for (control, view) in [
+        (Control::ShowContents, SideView::Contents),
+        (Control::ShowPages, SideView::Pages),
+    ] {
+        stage.click(control);
+        stage.settle();
+        assert_eq!(stage.read(|recto| recto.side_view()), view);
+    }
+}
+
+#[gpui::test]
+fn commands_choices_and_switches_are_told_apart(cx: &mut TestAppContext) {
+    let mut stage = Stage::open(cx, 1280.0, 800.0);
+    stage.cx.simulate_accessibility_activation();
+    stage.show(&[Sample::of_pages(3).file("One.pdf")]);
+    open_page(&mut stage, Page::View);
+    let tree = spoken(&mut stage);
+    let role_of = |name: &str| {
+        let at = tree.find(&format!("\"{name}\"")).expect("an entry");
+        let from = tree[..at].rfind("\"role\"").expect("a role");
+        tree[from..]
+            .split('"')
+            .nth(3)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let roles = ["Rotate left", "Single page", "Full screen"].map(role_of);
+    assert!(roles[0].eq_ignore_ascii_case("menuItem"), "{roles:?}");
+    assert!(roles[1].eq_ignore_ascii_case("menuItemRadio"), "{roles:?}");
+    assert!(
+        roles[2].eq_ignore_ascii_case("menuItemCheckBox"),
+        "{roles:?}"
+    );
 }
