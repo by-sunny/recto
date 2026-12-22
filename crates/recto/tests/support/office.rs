@@ -47,6 +47,7 @@ struct State {
     desktop: Option<Answer>,
     installed: Vec<Printer>,
     has_no_service: bool,
+    is_asleep: bool,
     nearby: Option<Vec<Printer>>,
     connected: Option<Option<Printer>>,
     printed: Option<Answer>,
@@ -152,6 +153,14 @@ impl PretendedOffice {
         self.state().has_no_service = true;
     }
 
+    pub fn falls_asleep(&self) {
+        self.state().is_asleep = true;
+    }
+
+    pub fn wakes_up(&self) {
+        self.state().is_asleep = false;
+    }
+
     pub fn finds_nearby(&self, printers: Vec<Printer>) {
         self.state().nearby = Some(printers);
     }
@@ -212,7 +221,8 @@ impl Office for PretendedOffice {
         answer.give()
     }
 
-    fn installed(&self, _: &Control) -> Result<Vec<Printer>, Failure> {
+    fn installed(&self, control: &Control) -> Result<Vec<Printer>, Failure> {
+        self.wait_for(control, |state| (!state.is_asleep).then_some(()));
         let state = self.state();
         if state.has_no_service {
             Err(Failure::NoPrintService)

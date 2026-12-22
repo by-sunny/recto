@@ -1,4 +1,6 @@
 mod card;
+mod lists;
+mod preview;
 mod rows;
 mod strip;
 mod view;

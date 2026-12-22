@@ -439,7 +439,7 @@ fn the_menu_opens_works_by_keyboard_and_closes(cx: &mut TestAppContext) {
     stage.click(Control::More);
     stage.settle();
     assert_eq!(stage.read(|recto| recto.chrome().menu.value()), 1.0);
-    for _ in 0..6 {
+    for _ in 0..7 {
         stage.keys("down");
     }
     stage.keys("enter");

@@ -10,7 +10,7 @@ use recto::chrome::{Mode, Shade, TabId, Tool};
 use recto::printing::PrintControl;
 use recto::printing::choices::PageChoice;
 use recto::recto_edit::{AnnotationContent, EditSession, FieldValue};
-use recto::recto_print::{Hint, Orientation, Pages, Printer, Scaling, Settings};
+use recto::recto_print::{Abilities, Hint, Orientation, Pages, Paper, Printer, Scaling, Settings};
 use recto::{Control, Recto, remember_in};
 use recto_document::{Document, PageRect};
 use recto_i18n::{Language, Texts};
@@ -493,6 +493,70 @@ fn without_printers_or_service_the_dialog_says_so(cx: &mut TestAppContext) {
     stage.keys("escape");
     stage.settle();
     assert!(!stage.read(|recto| recto.is_choosing_print()));
+}
+
+#[gpui::test]
+fn the_dialog_opens_before_a_slow_service_answers(cx: &mut TestAppContext) {
+    let office = PretendedOffice::without_desktop_dialog(two_printers());
+    office.falls_asleep();
+    let mut stage = open_dialog(cx, &Sample::of_pages(3).file("Slow.pdf"), &office);
+    stage.cx.simulate_accessibility_activation();
+    stage.settle();
+    assert!(spoken(&mut stage).contains("Looking for printers…"));
+    press(&mut stage, PrintControl::Pages(1));
+    stage.keys("enter");
+    stage.settle();
+    assert!(office.orders().is_empty());
+    office.wakes_up();
+    stage.wait_for("the printers", |recto| {
+        recto
+            .print_choices()
+            .is_some_and(|choices| choices.order().is_some())
+    });
+    stage.settle();
+    office.prints(Answer::Sent);
+    stage.keys("enter");
+    stage.wait_for("the message", |recto| recto.message().is_some());
+    assert_eq!(printed_settings(&office).pages, Pages::Current);
+}
+
+#[gpui::test]
+fn a_long_list_shows_the_chosen_paper_and_follows_the_keyboard(cx: &mut TestAppContext) {
+    let papers = (0..60)
+        .filter_map(|number| {
+            Paper::from_standard_name(&format!("custom_p{number}_{}x250mm", 100 + number))
+        })
+        .collect();
+    let many = Abilities {
+        papers,
+        default_paper: 45,
+        ..abilities()
+    };
+    let printer = Printer::pretended("Wide", true, many);
+    let office = PretendedOffice::without_desktop_dialog(vec![printer]);
+    let mut stage = open_dialog(cx, &Sample::of_pages(1).file("Papers.pdf"), &office);
+    for _ in 0..4 {
+        stage.keys("tab");
+    }
+    assert_eq!(stage.focused(), Some(at(PrintControl::Papers)));
+    stage.press_and_release("enter");
+    stage.settle();
+    assert_eq!(stage.focused(), Some(at(PrintControl::Listed(45))));
+    for _ in 0..12 {
+        stage.keys("down");
+        stage.frame();
+    }
+    stage.settle();
+    assert_eq!(stage.focused(), Some(at(PrintControl::Listed(57))));
+    let row = stage.bounds(at(PrintControl::Listed(57))).expect("the row");
+    let start = stage.bounds(at(PrintControl::Start)).expect("the button");
+    assert!(row.bottom() < start.top());
+    stage.press_and_release("enter");
+    stage.settle();
+    office.prints(Answer::Sent);
+    press(&mut stage, PrintControl::Start);
+    stage.wait_for("the message", |recto| recto.message().is_some());
+    assert_eq!(printed_settings(&office).paper.width, 157.0);
 }
 
 #[gpui::test]

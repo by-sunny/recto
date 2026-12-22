@@ -25,9 +25,9 @@ const RADIUS: f32 = 10.0;
 const CHECK_ROOM: f32 = 22.0;
 const CHEVRON_ROOM: f32 = 16.0;
 const STEP_BUTTON: f32 = 28.0;
-const FIELD_HEIGHT: f32 = 26.0;
+pub(super) const FIELD_HEIGHT: f32 = 26.0;
 const FIELD_RADIUS: f32 = 8.0;
-const FIELD_PADDING: f32 = 9.0;
+pub(super) const FIELD_PADDING: f32 = 9.0;
 const FADING: f32 = 18.0;
 
 #[derive(Clone, Copy)]
@@ -65,6 +65,13 @@ pub(super) struct Stepper {
     pub field: Entity<Field>,
     pub field_width: f32,
     pub around: (SharedString, SharedString),
+}
+
+pub(super) struct Framed {
+    pub field: Entity<Field>,
+    pub area: Rect,
+    pub around: (SharedString, SharedString),
+    pub padding: f32,
 }
 
 pub(super) fn segments_width(options: &[&'static str], window: &Window) -> f32 {
@@ -310,34 +317,38 @@ impl Recto {
             stepper.field_width,
             FIELD_HEIGHT,
         );
-        parts.push(self.framed_field(
-            stepper.field,
+        let has_sign = stepper.around.0.len() + stepper.around.1.len() > 0;
+        let framed = Framed {
+            field: stepper.field,
             area,
-            stepper.around,
-            (live, palette),
-            window,
-            cx,
-        ));
+            around: stepper.around,
+            padding: if has_sign {
+                FIELD_PADDING
+            } else {
+                FIELD_PADDING / 2.0
+            },
+        };
+        parts.push(self.framed_field(framed, &easel, window, cx));
         parts
     }
 
     pub(super) fn framed_field(
         &self,
-        field: Entity<Field>,
-        area: Rect,
-        (before, after): (SharedString, SharedString),
-        (live, palette): (bool, Palette),
+        framed: Framed,
+        easel: &Easel,
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
+        let Framed {
+            field,
+            area,
+            around: (before, after),
+            padding,
+        } = framed;
+        let palette = easel.palette;
         let before = Lettering::shape(before, Face::NUMBER, window);
         let after = Lettering::shape(after, Face::NUMBER, window);
-        let is_focused = live && field.read(cx).is_focused(window);
-        let padding = if before.width() + after.width() > 0.0 {
-            FIELD_PADDING
-        } else {
-            FIELD_PADDING / 2.0
-        };
+        let is_focused = easel.live && field.read(cx).is_focused(window);
         let inner = Rect::new(
             padding + before.width(),
             0.0,
