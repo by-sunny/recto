@@ -18,9 +18,15 @@ impl Recto {
         self.held_tab.is_some_and(|held| held.is_moving)
     }
 
+    pub(super) fn only_tab_moves_the_window(&self) -> bool {
+        self.tabs.len() == 1 && self.casing.can_be_moved
+    }
+
     pub(super) fn take_tab(&mut self, id: TabId, position: Point<Pixels>) {
-        if self.tabs.len() == 1 && self.casing.can_be_moved {
-            self.moves_window_from = Some(position);
+        if self.only_tab_moves_the_window() {
+            if !self.casing.leaves_the_mouse_to_the_system() {
+                self.moves_window_from = Some(position);
+            }
             return;
         }
         let left = self
