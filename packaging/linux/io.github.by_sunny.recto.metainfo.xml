@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.by_sunny.recto</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
+  <name>Recto</name>
+  <developer id="io.github.by_sunny">
+    <name>Sunny</name>
+  </developer>
+  <summary>View, annotate and fill in PDF documents</summary>
+  <summary xml:lang="de">PDF-Dokumente ansehen, mit Anmerkungen versehen und ausfüllen</summary>
+  <summary xml:lang="es">Ver, anotar y rellenar documentos PDF</summary>
+  <summary xml:lang="fr">Lire, annoter et remplir des documents PDF</summary>
+  <summary xml:lang="it">Leggi, annota e compila documenti PDF</summary>
+  <summary xml:lang="pl">Przeglądanie i wypełnianie dokumentów PDF oraz dodawanie adnotacji</summary>
+  <summary xml:lang="pt-BR">Leia, anote e preencha documentos PDF</summary>
+  <summary xml:lang="tr">PDF belgelerini görüntüleyin, doldurun ve açıklama ekleyin</summary>
+  <description>
+    <p>Recto is a viewer for PDF documents. It opens several documents in tabs and saves annotations and form entries in the PDF file.</p>
+    <p xml:lang="de">Recto ist ein Betrachter für PDF-Dokumente. Mehrere Dokumente öffnen sich in Tabs, Anmerkungen und Formulareingaben werden in der PDF-Datei gespeichert.</p>
+    <p xml:lang="es">Recto es un visor de documentos PDF. Abre varios documentos en pestañas y guarda las anotaciones y los datos de los formularios en el archivo PDF.</p>
+    <p xml:lang="fr">Recto est un lecteur de documents PDF. Il ouvre plusieurs documents dans des onglets et enregistre les annotations et les saisies de formulaire dans le fichier PDF.</p>
+    <p xml:lang="it">Recto è un lettore di documenti PDF. Apre più documenti in schede e salva le annotazioni e i dati dei moduli nel file PDF.</p>
+    <p xml:lang="pl">Recto to przeglądarka dokumentów PDF. Otwiera wiele dokumentów w kartach, a adnotacje i dane z formularzy zapisuje w pliku PDF.</p>
+    <p xml:lang="pt-BR">O Recto é um leitor de documentos PDF. Ele abre vários documentos em abas e salva as anotações e os dados dos formulários no arquivo PDF.</p>
+    <p xml:lang="tr">Recto bir PDF belgesi görüntüleyicisidir. Birden çok belgeyi sekmelerde açar, açıklamaları ve form girişlerini PDF dosyasına kaydeder.</p>
+    <ul>
+      <li>Continuous, single page and two page layouts, dark pages and a presentation mode</li>
+      <li xml:lang="de">Seiten fortlaufend, einzeln oder zu zweit, dunkle Seiten und eine Präsentation</li>
+      <li xml:lang="es">Desplazamiento continuo, una página o dos páginas, páginas oscuras y modo de presentación</li>
+      <li xml:lang="fr">Défilement continu, une seule page ou deux pages, pages sombres et mode présentation</li>
+      <li xml:lang="it">Scorrimento continuo, pagina singola o due pagine, pagine scure e modalità presentazione</li>
+      <li xml:lang="pl">Przewijanie ciągłe, jedna lub dwie strony, ciemne strony i tryb prezentacji</li>
+      <li xml:lang="pt-BR">Rolagem contínua, uma ou duas páginas, páginas escuras e modo de apresentação</li>
+      <li xml:lang="tr">Kesintisiz kaydırma, tek sayfa veya iki sayfa, koyu sayfalar ve sunum modu</li>
+      <li>Highlights, drawings, notes, text, pictures and signatures (as a picture, not a digital signature)</li>
+      <li xml:lang="de">Hervorhebungen, Zeichnungen, Notizen, Text, Bilder und Unterschriften (als Bild, keine digitale Signatur)</li>
+      <li xml:lang="es">Resaltados, dibujos, notas, texto, imágenes y firmas (como imagen, no como firma digital)</li>
+      <li xml:lang="fr">Surlignages, dessins, notes, texte, images et signatures (sous forme d’image, pas de signature numérique)</li>
+      <li xml:lang="it">Evidenziazioni, disegni, note, testo, immagini e firme (come immagine, non come firma digitale)</li>
+      <li xml:lang="pl">Wyróżnienia, rysunki, notatki, tekst, obrazy i podpisy (jako obraz, nie podpis cyfrowy)</li>
+      <li xml:lang="pt-BR">Destaques, desenhos, notas, texto, imagens e assinaturas (como imagem, não como assinatura digital)</li>
+      <li xml:lang="tr">Vurgular, çizimler, notlar, metin, resimler ve imzalar (resim olarak, dijital imza değil)</li>
+      <li>Recognition of printed and handwritten text in scanned pages, without sending anything over the network</li>
+      <li xml:lang="de">Erkennung von gedrucktem und handgeschriebenem Text in Scans, ohne etwas über das Netzwerk zu senden</li>
+      <li xml:lang="es">Reconocimiento de texto impreso y manuscrito en páginas escaneadas, sin enviar nada por la red</li>
+      <li xml:lang="fr">Reconnaissance du texte imprimé et manuscrit dans les pages numérisées, sans rien envoyer sur le réseau</li>
+      <li xml:lang="it">Riconoscimento di testo stampato e scritto a mano nelle pagine scansionate, senza inviare nulla in rete</li>
+      <li xml:lang="pl">Rozpoznawanie tekstu drukowanego i pisma odręcznego na zeskanowanych stronach, bez wysyłania czegokolwiek przez sieć</li>
+      <li xml:lang="pt-BR">Reconhecimento de texto impresso e manuscrito em páginas digitalizadas, sem enviar nada pela rede</li>
+      <li xml:lang="tr">Taranmış sayfalarda basılı ve el yazısı metnin, ağ üzerinden hiçbir şey gönderilmeden tanınması</li>
+    </ul>
+  </description>
+  <icon type="stock">io.github.by_sunny.recto</icon>
+  <launchable type="desktop-id">io.github.by_sunny.recto.desktop</launchable>
+  <categories>
+    <category>Office</category>
+    <category>Viewer</category>
+  </categories>
+  <provides>
+    <binary>recto</binary>
+    <mediatype>application/pdf</mediatype>
+  </provides>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>
