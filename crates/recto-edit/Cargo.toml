@@ -1,0 +1,29 @@
+[package]
+name = "recto-edit"
+description = "Annotations, form fields and incremental saving"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+recto-document.workspace = true
+kurbo.workspace = true
+thiserror.workspace = true
+aes = "0.9.4"
+cbc = { version = "0.2.1", features = ["alloc"] }
+getrandom = "0.4.4"
+md-5 = "0.11.0"
+miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
+sha2 = "0.11.3"
+skrifa = { version = "0.50.0", features = ["agl"] }
+subsetter = { version = "0.2.6", default-features = false }
+tempfile = "3.27.0"
+
+[dev-dependencies]
+hayro.workspace = true
+
+[lints]
+workspace = true
