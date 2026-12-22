@@ -12,9 +12,11 @@ use recto_edit::{
     AnnotationContent, EditSession, EncryptionError, FieldValue, FileState, NewAnnotation,
     SaveError, StorageError,
 };
+use std::fs::File;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, SystemTime};
 
 const ENCRYPTED: [(&str, &str); 5] = [
     ("encrypted-rc4-40.pdf", ""),
@@ -378,6 +380,29 @@ fn notices_changes_by_other_programs() {
     assert_eq!(session.file_state(), Some(FileState::Unchanged));
     std::fs::write(&path, &source).unwrap();
     assert_eq!(session.file_state(), Some(FileState::Changed));
+}
+
+#[test]
+fn never_overwrites_a_foreign_change_that_kept_size_and_time() {
+    let folder = Folder::new("same-stamp");
+    let source = four_rotations();
+    let path = folder.file("rotations.pdf", &source);
+    let long_ago = SystemTime::now() - Duration::from_secs(3600);
+    let set_time = || {
+        let file = File::options().write(true).open(&path).unwrap();
+        file.set_modified(long_ago).unwrap();
+    };
+    set_time();
+    let mut session = EditSession::new(Document::open(&path, None).unwrap()).stored_at(&path);
+    session.add_annotation(highlight(0)).unwrap();
+    assert_eq!(session.file_state(), Some(FileState::Unchanged));
+
+    let mut foreign = source.clone();
+    foreign[source.len() - 2] = b' ';
+    std::fs::write(&path, &foreign).unwrap();
+    set_time();
+    assert!(matches!(session.save(), Err(SaveError::ChangedOnDisk)));
+    assert_eq!(std::fs::read(&path).unwrap(), foreign);
 }
 
 #[test]

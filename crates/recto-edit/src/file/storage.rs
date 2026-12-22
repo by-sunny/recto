@@ -2,10 +2,11 @@ use std::fs::{File, Metadata, Permissions};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 use tempfile::Builder;
 
 const COMPARE_BUFFER: usize = 1 << 16;
+const COARSEST_CLOCK_TICK: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileState {
@@ -51,6 +52,12 @@ struct Stamp {
     modified: SystemTime,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Comparison {
+    WholeContent,
+    StampIfReliable,
+}
+
 impl StoredContent {
     fn length(&self) -> u64 {
         ((*self.original).as_ref().len() + self.appended.len()) as u64
@@ -90,7 +97,7 @@ impl DiskFile {
     pub fn state(&self) -> FileState {
         match self.writing.try_lock() {
             Err(TryLockError::WouldBlock) => FileState::Unchanged,
-            _ => self.compare(),
+            _ => self.compare(Comparison::StampIfReliable),
         }
     }
 
@@ -104,7 +111,7 @@ impl DiskFile {
         if locked(&self.known).ticket > ticket {
             return Ok(());
         }
-        if let Some(reason) = refuse(self.compare()) {
+        if let Some(reason) = refuse(self.compare(Comparison::WholeContent)) {
             return Err(reason);
         }
         replace_file(&self.path, &content, None)?;
@@ -116,7 +123,7 @@ impl DiskFile {
         Ok(())
     }
 
-    fn compare(&self) -> FileState {
+    fn compare(&self, comparison: Comparison) -> FileState {
         let metadata = match std::fs::metadata(&self.path) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == ErrorKind::NotFound => return FileState::Missing,
@@ -124,7 +131,8 @@ impl DiskFile {
         };
         let stamp = Stamp::of(&metadata);
         let mut known = locked(&self.known);
-        if stamp.is_some() && known.last_match == stamp {
+        if comparison == Comparison::StampIfReliable && stamp.is_some() && known.last_match == stamp
+        {
             return FileState::Unchanged;
         }
         let unchanged = metadata.len() == known.content.length()
@@ -132,7 +140,7 @@ impl DiskFile {
                 .and_then(|file| known.content.equals(file))
                 .unwrap_or(false);
         if unchanged {
-            known.last_match = stamp;
+            known.last_match = stamp.filter(Stamp::is_reliable);
             FileState::Unchanged
         } else {
             FileState::Changed
@@ -150,6 +158,12 @@ impl Stamp {
             length: metadata.len(),
             modified: metadata.modified().ok()?,
         })
+    }
+
+    fn is_reliable(&self) -> bool {
+        self.modified
+            .elapsed()
+            .is_ok_and(|age| age > COARSEST_CLOCK_TICK)
     }
 }
 
