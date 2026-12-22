@@ -242,6 +242,9 @@ impl Recto {
             self.focus.focus(window, cx);
             return;
         }
+        if self.is_presenting() {
+            return;
+        }
         self.hide_controls(false, cx);
         self.close_link(cx);
         self.hide_selection_bar(cx);

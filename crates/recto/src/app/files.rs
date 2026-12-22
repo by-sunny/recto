@@ -188,6 +188,7 @@ impl Recto {
         if self.current == Some(id) {
             return;
         }
+        self.stop_presenting(window, cx);
         self.note_reading(cx);
         if self.mode == Mode::Search {
             self.set_mode(Mode::Read, window, cx);
@@ -232,6 +233,7 @@ impl Recto {
             return;
         };
         if self.current == Some(id) {
+            self.stop_presenting(window, cx);
             self.note_reading(cx);
             if self.mode != Mode::Read {
                 self.set_mode(Mode::Read, window, cx);

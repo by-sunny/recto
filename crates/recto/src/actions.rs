@@ -53,17 +53,24 @@ actions!(
         ShowInfo,
         ShowShortcuts,
         NewWindow,
+        NextSlide,
+        PreviousSlide,
+        ToggleBlack,
+        HidePointer,
     ]
 );
 
 pub const WINDOW: &str = "Recto";
 pub const PAGES: &str = "Pages";
 pub const MENU: &str = "Menu";
+pub const STAGE: &str = "Stage";
+pub const POINTER_KEY: &str = "f24";
 
 pub fn bind_keys(cx: &mut App) {
     let everywhere = Some(WINDOW);
     let reading = Some(PAGES);
     let menu = Some(MENU);
+    let stage = Some(STAGE);
     cx.bind_keys([
         KeyBinding::new(main_key!("o"), OpenFile, everywhere),
         KeyBinding::new(main_key!("w"), CloseTab, everywhere),
@@ -126,6 +133,23 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("down", MenuDown, menu),
         KeyBinding::new("up", MenuUp, menu),
         KeyBinding::new("left", MenuLeft, menu),
+        KeyBinding::new("right", NextSlide, stage),
+        KeyBinding::new("down", NextSlide, stage),
+        KeyBinding::new("pagedown", NextSlide, stage),
+        KeyBinding::new("space", NextSlide, stage),
+        KeyBinding::new("enter", NextSlide, stage),
+        KeyBinding::new("n", NextSlide, stage),
+        KeyBinding::new("left", PreviousSlide, stage),
+        KeyBinding::new("up", PreviousSlide, stage),
+        KeyBinding::new("pageup", PreviousSlide, stage),
+        KeyBinding::new("shift-space", PreviousSlide, stage),
+        KeyBinding::new("backspace", PreviousSlide, stage),
+        KeyBinding::new("p", PreviousSlide, stage),
+        KeyBinding::new("home", FirstPage, stage),
+        KeyBinding::new("end", LastPage, stage),
+        KeyBinding::new("b", ToggleBlack, stage),
+        KeyBinding::new(".", ToggleBlack, stage),
+        KeyBinding::new(POINTER_KEY, HidePointer, everywhere),
         KeyBinding::new("right", MenuRight, menu),
     ]);
 }

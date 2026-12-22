@@ -87,6 +87,7 @@ pub struct Viewport {
     pushed: f64,
     grabbed: Option<f64>,
     followed: Option<usize>,
+    eases: bool,
     drifts: Drifts,
 }
 
@@ -112,6 +113,7 @@ impl Viewport {
             pushed: 0.0,
             grabbed: None,
             followed: None,
+            eases: false,
             drifts: Drifts::default(),
         };
         if let Some(zoom) = viewport.fitting_zoom(0, pages) {
@@ -202,6 +204,10 @@ impl Viewport {
             || self.glide.is_some()
             || self.momentum.is_active()
             || self.drifts.is_moving()
+    }
+
+    pub fn stop_easing(&mut self) {
+        self.eases &= self.drifts.is_moving();
     }
 
     pub fn is_rearranging(&self) -> bool {
@@ -492,6 +498,7 @@ impl Viewport {
         if self.frame == frame {
             return;
         }
+        let before = self.eases.then(|| self.clone());
         let hold = self.held_top(pages);
         let was_at_top = self.position.y <= 0.0;
         let zoom_before = self.zoom();
@@ -515,6 +522,9 @@ impl Viewport {
             Some(glide) => self.carry_on(glide, self.zoom() / zoom_before, pages),
             None if was_at_top => self.position.y = 0.0,
             None => {}
+        }
+        if let Some(before) = before {
+            self.drift_from(&before, pages, pages);
         }
     }
 
@@ -561,7 +571,49 @@ impl Viewport {
         self.drift_from(&before, from, to);
     }
 
-    pub fn drift_from(&mut self, before: &Self, from: &Arrangement, to: &Arrangement) {
+    pub fn enter_stage(&mut self, frame: Frame, from: &Arrangement, to: &Arrangement) {
+        let before = self.clone();
+        let page = self.followed_page(from);
+        self.followed = Some(page);
+        self.eases = true;
+        self.frame = frame;
+        self.fit = Fit::Page;
+        self.show_page(page, to);
+        self.drift_from(&before, from, to);
+    }
+
+    pub fn leave_stage(
+        &mut self,
+        frame: Frame,
+        place: ReadingPlace,
+        from: &Arrangement,
+        to: &Arrangement,
+    ) {
+        let before = self.clone();
+        let drifts = std::mem::take(&mut self.drifts);
+        *self = Self {
+            drifts,
+            eases: true,
+            followed: before.followed,
+            ..Self::resuming(frame, place, to)
+        };
+        self.drift_from(&before, from, to);
+    }
+
+    pub fn centered_origin(&self, page: usize, pages: &Arrangement) -> (Spot, f64) {
+        let zoom = self
+            .fitting_zoom(page, pages)
+            .unwrap_or_else(|| self.zoom());
+        let extent = pages.page(page);
+        let middle = |whole: f64, part: Option<f64>| (whole - part.unwrap_or(0.0) * zoom) / 2.0;
+        let origin = Spot::new(
+            middle(self.frame.width, extent.map(|extent| extent.width)),
+            middle(self.frame.height, extent.map(|extent| extent.height)),
+        );
+        (origin, zoom)
+    }
+
+    fn drift_from(&mut self, before: &Self, from: &Arrangement, to: &Arrangement) {
         let mut concerned = before.shown_pages(from);
         concerned.extend(before.drifts.pages());
         concerned.extend(self.visible_pages(to));

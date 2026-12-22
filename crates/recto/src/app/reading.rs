@@ -119,7 +119,7 @@ impl Reader {
         )
     }
 
-    fn link_at(&self, page: usize, point: PagePoint) -> Option<&Link> {
+    pub(super) fn link_at(&self, page: usize, point: PagePoint) -> Option<&Link> {
         self.links
             .get(&page)?
             .iter()
@@ -129,7 +129,7 @@ impl Reader {
 }
 
 impl Recto {
-    fn view_spot(&self, position: Point<Pixels>) -> Spot {
+    pub(super) fn view_spot(&self, position: Point<Pixels>) -> Spot {
         Spot::new(
             f64::from(position.x.as_f32() - self.chrome.side.value()),
             f64::from(position.y.as_f32()),
@@ -216,6 +216,10 @@ impl Recto {
     ) {
         self.shows_page_focus = false;
         self.focus.focus(window, cx);
+        if self.is_presenting() {
+            self.click_slide(self.view_spot(event.position), cx);
+            return;
+        }
         self.close_menu(cx);
         self.close_link(cx);
         self.hide_selection_bar(cx);

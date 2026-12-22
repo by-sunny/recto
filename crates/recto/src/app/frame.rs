@@ -1,3 +1,4 @@
+use super::pages::unfinished_in;
 use super::parts::{drawing, place, snapped};
 use super::{Recto, Shown};
 use crate::chrome::{
@@ -82,6 +83,9 @@ impl Recto {
     }
 
     pub(super) fn page_frame(&self, window: &Window) -> Frame {
+        if self.is_presenting() {
+            return Self::stage_frame(window);
+        }
         let size = window.viewport_size();
         let narrow = self.chrome.narrow.target();
         Frame {
@@ -129,9 +133,9 @@ impl Recto {
 
         let dark = self.is_dark(window);
         self.chrome.dark.aim(share(dark));
-        self.chrome
-            .paper
-            .aim(share(dark && self.preferences.dark_pages));
+        self.chrome.paper.aim(share(
+            dark && self.preferences.dark_pages && !self.is_presenting(),
+        ));
         if let Some(reader) = self.current_tab().and_then(super::Tab::reader) {
             self.apply_page_colors(reader);
         }
@@ -142,7 +146,13 @@ impl Recto {
         let bar = !self.tabs.is_empty() && needs_bar(room, &naturals, !self.is_wide());
         self.chrome.narrow.aim(share(bar));
         self.chrome.side.aim(room.side);
-        self.chrome.hidden.aim(share(self.controls_hidden));
+        let presenting = self.is_presenting();
+        self.follow_full_screen(window, cx);
+        self.chrome.stage.aim(share(presenting));
+        self.chrome.black.aim(share(self.is_blackened()));
+        self.chrome
+            .hidden
+            .aim(share(self.controls_hidden || presenting));
         self.chrome.empty.aim(share(self.tabs.is_empty()));
 
         let pieces = self.row_pieces(bar, room, window, cx);
@@ -168,7 +178,11 @@ impl Recto {
                 Some(Control::PageNumber | Control::ZoomOut | Control::ZoomIn)
             );
         self.chrome.foot.aim(share(
-            has_document && !bar && (!self.resting || foot_in_use),
+            has_document
+                && !bar
+                && !presenting
+                && !self.rail.is_grabbed()
+                && (!self.resting || foot_in_use),
         ));
         self.settle_panel(room, resized, window, cx);
         self.chrome.menu.aim(share(self.panel.is_open()));
@@ -188,6 +202,9 @@ impl Recto {
             if reader.viewport.advance(beat, now, &reader.pages) {
                 moving = true;
             }
+            if !presenting {
+                reader.viewport.stop_easing();
+            }
             if let Some(whirl) = &mut reader.whirl {
                 moving = true;
                 if !whirl.advance(beat) {
@@ -196,6 +213,9 @@ impl Recto {
             }
         });
         moving |= self.settle_side(first, window);
+        self.settle_rail();
+        moving |= self.rail.advance(beat);
+        moving |= self.busy.advance(beat);
         moving
     }
 
@@ -232,7 +252,8 @@ impl Recto {
         Scene {
             groups,
             palette: Palette::between(self.chrome.dark.value())
-                .with_pages_of(Palette::between(self.chrome.paper.value())),
+                .with_pages_of(Palette::between(self.chrome.paper.value()))
+                .on_stage(self.chrome.stage.value()),
             narrow,
             away: self.chrome.hidden.value(),
             room,
@@ -287,6 +308,9 @@ impl Render for Recto {
 
         let sheets = self.prepare_pages(&scene, window, cx);
         let backdrop = Rc::new(self.backdrop(&sheets, &scene));
+        self.watch_work(unfinished_in(&sheets, &scene), &scene, cx);
+        let busy = self.busy_sign(&scene, window);
+        let rail = self.rail(&scene, window, cx);
         let pages = self.pages(sheets, &scene, window, cx);
         let side = self.side(&scene, window, cx);
         let top = self.top(&scene, &backdrop, window, cx);
@@ -295,6 +319,7 @@ impl Render for Recto {
         let panel = self.panel(&scene, &backdrop, window, cx);
         let notices = self.notices(&scene, &backdrop, window, cx);
         let canvas = scene.palette.canvas;
+        let blackout = self.blackout(&scene);
         let drop_frame = self.drop_frame(&scene);
         let whole = Rect::new(0.0, 0.0, scene.room.width, scene.room.height);
         let root = place(whole)
@@ -317,12 +342,15 @@ impl Render for Recto {
                 window.paint_quad(fill(bounds, canvas));
             }))
             .child(pages)
+            .children(busy)
+            .children(rail)
             .children(side)
             .children(kit)
             .children(foot)
             .children(notices)
             .children(panel)
             .children(top)
+            .children(blackout)
             .children(drop_frame)
     }
 }
@@ -331,10 +359,17 @@ impl Recto {
     fn pointer_moved(
         &mut self,
         position: gpui::Point<gpui::Pixels>,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.is_presenting() {
+            self.notice_pointer(position, window, cx);
+            return;
+        }
         self.stir(cx);
+        if self.notice_edge(position, window.viewport_size().width.as_f32()) {
+            cx.notify();
+        }
         let edge = px(8.0);
         if self.controls_hidden
             && (position.y < edge || position.y > window.viewport_size().height - edge)

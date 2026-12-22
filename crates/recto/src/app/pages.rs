@@ -51,6 +51,7 @@ pub(super) struct PageSheet {
     slanted: Vec<[gpui::Point<Pixels>; 4]>,
     failure: Option<Failure>,
     complete: bool,
+    opacity: f32,
     whirling: Option<Option<(Bounds<Pixels>, Picture)>>,
 }
 
@@ -75,6 +76,11 @@ struct Standing {
 impl Placing {
     fn standing(&self, reader: &Reader, page: usize) -> Option<Standing> {
         let (origin, zoom) = reader.viewport.shown_origin(page, &reader.pages);
+        self.standing_at(reader, page, origin, zoom)
+    }
+
+    fn centered(&self, reader: &Reader, page: usize) -> Option<Standing> {
+        let (origin, zoom) = reader.viewport.centered_origin(page, &reader.pages);
         self.standing_at(reader, page, origin, zoom)
     }
 
@@ -276,6 +282,10 @@ impl Recto {
             scale: window.scale_factor(),
         };
         let glass_places = self.glass_places(scene);
+        let leaving = self
+            .presentation
+            .as_ref()
+            .and_then(|presentation| presentation.leaving);
         let thumbnails: Vec<_> = self.side.shown_pages().collect();
         let blur = blur_of(self.preferences.frost) * placing.scale;
         let canvas = if self.chrome.dark.target() > 0.5 {
@@ -361,9 +371,24 @@ impl Recto {
             },
         });
         let mut sheets = Vec::new();
+        if let Some(leaving) = leaving
+            && let Some(standing) = placing.centered(reader, leaving)
+        {
+            sheets.extend(page_sheet(
+                reader,
+                leaving,
+                standing,
+                placing,
+                draw_scale,
+                &[],
+            ));
+        }
         for page in reader.viewport.shown_pages(&reader.pages) {
-            if let Some(sheet) = page_sheet(reader, page, placing, draw_scale, &behind_glass) {
-                sheets.push(sheet);
+            if let Some(standing) = placing.standing(reader, page) {
+                let behind = &behind_glass;
+                sheets.extend(page_sheet(
+                    reader, page, standing, placing, draw_scale, behind,
+                ));
             }
         }
         if waits {
@@ -376,6 +401,9 @@ impl Recto {
         self.turn_missing_pictures(cx);
         self.prepare_text(visible, cx);
         self.fully_drawn = !sheets.is_empty() && sheets.iter().all(|sheet| sheet.complete);
+        let arrived = sheets.last().is_some_and(|sheet| sheet.complete);
+        self.settle_slide(arrived, now);
+        self.fade_slides(&mut sheets);
         sheets
     }
 
@@ -430,6 +458,20 @@ impl Recto {
                 .filter_map(|flat| flat.join().ok().flatten())
                 .collect()
         })
+    }
+
+    fn fade_slides(&self, sheets: &mut [PageSheet]) {
+        let share = self.chrome.slide.value();
+        let has_two = self
+            .presentation
+            .as_ref()
+            .is_some_and(|presentation| presentation.leaving.is_some());
+        if let ([leaving, .., arriving], true) = (sheets, has_two) {
+            arriving.opacity = share;
+            if leaving.bounds != arriving.bounds {
+                leaving.opacity = 1.0 - share;
+            }
+        }
     }
 
     pub(super) fn turn_missing_pictures(&self, cx: &mut Context<Self>) {
@@ -501,6 +543,13 @@ impl Recto {
             .unwrap_or_default();
         let app = cx.entity();
         let patches = self.patches.clone();
+        let whole = Rect::new(0.0, 0.0, bounds.width, bounds.height);
+        let is_changing_slides = sheets.iter().any(|sheet| sheet.opacity < 1.0);
+        let (sheets, slides) = if is_changing_slides {
+            (Vec::new(), sheets)
+        } else {
+            (sheets, Vec::new())
+        };
         let dragging = self.drag.is_some();
         let hit_paper = if self.chrome.paper.value() > 0.5 {
             (DARK.paper, faded_ink())
@@ -515,7 +564,11 @@ impl Recto {
             .id("pages")
             .role(Role::Document)
             .aria_label(label)
-            .key_context(crate::actions::PAGES)
+            .key_context(if self.is_presenting() {
+                crate::actions::STAGE
+            } else {
+                crate::actions::PAGES
+            })
             .track_focus(&self.focus)
             .cursor(self.under.cursor())
             .on_scroll(cx.listener(|app, event: &gpui::ScrollEvent, _, cx| {
@@ -528,38 +581,54 @@ impl Recto {
                 gpui::MouseButton::Left,
                 cx.listener(|app, event, window, cx| app.press_page(event, window, cx)),
             )
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(|app, _, _, cx| {
+                    if app.is_presenting() {
+                        app.step_slide(-1, cx);
+                    }
+                }),
+            )
             .on_mouse_move(cx.listener(|app, event: &MouseMoveEvent, _, cx| {
-                if app.drag.is_none() {
+                if app.drag.is_none() && !app.is_presenting() {
                     app.look_under(event.position, cx);
                 }
             }))
-            .child(
-                place(Rect::new(0.0, 0.0, bounds.width, bounds.height))
-                    .opacity(shown.clamp(0.0, 1.0))
-                    .child(drawing(move |area, window, cx| {
-                        let mut patches = patches.borrow_mut();
-                        let hits: usize = sheets.iter().map(|sheet| sheet.hits.len()).sum();
-                        let keeps_text = hits <= MOST_CUT_OUT_HITS;
-                        for sheet in &sheets {
-                            paint_page(
-                                sheet,
-                                area,
-                                &palette,
-                                hit_paper,
-                                keeps_text,
-                                &mut patches,
-                                window,
-                            );
-                        }
-                        patches.sweep(window, cx);
-                        if focused {
-                            super::parts::paint_ring(area, -3.0, 9.0, &palette, window);
-                        }
-                        if dragging {
-                            follow_drag(app, window);
-                        }
-                    })),
-            )
+            .child(place(whole).opacity(shown.clamp(0.0, 1.0)).child(drawing(
+                move |area, window, cx| {
+                    let mut patches = patches.borrow_mut();
+                    let hits: usize = sheets.iter().map(|sheet| sheet.hits.len()).sum();
+                    let keeps_text = hits <= MOST_CUT_OUT_HITS;
+                    for sheet in &sheets {
+                        paint_page(
+                            sheet,
+                            area,
+                            &palette,
+                            hit_paper,
+                            keeps_text,
+                            &mut patches,
+                            window,
+                        );
+                    }
+                    patches.sweep(window, cx);
+                    if focused {
+                        super::parts::paint_ring(area, -3.0, 9.0, &palette, window);
+                    }
+                    if dragging {
+                        follow_drag(app, window);
+                    }
+                },
+            )))
+            .children(slides.into_iter().map(|slide| {
+                let patches = self.patches.clone();
+                let opacity = slide.opacity;
+                place(whole)
+                    .opacity(opacity)
+                    .child(drawing(move |area, window, _| {
+                        let patches = &mut patches.borrow_mut();
+                        paint_page(&slide, area, &palette, hit_paper, true, patches, window);
+                    }))
+            }))
             .children(failures)
             .children(spoken)
             .into_any_element()
@@ -601,6 +670,10 @@ impl Recto {
     }
 
     fn scroll_pages(&mut self, event: &gpui::ScrollEvent, cx: &mut Context<Self>) {
+        if self.is_presenting() {
+            self.roll_slides(event.delta, cx);
+            return;
+        }
         self.stir(cx);
         let now = cx.background_executor().now();
         let around = Spot::new(
@@ -639,6 +712,9 @@ impl Recto {
     }
 
     fn pinch_pages(&mut self, event: &gpui::PinchEvent, cx: &mut Context<Self>) {
+        if self.is_presenting() {
+            return;
+        }
         self.stir(cx);
         let around = Spot::new(
             f64::from(event.position.x.as_f32() - self.chrome.side.value()),
@@ -658,6 +734,15 @@ impl Recto {
             cx.notify();
         }
     }
+}
+
+pub(super) fn unfinished_in(sheets: &[PageSheet], scene: &Scene) -> Option<(usize, (f32, f32))> {
+    let sheet = sheets
+        .iter()
+        .find(|sheet| !sheet.complete && sheet.failure.is_none() && sheet.whirling.is_none())?;
+    let window = bounds_of(Rect::new(0.0, 0.0, scene.room.width, scene.room.height));
+    let middle = sheet.bounds.intersect(&window).center();
+    Some((sheet.page, (middle.x.as_f32(), middle.y.as_f32())))
 }
 
 fn faded_ink() -> gpui::Rgba {
@@ -681,11 +766,11 @@ fn follow_drag(app: gpui::Entity<Recto>, window: &mut Window) {
 fn page_sheet(
     reader: &Reader,
     page: usize,
+    standing: Standing,
     placing: &Placing,
     scale: f32,
     behind_glass: &[PageArea],
 ) -> Option<PageSheet> {
-    let standing = placing.standing(reader, page)?;
     let bounds = standing.bounds;
     let frame = reader.viewport.frame();
     let seen = bounds.intersect(&Bounds {
@@ -769,6 +854,7 @@ fn page_sheet(
         slanted,
         failure,
         complete: shown.state == PageState::Complete,
+        opacity: 1.0,
         whirling: reader
             .whirl
             .as_ref()

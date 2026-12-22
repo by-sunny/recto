@@ -238,7 +238,7 @@ impl Side {
 
 impl Recto {
     pub(super) fn toggle_side(&mut self, cx: &mut Context<Self>) {
-        if self.has_document() || self.side_open {
+        if !self.is_presenting() && (self.has_document() || self.side_open) {
             self.side_open = !self.side_open;
             cx.notify();
         }

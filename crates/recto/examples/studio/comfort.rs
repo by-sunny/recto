@@ -95,3 +95,114 @@ pub fn layouts(set: &Set, name: &str, target: &Path) -> Outcome<()> {
     studio.settle();
     studio.save(&to("turned-side"))
 }
+
+const REMEMBERED: &str = r#"{"documents": [
+    {"path": "/home/ada/Documents/University/Linear Algebra Script.pdf", "opened": 9, "page": 41},
+    {"path": "/home/ada/Documents/Contracts/Rental agreement.pdf", "opened": 8, "page": 1},
+    {"path": "/home/ada/Downloads/Notes on the Printed Page.pdf", "opened": 7, "page": 3},
+    {"path": "/home/ada/Documents/A very long file name that somebody forgot to shorten before sending it to everyone.pdf", "opened": 6, "page": 3},
+    {"path": "/home/ada/Documents/Taxes/2025/Invoice 2025-114.pdf", "opened": 5, "page": 3},
+    {"path": "/home/ada/Desktop/Boarding pass.pdf", "opened": 4, "page": 1}
+]}"#;
+
+fn whole(set: &Set) -> Area {
+    Area {
+        x: 0.0,
+        y: 0.0,
+        width: set.width,
+        height: set.height,
+    }
+}
+
+fn with_memory(set: &Set, target: &Path) -> Outcome<Studio> {
+    let folder = target.join("memory");
+    std::fs::create_dir_all(&folder)?;
+    std::fs::write(folder.join("history.json"), REMEMBERED)?;
+    let empty = Set {
+        files: Vec::new(),
+        ..*set
+    };
+    let mut studio = Studio::open(&empty)?;
+    studio.change(|_, _, cx| recto::remember_in(&folder, cx))?;
+    let dark = set.dark;
+    studio.change(|recto, _, cx| recto.set_preferences(super::preferences(dark), cx))?;
+    studio.settle();
+    Ok(studio)
+}
+
+pub fn start(set: &Set, name: &str, target: &Path) -> Outcome<()> {
+    let to = |state: &str| target.join(format!("{name}-{state}.png"));
+    let mut studio = with_memory(set, target)?;
+    studio.save(&to("start"))?;
+    studio.hover(set.width / 2.0, set.height * 0.72)?;
+    studio.settle();
+    studio.save(&to("start-hover"))?;
+    let (x, y) = studio.more();
+    studio.click(x, y)?;
+    studio.settle();
+    studio.save(&to("start-menu"))?;
+    studio.change(|recto, window, cx| recto.show_page(Page::Recent, window, cx))?;
+    studio.settle();
+    studio.save(&to("start-menu-recent"))
+}
+
+pub fn stage(set: &Set, name: &str, target: &Path) -> Outcome<()> {
+    let to = |state: &str| target.join(format!("{name}-{state}.png"));
+    let mut studio = Studio::open(set)?;
+    studio.change(|recto, _, cx| recto.go_to_page(2, cx))?;
+    studio.settle();
+    studio.keys("f5")?;
+    studio.film(whole(set), 4, &to("film-stage-begins"))?;
+    studio.settle();
+    studio.save(&to("stage"))?;
+    studio.keys("pagedown")?;
+    studio.film(whole(set), 4, &to("film-stage-next"))?;
+    studio.settle();
+    studio.keys("b")?;
+    studio.film(whole(set), 4, &to("film-stage-black"))?;
+    studio.settle();
+    studio.keys("b escape")?;
+    studio.film(whole(set), 4, &to("film-stage-ends"))
+}
+
+pub fn rail(set: &Set, name: &str, target: &Path) -> Outcome<()> {
+    let to = |state: &str| target.join(format!("{name}-{state}.png"));
+    let mut studio = Studio::open(set)?;
+    studio.change(|recto, _, cx| recto.go_to_page(120, cx))?;
+    studio.settle();
+    studio.save(&to("rail"))?;
+    let edge = Area {
+        x: set.width - 240.0,
+        y: 0.0,
+        width: 240.0,
+        height: 420.0,
+    };
+    studio.hover(set.width - 5.0, 300.0)?;
+    studio.film(edge, 4, &to("film-rail-near"))?;
+    studio.settle();
+    studio.press(set.width - 5.0, 330.0, 1)?;
+    studio.film(edge, 4, &to("film-rail-grabbed"))?;
+    studio.settle();
+    studio.save(&to("rail-grabbed"))?;
+    studio.release(set.width - 5.0, 330.0, 1)?;
+    studio.hover(400.0, 330.0)?;
+    for _ in 0..200 {
+        studio.step();
+    }
+    studio.film(edge, 4, &to("film-rail-leaves"))
+}
+
+pub fn busy(set: &Set, name: &str, target: &Path) -> Outcome<()> {
+    let mut studio = Studio::open(set)?;
+    studio.change(|recto, _, cx| recto.go_to_page(1, cx))?;
+    let mut pictures = Vec::new();
+    for _ in 0..8 {
+        for _ in 0..12 {
+            studio.step();
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+        pictures.push(studio.cut(whole(set))?);
+    }
+    super::sheet(&pictures, 4).save(target.join(format!("{name}-film-busy.png")))?;
+    Ok(())
+}

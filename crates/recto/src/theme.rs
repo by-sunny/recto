@@ -152,6 +152,22 @@ impl Palette {
         }
     }
 
+    pub fn on_stage(self, share: f32) -> Self {
+        if share <= 0.0 {
+            return self;
+        }
+        let fade = |color: Rgba| Rgba {
+            a: color.a * (1.0 - share),
+            ..color
+        };
+        Self {
+            canvas: blend(self.canvas, black(1.0), share),
+            sheet_edge: fade(self.sheet_edge),
+            sheet_shade: fade(self.sheet_shade),
+            ..self
+        }
+    }
+
     pub fn between(share: f32) -> Self {
         if share <= 0.0 {
             return LIGHT;

@@ -123,11 +123,15 @@ impl Recto {
 
     fn menu_items(&self) -> Vec<Item> {
         let texts = self.texts;
-        let mut items = vec![
-            Item::row(texts.file_open(), self.keys("O"), Act::Open),
-            Item::row(texts.file_open_recent(), "", Act::Show(Page::Recent)),
-            Item::rule(),
-        ];
+        let mut items = vec![Item::row(texts.file_open(), self.keys("O"), Act::Open)];
+        if !self.tabs.is_empty() {
+            items.push(Item::row(
+                texts.file_open_recent(),
+                "",
+                Act::Show(Page::Recent),
+            ));
+        }
+        items.push(Item::rule());
         if self.has_document() {
             items.extend([
                 Item::row(texts.menu_view(), "", Act::Show(Page::View)),

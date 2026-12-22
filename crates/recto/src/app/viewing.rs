@@ -10,6 +10,9 @@ impl Recto {
     }
 
     pub(super) fn fit(&mut self, fit: Fit, cx: &mut Context<Self>) {
+        if self.is_presenting() {
+            return;
+        }
         self.stir(cx);
         self.with_reader(|reader| reader.viewport.fit_to(fit, &reader.pages));
         cx.notify();
@@ -24,7 +27,7 @@ impl Recto {
     }
 
     pub fn arrange_pages(&mut self, layout: PageLayout, cx: &mut Context<Self>) {
-        if self.page_layout().is_none_or(|known| known == layout) {
+        if self.is_presenting() || self.page_layout().is_none_or(|known| known == layout) {
             return;
         }
         self.stir(cx);
@@ -36,6 +39,9 @@ impl Recto {
     }
 
     pub fn turn_view(&mut self, to_the_right: bool, window: &Window, cx: &mut Context<Self>) {
+        if self.is_presenting() {
+            return;
+        }
         self.stir(cx);
         self.hide_selection_bar(cx);
         self.close_link(cx);
@@ -57,10 +63,6 @@ impl Recto {
         }
         self.refresh_thumbnails();
         self.soften_if_still();
-        cx.notify();
-    }
-
-    pub fn present(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
     }
 

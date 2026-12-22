@@ -57,6 +57,9 @@ impl Recto {
     }
 
     pub(super) fn note_reading(&self, cx: &mut App) {
+        if self.is_presenting() {
+            return;
+        }
         let noted = self
             .current_tab()
             .filter(|tab| tab.leaves_trace)

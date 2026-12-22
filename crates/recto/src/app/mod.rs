@@ -1,3 +1,4 @@
+mod busy;
 mod commands;
 mod files;
 mod foot;
@@ -8,6 +9,8 @@ mod notices;
 mod pages;
 mod panel;
 mod parts;
+mod present;
+mod rail;
 mod reading;
 mod recollection;
 mod shortcuts;
@@ -87,6 +90,9 @@ pub struct Recto {
     whirled: Vec<Picture>,
     shows_page_focus: bool,
     panel: panel::Panel,
+    rail: rail::Rail,
+    busy: busy::Busy,
+    presentation: Option<present::Presentation>,
     search_field: Entity<Field>,
     page_field: Entity<Field>,
     password_field: Entity<Field>,
@@ -171,6 +177,9 @@ impl Recto {
             whirled: Vec::new(),
             shows_page_focus: false,
             panel: panel::Panel::default(),
+            rail: rail::Rail::default(),
+            busy: busy::Busy::default(),
+            presentation: None,
             search_field,
             page_field,
             password_field,
@@ -362,6 +371,7 @@ impl Recto {
             let _ = app.update(cx, |app, cx| {
                 app.rest = None;
                 app.resting = true;
+                app.rail.rest();
                 app.note_reading(cx);
                 cx.notify();
             });

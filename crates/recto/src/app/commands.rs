@@ -2,11 +2,12 @@ use super::Page;
 use super::Recto;
 use crate::actions::{
     ActualSize, CloseTab, CopySelection, Escape, Find, FindNext, FindPrevious, FirstPage, FitPage,
-    FitWidth, FocusNext, FocusPrevious, GoToPage, LastPage, NewWindow, NextPage, NextTab, OpenFile,
-    Present, PreviousPage, PreviousTab, Quit, ReopenTab, ScreenDown, ScreenUp, ScrollDown,
-    ScrollLeft, ScrollRight, ScrollUp, SelectAllText, ShowContinuous, ShowInfo, ShowSettings,
-    ShowShortcuts, ShowSinglePage, ShowTwoPages, ShowTwoPagesWithCover, ToggleControls,
-    ToggleFullScreen, ToggleMarkup, ToggleSidebar, TurnLeft, TurnRight, ZoomIn, ZoomOut,
+    FitWidth, FocusNext, FocusPrevious, GoToPage, HidePointer, LastPage, NewWindow, NextPage,
+    NextSlide, NextTab, OpenFile, Present, PreviousPage, PreviousSlide, PreviousTab, Quit,
+    ReopenTab, ScreenDown, ScreenUp, ScrollDown, ScrollLeft, ScrollRight, ScrollUp, SelectAllText,
+    ShowContinuous, ShowInfo, ShowSettings, ShowShortcuts, ShowSinglePage, ShowTwoPages,
+    ShowTwoPagesWithCover, ToggleBlack, ToggleControls, ToggleFullScreen, ToggleMarkup,
+    ToggleSidebar, TurnLeft, TurnRight, ZoomIn, ZoomOut,
 };
 use crate::arrangement::PageLayout;
 use crate::chrome::Mode;
@@ -61,6 +62,10 @@ impl Recto {
                 cx.defer(|cx| crate::launch::open_new_window(Vec::new(), cx));
             }))
             .on_action(cx.listener(|app, _: &Present, window, cx| app.present(window, cx)))
+            .on_action(cx.listener(|app, _: &NextSlide, _, cx| app.step_slide(1, cx)))
+            .on_action(cx.listener(|app, _: &PreviousSlide, _, cx| app.step_slide(-1, cx)))
+            .on_action(cx.listener(|app, _: &ToggleBlack, _, cx| app.toggle_black(cx)))
+            .on_action(|_: &HidePointer, _, _| ())
             .on_action(cx.listener(|app, _: &ShowSettings, window, cx| {
                 app.toggle_panel(Page::Settings, window, cx);
             }))
@@ -193,7 +198,7 @@ impl Recto {
     }
 
     fn start_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.has_document() {
+        if !self.has_document() || self.is_presenting() {
             return;
         }
         self.hide_controls(false, cx);
@@ -206,7 +211,7 @@ impl Recto {
     }
 
     fn toggle_markup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.has_document() {
+        if !self.has_document() || self.is_presenting() {
             return;
         }
         let mode = if self.mode == Mode::Markup {
@@ -218,7 +223,7 @@ impl Recto {
     }
 
     pub(super) fn hide_controls(&mut self, hidden: bool, cx: &mut Context<Self>) {
-        if self.controls_hidden != hidden {
+        if self.controls_hidden != hidden && !self.is_presenting() {
             self.controls_hidden = hidden;
             self.editing_page &= !hidden;
             self.close_menu(cx);
@@ -228,7 +233,9 @@ impl Recto {
     }
 
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.panel.is_open() {
+        if self.is_presenting() {
+            self.stop_presenting(window, cx);
+        } else if self.panel.is_open() {
             self.step_back(window, cx);
         } else if self.close_link(cx) {
             self.focus.focus(window, cx);
@@ -252,24 +259,37 @@ impl Recto {
     }
 
     pub(super) fn zoom_by(&mut self, factor: f64, cx: &mut Context<Self>) {
+        if self.is_presenting() {
+            return;
+        }
         self.stir(cx);
         self.with_reader(|reader| reader.viewport.zoom_by(factor, None, &reader.pages));
         cx.notify();
     }
 
     pub(super) fn actual_size(&mut self, cx: &mut Context<Self>) {
+        if self.is_presenting() {
+            return;
+        }
         self.stir(cx);
         self.with_reader(|reader| reader.viewport.zoom_to(1.0, None, &reader.pages));
         cx.notify();
     }
 
     pub(super) fn fit_width(&mut self, cx: &mut Context<Self>) {
+        if self.is_presenting() {
+            return;
+        }
         self.stir(cx);
         self.with_reader(|reader| reader.viewport.fit_to(Fit::Width, &reader.pages));
         cx.notify();
     }
 
     pub fn go_to_page(&mut self, page: usize, cx: &mut Context<Self>) {
+        if self.is_presenting() {
+            self.show_slide(page, cx);
+            return;
+        }
         self.stir(cx);
         self.with_reader(|reader| {
             let page = page.min(reader.pages.last_page());
@@ -342,6 +362,9 @@ impl Recto {
     }
 
     pub(super) fn edit_page_number(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_presenting() {
+            return;
+        }
         let Some(page) = self.with_reader(|reader| reader.page()) else {
             return;
         };
