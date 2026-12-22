@@ -1,0 +1,30 @@
+[package]
+name = "recto-render"
+description = "Rasterizes pages in the background"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+recto-document.workspace = true
+hayro.workspace = true
+kurbo.workspace = true
+memory-stats = { version = "1.2", features = ["always_use_statm"] }
+thiserror.workspace = true
+
+[dev-dependencies]
+miniz_oxide = "0.8"
+png = "0.18"
+
+[[bin]]
+name = "recto-render-test-helper"
+path = "tests/support/helper.rs"
+test = false
+bench = false
+doc = false
+
+[lints]
+workspace = true
