@@ -350,16 +350,11 @@ impl Recto {
             writer.describe(label, "");
             writer.limit(longest);
             writer.cover(!is_empty);
-            if at.is_none() {
-                writer.select_all(cx);
+            match at {
+                Some(at) => writer.put_caret_at(at, cx),
+                None => writer.select_all(cx),
             }
         });
-        if let Some(at) = at {
-            let writer = writer.clone();
-            window.on_next_frame(move |_, cx| {
-                writer.update(cx, |writer, cx| writer.put_caret_at(at, cx));
-            });
-        }
         if !is_empty {
             self.leave_blank(Some(field.id), cx);
         }
@@ -943,8 +938,7 @@ impl Recto {
             rect.x -= side;
             let paper = on_page(recto_edit::Color::WHITE, self.has_dark_pages());
             elements.push(
-                place(rect)
-                    .occlude()
+                self.place_of_writer(rect, &writer, cx)
                     .child(drawing(move |bounds, window, _| {
                         if covers {
                             window.paint_quad(fill(bounds.dilate(px(-1.5)), paper));
