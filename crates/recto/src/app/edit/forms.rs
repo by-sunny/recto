@@ -15,9 +15,9 @@ use crate::scroller::Scroller;
 use crate::theme::{blend, faded};
 use crate::writer::{Form, Hand, Writer, WriterEvent, ascent, descent};
 use gpui::{
-    AnyElement, BorderStyle, Bounds, Context, Corners, CursorStyle, Entity, FocusHandle, Pixels,
-    Point, Role, ScrollDelta, SharedString, Toggled, Window, fill, point, prelude::*, px, quad,
-    transparent_black,
+    AccessibleAction, AnyElement, App, BorderStyle, Bounds, Context, Corners, CursorStyle, Entity,
+    FocusHandle, Pixels, Point, Role, ScrollDelta, SharedString, Toggled, Window, fill, point,
+    prelude::*, px, quad, transparent_black,
 };
 use recto_document::{PagePoint, PageRect};
 use recto_edit::{FieldId, FieldKind, FieldValue, FontFamily, FormField};
@@ -1002,12 +1002,16 @@ impl Recto {
                         element.role(Role::Button)
                     }
                 };
+                let app = cx.weak_entity();
+                let chosen = move |_: Option<&_>, window: &mut Window, cx: &mut App| {
+                    let _ = app.update(cx, |app, cx| {
+                        app.use_field(id, widget, None, window, cx);
+                        app.use_active_button(cx);
+                    });
+                };
                 Some(
                     element
-                        .on_click(cx.listener(move |app, _, window, cx| {
-                            app.use_field(id, widget, None, window, cx);
-                            app.use_active_button(cx);
-                        }))
+                        .on_a11y_action(AccessibleAction::Click, chosen)
                         .into_any_element(),
                 )
             })
