@@ -1,0 +1,12 @@
+[package]
+name = "recto-ocr"
+description = "Reads text in pictures and handwriting"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

@@ -14,6 +14,8 @@ publish = false
 recto-document = { path = "crates/recto-document" }
 recto-edit = { path = "crates/recto-edit" }
 recto-i18n = { path = "crates/recto-i18n" }
+recto-ocr = { path = "crates/recto-ocr" }
+recto-print = { path = "crates/recto-print" }
 recto-render = { path = "crates/recto-render" }
 recto-text = { path = "crates/recto-text" }
 
