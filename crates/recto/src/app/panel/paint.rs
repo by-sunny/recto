@@ -74,6 +74,25 @@ fn paint_knob(center: gpui::Point<Pixels>, knob: f32, palette: &Palette, window:
     window.paint_quad(fill(bounds, gpui::rgb(0xffffff)).corner_radii(corners));
 }
 
+pub(in crate::app) fn paint_switch(
+    end: gpui::Point<Pixels>,
+    share: f32,
+    palette: &Palette,
+    window: &mut Window,
+) {
+    let track = Bounds {
+        origin: end - point(px(SWITCH_WIDTH), px(SWITCH_HEIGHT / 2.0)),
+        size: size(px(SWITCH_WIDTH), px(SWITCH_HEIGHT)),
+    };
+    let off = laid_over(palette.press, palette.tint);
+    let off = laid_over(palette.press, off);
+    let color = blend(off, palette.accent_fill, share);
+    window.paint_quad(fill(track, color).corner_radii(px(SWITCH_HEIGHT / 2.0)));
+    let inset = SWITCH_HEIGHT / 2.0;
+    let x = mix(inset, SWITCH_WIDTH - inset, share);
+    paint_knob(point(track.left() + px(x), end.y), KNOB, palette, window);
+}
+
 impl Recto {
     pub(in crate::app) fn panel(
         &mut self,
@@ -439,20 +458,8 @@ impl Recto {
                 element.child(drawing(move |bounds, window, _| {
                     let middle = bounds.center().y;
                     label.paint(bounds.left() + px(INSET), middle, Ink::new(ink), window);
-                    let track = Bounds {
-                        origin: point(
-                            bounds.right() - px(INSET + SWITCH_WIDTH),
-                            middle - px(SWITCH_HEIGHT / 2.0),
-                        ),
-                        size: size(px(SWITCH_WIDTH), px(SWITCH_HEIGHT)),
-                    };
-                    let off = laid_over(palette.press, palette.tint);
-                    let off = laid_over(palette.press, off);
-                    let color = blend(off, palette.accent_fill, share);
-                    window.paint_quad(fill(track, color).corner_radii(px(SWITCH_HEIGHT / 2.0)));
-                    let inset = SWITCH_HEIGHT / 2.0;
-                    let x = mix(inset, SWITCH_WIDTH - inset, share);
-                    paint_knob(point(track.left() + px(x), middle), KNOB, &palette, window);
+                    let end = point(bounds.right() - px(INSET), middle);
+                    paint_switch(end, share, &palette, window);
                 }))
             }
             Kind::Segments { .. } => self.segments((index, item), element, rect, easel, window, cx),

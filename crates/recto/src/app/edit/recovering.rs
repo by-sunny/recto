@@ -90,10 +90,12 @@ impl Recto {
     }
 
     pub(super) fn is_writing_files(&self) -> bool {
-        self.tabs
-            .iter()
-            .filter_map(Tab::reader)
-            .any(|reader| reader.is_sheltering || reader.saves.is_running())
+        self.is_sending_pages()
+            || self
+                .tabs
+                .iter()
+                .filter_map(Tab::reader)
+                .any(|reader| reader.is_sheltering || reader.saves.is_running())
     }
 
     pub(in crate::app) fn keep_changes(&mut self, cx: &mut Context<Self>) {
@@ -109,7 +111,7 @@ impl Recto {
         }));
     }
 
-    pub(super) fn draft_in_progress(&self, cx: &Context<Self>) -> Option<Draft> {
+    pub(in crate::app) fn draft_in_progress(&self, cx: &Context<Self>) -> Option<Draft> {
         let writing = self.desk.writing.as_ref()?;
         let text = writing.writer.read(cx).text().to_owned();
         match &writing.subject {
@@ -255,7 +257,7 @@ impl Recto {
         self.leave_once_written(cx);
     }
 
-    pub(super) fn leave_once_written(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::app) fn leave_once_written(&mut self, cx: &mut Context<Self>) {
         if self.is_writing_files() {
             return;
         }

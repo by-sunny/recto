@@ -4,6 +4,7 @@ use crate::keeper::Keeper;
 use crate::meeting::{Answer, Meeting, Visit, meet, room_of_this_display};
 use crate::memory::Memory;
 use crate::preferences::Preferences;
+use crate::printing::office::ThisComputer;
 use crate::session::{Opened, Refusal, open_file};
 use crate::storage::{Entries, Folders, Shelf};
 use crate::system::follow_reduced_motion;
@@ -15,8 +16,8 @@ use gpui::{
     px, size,
 };
 use std::path::{Component, Path, PathBuf};
-use std::sync::LazyLock;
 use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, LazyLock};
 use std::thread::{self, JoinHandle};
 
 const NAME: &str = "Recto";
@@ -308,7 +309,9 @@ fn new_recto(window: &mut Window, cx: &mut App) -> Entity<Recto> {
         if let Some(folders) = homes {
             recto.keep_signatures_in(folders.signatures);
             recto.keep_recovery_copies_in(folders.recovery);
+            recto.remember_printing_in(&folders.memory);
         }
+        recto.print_with(Arc::new(ThisComputer));
         recto
     })
 }

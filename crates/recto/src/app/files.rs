@@ -273,6 +273,7 @@ impl Recto {
         if !self.may_close_tab(id, window, cx) {
             return;
         }
+        self.leave_print_dialog(Some(id), cx);
         let Some(position) = self.position_of(id) else {
             return;
         };

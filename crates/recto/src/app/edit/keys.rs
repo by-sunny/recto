@@ -4,6 +4,7 @@ use crate::chrome::{Mode, Tool};
 use crate::controls::Control;
 use crate::keys::main_key;
 use crate::markup::beads::EditControl;
+use crate::printing::PrintControl;
 use gpui::{App, Context, Div, KeyBinding, Window, actions, prelude::*};
 use recto_edit::MarkupStyle;
 use recto_text::{Selection, TextLayer};
@@ -133,7 +134,7 @@ impl Recto {
     }
 
     pub(in crate::app) fn window_context(&self) -> &'static str {
-        if self.is_asking() || self.is_signing() {
+        if self.waits_for_an_answer() {
             DIALOG
         } else {
             crate::actions::WINDOW
@@ -157,6 +158,8 @@ impl Recto {
                         | EditControl::CancelSignature
                 )
             )
+        } else if self.is_choosing_print() {
+            matches!(control, Control::Print(own) if own != PrintControl::Stop)
         } else {
             true
         }

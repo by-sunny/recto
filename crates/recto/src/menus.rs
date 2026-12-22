@@ -1,7 +1,7 @@
 use crate::actions::{
     CloseTab, CopySelection, FirstPage, FitPage, FitWidth, GoToPage, LastPage, NewWindow, NextPage,
-    OpenFile, Present, PreviousPage, Quit, ReopenTab, SelectAllText, ShowContinuous, ShowInfo,
-    ShowSettings, ShowShortcuts, ShowSinglePage, ShowTwoPages, ShowTwoPagesWithCover,
+    OpenFile, Present, PreviousPage, Print, Quit, ReopenTab, SelectAllText, ShowContinuous,
+    ShowInfo, ShowSettings, ShowShortcuts, ShowSinglePage, ShowTwoPages, ShowTwoPagesWithCover,
     ToggleFullScreen, ToggleSidebar, TurnLeft, TurnRight, ZoomIn, ZoomOut,
 };
 use crate::app::edit_actions::{Redo, Save, SaveAs, SaveCopy, Undo};
@@ -25,6 +25,8 @@ fn menus(texts: Texts) -> Vec<Menu> {
             MenuItem::action(texts.file_save(), Save),
             MenuItem::action(texts.file_save_as(), SaveAs),
             MenuItem::action(texts.file_save_copy(), SaveCopy),
+            item(),
+            MenuItem::action(texts.print_open(), Print),
             item(),
             MenuItem::action(texts.file_close_tab(), CloseTab),
             MenuItem::action(texts.file_reopen_tab(), ReopenTab),

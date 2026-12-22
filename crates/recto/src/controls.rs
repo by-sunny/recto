@@ -1,6 +1,7 @@
 use crate::chrome::{Shade, TabId, Tool};
 use crate::markup::beads::EditControl;
 use crate::motion::{Beat, Spring, advance_all};
+use crate::printing::PrintControl;
 use gpui::{App, FocusHandle, Window, WindowButton};
 use std::collections::HashMap;
 
@@ -43,6 +44,7 @@ pub enum Control {
     OpenLink,
     CopyLink,
     Edit(EditControl),
+    Print(PrintControl),
 }
 
 #[derive(Default)]
