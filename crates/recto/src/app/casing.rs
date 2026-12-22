@@ -6,9 +6,10 @@ use crate::icons::{Icon, Stamp};
 use crate::motion::mix;
 use crate::theme::{Palette, faded, laid_over};
 use gpui::{
-    AnyElement, App, Bounds, BoxShadow, Context, Corners, CursorStyle, Decorations, Div,
-    MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, ResizeEdge, Stateful, Tiling,
-    Window, WindowButton, WindowButtonLayout, WindowControlArea, fill, point, prelude::*, px,
+    AccessibleAction, AnyElement, App, Bounds, BoxShadow, Context, Corners, CursorStyle,
+    Decorations, Div, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, ResizeEdge,
+    Stateful, Tiling, Window, WindowButton, WindowButtonLayout, WindowControlArea, fill, point,
+    prelude::*, px,
 };
 
 const SHADOW_ROOM: f32 = 16.0;
@@ -345,6 +346,10 @@ impl Recto {
             window,
             cx,
         );
+        let app = cx.entity().downgrade();
+        let element = element.on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
+            let _ = app.update(cx, |app, cx| app.press_window_button(button, window, cx));
+        });
         self.leave_to_the_system(element, area).into_any_element()
     }
 
