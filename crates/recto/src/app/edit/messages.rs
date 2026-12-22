@@ -352,6 +352,11 @@ impl Recto {
             .is_some_and(|question| question.is_open)
     }
 
+    pub(super) fn focus_of_question(&self) -> Option<FocusHandle> {
+        let question = self.desk.question.as_ref()?;
+        question.is_open.then(|| question.focus.clone())
+    }
+
     pub(super) fn settle_messages(&mut self, beat: Beat) -> bool {
         let mut moving = false;
         if let Some(message) = &mut self.desk.message {

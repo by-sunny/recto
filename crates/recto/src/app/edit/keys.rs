@@ -4,7 +4,7 @@ use crate::chrome::{Mode, Tool};
 use crate::controls::Control;
 use crate::keys::main_key;
 use crate::markup::beads::EditControl;
-use gpui::{App, Context, Div, KeyBinding, Window, actions, prelude::*};
+use gpui::{App, Context, Div, FocusHandle, KeyBinding, Window, actions, prelude::*};
 use recto_edit::MarkupStyle;
 use recto_text::{Selection, TextLayer};
 
@@ -160,6 +160,11 @@ impl Recto {
         } else {
             true
         }
+    }
+
+    pub(in crate::app) fn focus_of_dialog(&self, cx: &App) -> Option<FocusHandle> {
+        self.focus_of_question()
+            .or_else(|| self.focus_of_signing(cx))
     }
 
     fn has_selection(&self) -> bool {

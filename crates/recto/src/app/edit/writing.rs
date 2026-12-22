@@ -10,8 +10,8 @@ use crate::theme::faded;
 use crate::turns::Turns;
 use crate::writer::{Form, Hand, Writer, WriterEvent, ascent, extent};
 use gpui::{
-    AnyElement, BoxShadow, Context, Corners, Entity, Focusable, Role, Subscription, Window, fill,
-    prelude::*, px,
+    AnyElement, App, BoxShadow, Context, Corners, Div, Entity, FocusHandle, Focusable, MouseButton,
+    Role, Subscription, Window, fill, prelude::*, px,
 };
 use recto_document::{PagePoint, PageRect};
 use recto_edit::{
@@ -472,6 +472,11 @@ impl Recto {
 
     pub(in crate::app) fn is_writing(&self) -> bool {
         self.desk.writing.is_some()
+    }
+
+    pub(in crate::app) fn focus_of_writer(&self, cx: &App) -> Option<FocusHandle> {
+        let writing = self.desk.writing.as_ref()?;
+        Some(writing.writer.focus_handle(cx))
     }
 
     pub(in crate::app) fn finish_writing(&mut self, window: &mut Window, cx: &mut Context<Self>) {

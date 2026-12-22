@@ -14,7 +14,9 @@ use crate::look::Look;
 use crate::motion::{Beat, mix};
 use crate::theme::Palette;
 use crate::viewport::Frame;
-use gpui::{Context, ExternalPaths, Focusable, SharedString, Window, fill, prelude::*, px};
+use gpui::{
+    Context, ExternalPaths, FocusHandle, Focusable, SharedString, Window, fill, prelude::*, px,
+};
 use std::rc::Rc;
 
 const WIDE_TOP: f32 = 76.0;
@@ -300,22 +302,58 @@ impl Recto {
         }
     }
 
+    fn keyboard_owner(&self, window: &Window, cx: &Context<Self>) -> FocusHandle {
+        if let Some(open) = self.focus_of_dialog(cx).or_else(|| self.focus_of_panel()) {
+            return open;
+        }
+        if self.editing_page {
+            return self.page_field.focus_handle(cx);
+        }
+        let search = self.search_field.focus_handle(cx);
+        let searches = self.mode == Mode::Search;
+        let writer = self
+            .focus_of_writer(cx)
+            .filter(|_| !searches || !search.is_focused(window));
+        if let Some(writer) = writer {
+            writer
+        } else if searches {
+            search
+        } else if self.is_locked() {
+            self.password_field.focus_handle(cx)
+        } else {
+            self.focus.clone()
+        }
+    }
+
     fn keep_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.editing_page && !self.page_field.focus_handle(cx).is_focused(window) {
             self.editing_page = false;
         }
-        let Some(focused) = window.focused(cx) else {
-            self.focus.focus(window, cx);
-            return;
+        let owner = self.keyboard_owner(window, cx);
+        let writes_on_page = self
+            .focus_of_writer(cx)
+            .is_some_and(|writer| writer == owner);
+        let focused = match window.focused(cx) {
+            Some(focused) if focused == owner || !writes_on_page => focused,
+            _ => {
+                self.unseen_focus = None;
+                owner.focus(window, cx);
+                return;
+            }
         };
         if focused.is_rendered(window) {
             self.unseen_focus = None;
-        } else if self.unseen_focus.as_ref() == Some(&focused) {
-            self.unseen_focus = None;
-            self.focus.focus(window, cx);
-        } else {
+        } else if self.unseen_focus.as_ref() != Some(&focused) {
             self.unseen_focus = Some(focused);
             window.request_animation_frame();
+        } else {
+            self.unseen_focus = None;
+            if focused != owner {
+                owner.focus(window, cx);
+            } else {
+                self.finish_writing(window, cx);
+                self.focus.focus(window, cx);
+            }
         }
     }
 }
