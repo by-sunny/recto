@@ -11,6 +11,10 @@ authors = ["Sunny"]
 publish = false
 
 [workspace.dependencies]
+recto-document = { path = "crates/recto-document" }
+
+hayro = "=0.10.0"
+hayro-interpret = "=0.10.0"
 hayro-syntax = "=0.10.0"
 kurbo = "0.13"
 thiserror = "2"

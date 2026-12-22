@@ -1,0 +1,23 @@
+[package]
+name = "recto-text"
+description = "Text layer, selection and search"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+recto-document.workspace = true
+hayro-interpret.workspace = true
+kurbo.workspace = true
+skrifa = "0.50"
+unicode-normalization = "0.1.26"
+unicode-segmentation = "1.14"
+
+[dev-dependencies]
+hayro.workspace = true
+
+[lints]
+workspace = true
