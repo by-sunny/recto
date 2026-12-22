@@ -88,6 +88,7 @@ file-copy-suffix = { $name } (copie)
 file-kind-pdf = Documents PDF
 file-kind-image = Images
 file-kind-all = Tous les fichiers
+file-recent-forget = Retirer de la liste
 
 welcome-title = Ouvrir un PDF
 welcome-hint = Déposer un fichier ici ou en choisir un.
@@ -144,6 +145,7 @@ page-first = Première page
 page-last = Dernière page
 page-back = Vue précédente
 page-forward = Vue suivante
+page-in-document = Position dans le document
 
 view-zoom = Zoom
 view-zoom-in = Zoom avant
@@ -166,6 +168,7 @@ view-end-presentation = Quitter la présentation
 view-hide-controls = Masquer les commandes
 view-show-controls = Afficher les commandes
 view-controls-hidden = { $key } réaffiche les commandes
+view-black-screen = Écran noir
 
 search-open = Rechercher
 search-field = Rechercher dans le document
@@ -346,11 +349,13 @@ open-failed-encryption = Le fichier utilise un type de chiffrement que Recto ne 
 open-failed-missing = Le fichier n’existe plus ou a été déplacé.
 open-failed-permission = Droits insuffisants pour lire ce fichier.
 open-failed-other = Impossible de lire le fichier : { $reason }
+open-running = Ouverture en cours…
 
 draw-failed-title = Impossible d’afficher cette page
 draw-failed-damaged = La page est endommagée.
 draw-failed-slow = L’affichage de la page a pris trop de temps.
 draw-failed-memory = La page nécessite trop de mémoire.
+draw-running = Affichage de la page…
 
 save-failed-title = « { $name } » n’a pas été enregistré
 save-failed-read-only = Le fichier est en lecture seule. L’enregistrer sous un autre nom.
@@ -412,6 +417,7 @@ settings-dark-pages = Pages sombres en mode sombre
 settings-author = Nom dans les annotations
 settings-restore = Rétablir les valeurs par défaut
 settings-failed = Les paramètres n’ont pas été enregistrés : { $reason }
+settings-author-none = Aucun nom
 
 shortcuts-title = Raccourcis clavier
 shortcuts-files = Fichiers et fenêtres

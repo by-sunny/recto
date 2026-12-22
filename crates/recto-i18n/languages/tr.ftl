@@ -80,6 +80,7 @@ file-copy-suffix = { $name } (kopya)
 file-kind-pdf = PDF belgeleri
 file-kind-image = Görseller
 file-kind-all = Tüm dosyalar
+file-recent-forget = Listeden kaldır
 
 welcome-title = PDF aç
 welcome-hint = Dosyayı buraya bırakın veya seçin.
@@ -128,6 +129,7 @@ page-first = İlk sayfa
 page-last = Son sayfa
 page-back = Önceki görünüm
 page-forward = Sonraki görünüm
+page-in-document = Belgedeki konum
 
 view-zoom = Yakınlaştırma
 view-zoom-in = Yakınlaştır
@@ -150,6 +152,7 @@ view-end-presentation = Sunumu bitir
 view-hide-controls = Denetimleri gizle
 view-show-controls = Denetimleri göster
 view-controls-hidden = Denetimleri yeniden göstermek için { $key } tuşuna basın
+view-black-screen = Siyah ekran
 
 search-open = Ara
 search-field = Belgede ara
@@ -310,11 +313,13 @@ open-failed-encryption = Dosya, Recto’nun desteklemediği bir şifreleme tür�
 open-failed-missing = Dosya artık yok veya taşınmış.
 open-failed-permission = Dosyayı okuma izni yok.
 open-failed-other = Dosya okunamıyor: { $reason }
+open-running = Açılıyor…
 
 draw-failed-title = Bu sayfa görüntülenemiyor
 draw-failed-damaged = Sayfa hasarlı.
 draw-failed-slow = Sayfanın görüntülenmesi çok uzun sürdü.
 draw-failed-memory = Sayfa çok fazla bellek gerektiriyor.
+draw-running = Sayfa çiziliyor…
 
 save-failed-title = “{ $name }” kaydedilemedi
 save-failed-read-only = Dosya salt okunur. Farklı bir adla kaydedin.
@@ -376,6 +381,7 @@ settings-dark-pages = Koyu modda koyu sayfalar
 settings-author = Açıklamalarda görünen ad
 settings-restore = Varsayılanlara dön
 settings-failed = Ayarlar kaydedilemedi: { $reason }
+settings-author-none = Ad yok
 
 shortcuts-title = Klavye kısayolları
 shortcuts-files = Dosyalar ve pencereler

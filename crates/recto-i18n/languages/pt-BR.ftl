@@ -85,6 +85,7 @@ file-copy-suffix = { $name } (cópia)
 file-kind-pdf = Documentos PDF
 file-kind-image = Imagens
 file-kind-all = Todos os arquivos
+file-recent-forget = Remover da lista
 
 welcome-title = Abrir um PDF
 welcome-hint = Arraste um arquivo para cá ou escolha um.
@@ -141,6 +142,7 @@ page-first = Primeira página
 page-last = Última página
 page-back = Visualização anterior
 page-forward = Próxima visualização
+page-in-document = Posição no documento
 
 view-zoom = Zoom
 view-zoom-in = Aumentar zoom
@@ -163,6 +165,7 @@ view-end-presentation = Encerrar apresentação
 view-hide-controls = Ocultar controles
 view-show-controls = Mostrar controles
 view-controls-hidden = Pressione { $key } para mostrar os controles novamente
+view-black-screen = Tela preta
 
 search-open = Buscar
 search-field = Buscar no documento
@@ -343,11 +346,13 @@ open-failed-encryption = O arquivo usa um tipo de criptografia não compatível 
 open-failed-missing = O arquivo não existe mais ou foi movido.
 open-failed-permission = Falta permissão para ler o arquivo.
 open-failed-other = Não é possível ler o arquivo: { $reason }
+open-running = Abrindo…
 
 draw-failed-title = Não é possível exibir esta página
 draw-failed-damaged = A página está danificada.
 draw-failed-slow = A página demorou demais para ser exibida.
 draw-failed-memory = A página exige memória demais.
+draw-running = Desenhando a página…
 
 save-failed-title = “{ $name }” não foi salvo
 save-failed-read-only = O arquivo é somente leitura. Salve com outro nome.
@@ -409,6 +414,7 @@ settings-dark-pages = Páginas escuras no modo escuro
 settings-author = Nome nas anotações
 settings-restore = Restaurar padrões
 settings-failed = As configurações não foram salvas: { $reason }
+settings-author-none = Sem nome
 
 shortcuts-title = Atalhos de teclado
 shortcuts-files = Arquivos e janelas
