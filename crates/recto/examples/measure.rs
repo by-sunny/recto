@@ -43,7 +43,7 @@ const fn scrolling(name: &'static str, frames: usize, scroll: f32) -> Phase {
     }
 }
 
-const PHASES: [Phase; 22] = [
+const PHASES: [Phase; 23] = [
     pressing("resting", 60, &[]),
     Phase {
         name: "scrolling down",
@@ -121,6 +121,11 @@ const PHASES: [Phase; 22] = [
     pressing("the view turns back", 120, &[(0, "ctrl-r")]),
     pressing(
         "settings open and close",
+        240,
+        &[(0, "ctrl-,"), (120, "ctrl-,")],
+    ),
+    pressing(
+        "settings a second time",
         240,
         &[(0, "ctrl-,"), (120, "ctrl-,")],
     ),

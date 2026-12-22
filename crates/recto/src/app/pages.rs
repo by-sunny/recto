@@ -12,6 +12,7 @@ use crate::patches::Inks;
 use crate::session::{Picture, Reader, Tab};
 use crate::theme::{DARK, LIGHT, Palette, blend, faded};
 use crate::turned::Seen;
+use crate::turns::Turns;
 use crate::viewport::{Frame, Spot};
 use crate::whirl::{Band, Unturned, paint_bands};
 use gpui::{
@@ -139,6 +140,17 @@ impl Reader {
             Seen::Missing => {
                 self.unturned.borrow_mut().push(picture.clone());
                 None
+            }
+        }
+    }
+
+    fn turn_ahead(&self, upcoming: &[PageArea]) {
+        if self.pages.turns() == Turns::None {
+            return;
+        }
+        for area in upcoming {
+            for placement in self.renderer.pictures(*area).placements {
+                self.turned_picture(&placement.image);
             }
         }
     }
@@ -328,6 +340,7 @@ impl Recto {
             above.reverse();
             [above, near_ahead].concat()
         };
+        reader.turn_ahead(&upcoming);
         let glass_areas = |grow: f32, down: f32| -> Vec<PageArea> {
             visible
                 .clone()
