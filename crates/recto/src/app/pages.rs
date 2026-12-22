@@ -7,12 +7,14 @@ use crate::glass::{Backdrop, Sheet, SoftPicture, blur_of};
 use crate::patches::Inks;
 use crate::session::{Picture, Reader, Tab};
 use crate::theme::{DARK, LIGHT, Palette, blend, faded};
+use crate::turned::Seen;
+use crate::turns::Turns;
 use crate::viewport::Spot;
 use gpui::{
     AnyElement, Bounds, BoxShadow, Context, Corners, MouseMoveEvent, MouseUpEvent, PathBuilder,
     Pixels, Role, ScrollDelta, TouchPhase, Window, fill, point, prelude::*, px, size,
 };
-use recto_document::PageRect;
+use recto_document::{PagePoint, PageRect, PageSize};
 use recto_render::{Failure, Glass, PageArea, PageState, ReadingColors, Rgb, View};
 use recto_text::TextQuad;
 use std::time::{Duration, Instant};
@@ -60,42 +62,86 @@ struct Placing {
     scale: f32,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct Standing {
+    bounds: Bounds<Pixels>,
+    per_point: f64,
+    turns: Turns,
+    size: PageSize,
+}
+
 impl Placing {
-    fn sheet(&self, reader: &Reader, page: usize) -> Option<(Bounds<Pixels>, f64)> {
-        let points = reader.document.page_size(page)?;
+    fn standing(&self, reader: &Reader, page: usize) -> Option<Standing> {
+        let (origin, zoom) = reader.viewport.shown_origin(page, &reader.pages);
+        self.standing_at(reader, page, origin, zoom)
+    }
+
+    fn resting(&self, reader: &Reader, page: usize) -> Option<Standing> {
         let origin = reader.viewport.page_origin(page, &reader.pages);
+        self.standing_at(reader, page, origin, reader.viewport.zoom())
+    }
+
+    fn standing_at(
+        &self,
+        reader: &Reader,
+        page: usize,
+        origin: Spot,
+        zoom: f64,
+    ) -> Option<Standing> {
+        let size = reader.document.page_size(page)?;
+        let turns = reader.pages.turns();
+        let shown = turns.size(size);
         let snap =
             |value: f64| ((value * f64::from(self.scale)).round() / f64::from(self.scale)) as f32;
-        let per_point = reader.pixels_per_point();
+        let per_point = zoom * PIXELS_PER_POINT;
         let edge = |points: f32| snap((f64::from(points) * per_point).max(1.0));
-        Some((
-            Bounds {
+        Some(Standing {
+            bounds: Bounds {
                 origin: point(px(snap(origin.x) + self.side), px(snap(origin.y))),
-                size: size(px(edge(points.width)), px(edge(points.height))),
+                size: gpui::size(px(edge(shown.width)), px(edge(shown.height))),
             },
             per_point,
-        ))
+            turns,
+            size,
+        })
     }
 }
 
-fn page_area(sheet: Bounds<Pixels>, per_point: f64, wanted: Bounds<Pixels>) -> PageRect {
-    let across = |x: Pixels| (f64::from((x - sheet.left()).as_f32()) / per_point) as f32;
-    let down = |y: Pixels| (f64::from((y - sheet.top()).as_f32()) / per_point) as f32;
-    PageRect {
-        left: across(wanted.left()),
-        top: down(wanted.top()),
-        right: across(wanted.right()),
-        bottom: down(wanted.bottom()),
+impl Standing {
+    fn page_area(&self, wanted: Bounds<Pixels>) -> PageRect {
+        let across =
+            |x: Pixels| (f64::from((x - self.bounds.left()).as_f32()) / self.per_point) as f32;
+        let down =
+            |y: Pixels| (f64::from((y - self.bounds.top()).as_f32()) / self.per_point) as f32;
+        let shown = PageRect {
+            left: across(wanted.left()),
+            top: down(wanted.top()),
+            right: across(wanted.right()),
+            bottom: down(wanted.bottom()),
+        };
+        self.turns.page_rect(shown, self.size)
     }
-}
 
-fn window_area(sheet: Bounds<Pixels>, per_point: f64, area: PageRect) -> Bounds<Pixels> {
-    let across = |points: f32| sheet.left() + px((f64::from(points) * per_point) as f32);
-    let down = |points: f32| sheet.top() + px((f64::from(points) * per_point) as f32);
-    Bounds::from_corners(
-        point(across(area.left), down(area.top)),
-        point(across(area.right), down(area.bottom)),
-    )
+    fn window_area(&self, area: PageRect) -> Bounds<Pixels> {
+        let shown = self.turns.shown_rect(area, self.size);
+        let corner = |x, y| self.on_window(PagePoint { x, y });
+        Bounds::from_corners(
+            corner(shown.left, shown.top),
+            corner(shown.right, shown.bottom),
+        )
+    }
+
+    fn window_point(&self, point: PagePoint) -> gpui::Point<Pixels> {
+        self.on_window(self.turns.shown_point(point, self.size))
+    }
+
+    fn on_window(&self, shown: PagePoint) -> gpui::Point<Pixels> {
+        let along = |points: f32| px((f64::from(points) * self.per_point) as f32);
+        point(
+            self.bounds.left() + along(shown.x),
+            self.bounds.top() + along(shown.y),
+        )
+    }
 }
 
 fn bounds_of(rect: Rect) -> Bounds<Pixels> {
@@ -106,6 +152,17 @@ fn bounds_of(rect: Rect) -> Bounds<Pixels> {
 }
 
 impl Reader {
+    pub(super) fn turned_picture(&self, picture: &Picture) -> Option<Picture> {
+        match self.turned.see(picture) {
+            Seen::Ready(turned) => Some(turned),
+            Seen::Waiting => None,
+            Seen::Missing => {
+                self.unturned.borrow_mut().push(picture.clone());
+                None
+            }
+        }
+    }
+
     fn settle_drawn_zoom(&mut self, now: Instant) -> bool {
         let zoom = self.viewport.zoom();
         if self.viewport.is_zooming() {
@@ -199,7 +256,14 @@ impl Recto {
             .tabs
             .iter()
             .filter_map(Tab::reader)
-            .flat_map(|reader| reader.renderer.take_evicted())
+            .flat_map(|reader| {
+                let evicted = reader.renderer.take_evicted();
+                let turned: Vec<_> = evicted
+                    .iter()
+                    .filter_map(|picture| reader.turned.drop_of(picture))
+                    .collect();
+                evicted.into_iter().chain(turned)
+            })
             .collect();
         for image in evicted {
             cx.drop_image(image, Some(window));
@@ -235,10 +299,10 @@ impl Recto {
                 .viewport
                 .pages_between(from, to, &reader.pages)
                 .filter_map(|page| {
-                    let (sheet, per_point) = placing.sheet(reader, page)?;
+                    let standing = placing.resting(reader, page)?;
                     Some(PageArea {
                         page,
-                        area: page_area(sheet, per_point, sheet.intersect(&window_part)),
+                        area: standing.page_area(standing.bounds.intersect(&window_part)),
                         scale: draw_scale,
                     })
                 })
@@ -261,14 +325,14 @@ impl Recto {
                 .clone()
                 .flat_map(|page| {
                     glass_places.iter().filter_map(move |place| {
-                        let (sheet, per_point) = placing.sheet(reader, page)?;
+                        let standing = placing.resting(reader, page)?;
                         let mut wanted = bounds_of(*place).dilate(px(GLASS_MARGIN));
                         wanted.size.height += px(grow);
                         wanted.origin.y += px(down);
-                        let shared = sheet.dilate(px(blur)).intersect(&wanted);
+                        let shared = standing.bounds.dilate(px(blur)).intersect(&wanted);
                         (!shared.is_empty()).then(|| PageArea {
                             page,
-                            area: page_area(sheet, per_point, shared),
+                            area: standing.page_area(shared),
                             scale: draw_scale,
                         })
                     })
@@ -295,7 +359,7 @@ impl Recto {
             },
         });
         let mut sheets = Vec::new();
-        for page in visible.clone() {
+        for page in reader.viewport.shown_pages(&reader.pages) {
             if let Some(sheet) = page_sheet(reader, page, placing, draw_scale, &behind_glass) {
                 sheets.push(sheet);
             }
@@ -303,9 +367,31 @@ impl Recto {
         if waits {
             window.request_animation_frame();
         }
+        self.turn_missing_pictures(cx);
         self.prepare_text(visible, cx);
         self.fully_drawn = !sheets.is_empty() && sheets.iter().all(|sheet| sheet.complete);
         sheets
+    }
+
+    pub(super) fn turn_missing_pictures(&self, cx: &mut Context<Self>) {
+        let Some(reader) = self.current_tab().and_then(Tab::reader) else {
+            return;
+        };
+        let missing = reader.unturned.take();
+        if missing.is_empty() {
+            return;
+        }
+        let turned = reader.turned.clone();
+        let turning = cx.background_executor().spawn(async move {
+            for picture in missing {
+                turned.turn(&picture);
+            }
+        });
+        cx.spawn(async move |app, cx| {
+            turning.await;
+            let _ = app.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
     }
 
     pub(super) fn backdrop(&self, sheets: &[PageSheet], scene: &Scene) -> Backdrop {
@@ -540,7 +626,8 @@ fn page_sheet(
     scale: f32,
     behind_glass: &[PageArea],
 ) -> Option<PageSheet> {
-    let (bounds, per_point) = placing.sheet(reader, page)?;
+    let standing = placing.standing(reader, page)?;
+    let bounds = standing.bounds;
     let frame = reader.viewport.frame();
     let seen = bounds.intersect(&Bounds {
         origin: point(px(placing.side), px(0.0)),
@@ -548,31 +635,29 @@ fn page_sheet(
     });
     let shown = reader.renderer.pictures(PageArea {
         page,
-        area: page_area(bounds, per_point, seen),
+        area: standing.page_area(seen),
         scale,
     });
     let pictures = shown
         .placements
         .into_iter()
-        .map(|placement| {
-            (
-                window_area(bounds, per_point, placement.area),
-                placement.image,
-            )
+        .filter_map(|placement| {
+            let picture = reader.turned_picture(&placement.image)?;
+            Some((standing.window_area(placement.area), picture))
         })
         .collect();
     let mut soft: Vec<SoftPicture> = Vec::new();
     for area in behind_glass.iter().filter(|area| area.page == page) {
         for placement in reader.renderer.blurred(*area).placements {
-            if soft
-                .iter()
-                .any(|known| known.image.id == placement.image.id)
-            {
+            let Some(image) = reader.turned_picture(&placement.image) else {
+                continue;
+            };
+            if soft.iter().any(|known| known.image.id == image.id) {
                 continue;
             }
             soft.push(SoftPicture {
-                area: window_area(bounds, per_point, placement.area),
-                image: placement.image,
+                area: standing.window_area(placement.area),
+                image,
             });
         }
     }
@@ -586,7 +671,7 @@ fn page_sheet(
                     let is_current = finding.current == Some(index);
                     joined(&finding.matches[index].areas)
                         .into_iter()
-                        .map(move |area| (window_area(bounds, per_point, area), is_current))
+                        .map(move |area| (standing.window_area(area), is_current))
                 })
                 .filter(|(area, _)| area.intersects(&seen))
                 .collect()
@@ -603,20 +688,13 @@ fn page_sheet(
         .unwrap_or_default();
     let selected = joined(&quads)
         .into_iter()
-        .map(|area| window_area(bounds, per_point, area))
+        .map(|area| standing.window_area(area))
         .filter(|area| area.intersects(&seen))
         .collect();
     let slanted = quads
         .iter()
         .filter(|area| !area.is_axis_aligned())
-        .map(|area| {
-            area.corners().map(|corner| {
-                point(
-                    bounds.left() + px((f64::from(corner.x) * per_point) as f32),
-                    bounds.top() + px((f64::from(corner.y) * per_point) as f32),
-                )
-            })
-        })
+        .map(|area| area.corners().map(|corner| standing.window_point(corner)))
         .collect();
     let failure = match shown.state {
         PageState::Failed(failure) => Some(failure),

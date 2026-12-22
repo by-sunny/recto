@@ -93,7 +93,7 @@ impl Recto {
             return;
         };
         if *entry == Entry::Appearance {
-            self.preferences.appearance = self.preferences.appearance.next();
+            self.preferences.appearance = Appearance::Dark;
             cx.notify();
             return;
         }

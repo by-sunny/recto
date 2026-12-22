@@ -234,8 +234,8 @@ impl Recto {
         self.controls.focused(window)
     }
 
-    pub fn preferences(&self) -> Preferences {
-        self.preferences
+    pub fn preferences(&self) -> &Preferences {
+        &self.preferences
     }
 
     pub fn set_preferences(&mut self, preferences: Preferences, cx: &mut Context<Self>) {

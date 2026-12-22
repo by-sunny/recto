@@ -222,17 +222,20 @@ impl Recto {
     pub fn go_to_page(&mut self, page: usize, cx: &mut Context<Self>) {
         self.stir(cx);
         self.with_reader(|reader| {
-            let last = reader.pages.page_count().saturating_sub(1);
-            let goal = reader.viewport.page_position(page.min(last), &reader.pages);
-            reader.viewport.scroll_to(goal, &reader.pages);
+            let page = page.min(reader.pages.last_page());
+            let goal = reader.viewport.page_position(page, &reader.pages);
+            reader.viewport.scroll_on_page(page, goal, &reader.pages);
         });
         cx.notify();
     }
 
     fn turn_pages(&mut self, step: isize, cx: &mut Context<Self>) {
-        let page = self.with_reader(|reader| reader.viewport.goal_page(&reader.pages));
+        let page = self.with_reader(|reader| {
+            let page = reader.viewport.goal_page(&reader.pages);
+            reader.pages.beside(page, step)
+        });
         if let Some(page) = page {
-            self.go_to_page(page.saturating_add_signed(step), cx);
+            self.go_to_page(page, cx);
         }
     }
 
@@ -241,7 +244,7 @@ impl Recto {
         self.with_reader(|reader| {
             reader
                 .viewport
-                .roll_by(Spot::new(across, down), &reader.pages);
+                .step_by(Spot::new(across, down), &reader.pages);
         });
         cx.notify();
     }

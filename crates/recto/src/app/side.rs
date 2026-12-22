@@ -254,7 +254,9 @@ impl Recto {
             return;
         };
         let count = reader.document.page_count();
-        self.side.thumbs = thumbs_of((0..count).filter_map(|page| reader.document.page_size(page)));
+        let turns = reader.pages.turns();
+        let sizes = (0..count).filter_map(|page| reader.document.page_size(page));
+        self.side.thumbs = thumbs_of(sizes.map(|size| turns.size(size)));
         self.side.contents = Contents::of(&reader.contents);
         self.side.ring = Marker::default();
         self.side.slab = Marker::default();
@@ -517,7 +519,7 @@ impl Recto {
             let picture = self
                 .current_tab()
                 .and_then(super::Tab::reader)
-                .and_then(|reader| reader.renderer.thumbnail(page));
+                .and_then(|reader| reader.turned_picture(&reader.renderer.thumbnail(page)?));
             let is_current = current == Some(page);
             let face = if is_current {
                 Face::STRONG_NUMBER

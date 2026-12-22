@@ -89,6 +89,7 @@ impl Recto {
             height: f64::from(size.height.as_f32()),
             top: f64::from(mix(WIDE_TOP, NARROW_TOP, narrow)),
             bottom: f64::from(mix(WIDE_BOTTOM, NARROW_BOTTOM, narrow)),
+            sides: f64::from(PAGE_ROOM),
         }
     }
 

@@ -94,7 +94,7 @@ impl Recto {
         };
         match result {
             Ok(opened) => {
-                let (reader, updates) = Reader::start(opened, frame);
+                let (reader, updates) = Reader::start(opened, frame, None, &self.preferences);
                 self.listen(id, updates, cx);
                 self.apply_page_colors(&reader);
                 self.read_contents(id, &reader, cx);

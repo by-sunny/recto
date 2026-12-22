@@ -95,39 +95,18 @@ impl Reader {
     }
 
     pub fn place_at(&self, view: Spot) -> (usize, PagePoint) {
-        let last = self.pages.page_count().saturating_sub(1);
-        let near = self
-            .viewport
-            .pages_between(view.y, view.y + 1.0, &self.pages);
-        let page = near.start.min(last);
-        let page = if page > 0 {
-            let above = self.viewport.page_origin(page - 1, &self.pages).y
-                + self
-                    .pages
-                    .page(page - 1)
-                    .map_or(0.0, |extent| extent.height)
-                    * self.viewport.zoom();
-            let below = self.viewport.page_origin(page, &self.pages).y;
-            if below > view.y && view.y - above < below - view.y {
-                page - 1
-            } else {
-                page
-            }
-        } else {
-            page
-        };
+        let page = self.viewport.page_nearest(view, &self.pages);
         let origin = self.viewport.page_origin(page, &self.pages);
         let scale = self.pixels_per_point();
-        (
-            page,
-            PagePoint {
-                x: ((view.x - origin.x) / scale) as f32,
-                y: ((view.y - origin.y) / scale) as f32,
-            },
-        )
+        let shown = PagePoint {
+            x: ((view.x - origin.x) / scale) as f32,
+            y: ((view.y - origin.y) / scale) as f32,
+        };
+        (page, self.page_point(page, shown))
     }
 
     pub fn view_rect(&self, page: usize, area: PageRect) -> Rect {
+        let area = self.shown_rect(page, area);
         let origin = self.viewport.page_origin(page, &self.pages);
         let scale = self.pixels_per_point();
         let place = |base: f64, points: f32| (base + f64::from(points) * scale) as f32;
@@ -573,8 +552,9 @@ impl Recto {
                 return;
             };
             let zoom = reader.viewport.target_zoom();
-            let depth =
-                reader.pages.top(found.page) * zoom + f64::from(area.top) * PIXELS_PER_POINT * zoom;
+            let on_page = reader.shown_rect(found.page, area);
+            let depth = reader.viewport.page_position(found.page, &reader.pages).y
+                + f64::from(on_page.top) * PIXELS_PER_POINT * zoom;
             let frame = reader.viewport.frame();
             let goal = reader.viewport.goal();
             let top = depth + frame.top - goal.y;
@@ -586,9 +566,10 @@ impl Recto {
             };
             if top < HIT_TOP || top > frame.height - HIT_BOTTOM || across != goal.x {
                 let down = depth + frame.top - frame.height * HIT_PLACE;
+                let goal = Spot::new(across, down);
                 reader
                     .viewport
-                    .scroll_to(Spot::new(across, down), &reader.pages);
+                    .scroll_on_page(found.page, goal, &reader.pages);
             }
         });
     }
