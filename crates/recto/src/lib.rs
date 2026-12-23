@@ -9,6 +9,7 @@ mod duties;
 mod edits;
 mod facts;
 mod field;
+pub mod fonts_ahead;
 mod foresight;
 mod history;
 mod icons;

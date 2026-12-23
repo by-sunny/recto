@@ -171,6 +171,7 @@ pub fn launch_in(
         host.welcome(move |visit, answer| sender.unbounded_send((visit, Some(answer))).is_ok());
     }
     let application = gpui_platform::application().with_quit_mode(QuitMode::LastWindowClosed);
+    crate::fonts_ahead::stop();
     application.on_open_urls(move |addresses| {
         let paths = addresses.iter().filter_map(|address| {
             let address = url::Url::parse(address).ok()?;
