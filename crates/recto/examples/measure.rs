@@ -144,6 +144,7 @@ const PHASES: [Phase; 23] = [
 
 struct Run {
     started: Instant,
+    phases: usize,
     phase: usize,
     frame: usize,
     before: Option<FrameDurationSnapshot>,
@@ -156,12 +157,17 @@ fn milliseconds(from: Instant) -> f64 {
 
 fn main() {
     recto_render::initialize_for(recto::DUTIES);
+    recto_ocr::initialize();
     let started = Instant::now();
     let paths: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     recto::launch_in(Some(trial_folders()), paths, move |recto, window, _| {
         println!("window created {:.0} ms", milliseconds(started));
+        let phases = std::env::var("RECTO_PHASES").ok();
         let run = Rc::new(RefCell::new(Run {
             started,
+            phases: phases
+                .and_then(|count| count.parse().ok())
+                .unwrap_or(PHASES.len()),
             phase: 0,
             frame: 0,
             before: None,
@@ -191,7 +197,10 @@ fn wait_for_page(recto: Entity<Recto>, run: Rc<RefCell<Run>>, window: &Window) {
 fn play(recto: Entity<Recto>, run: Rc<RefCell<Run>>, window: &Window) {
     window.on_next_frame(move |window, cx| {
         let mut state = run.borrow_mut();
-        let Some(phase) = PHASES.get(state.phase) else {
+        let Some(phase) = PHASES
+            .get(state.phase)
+            .filter(|_| state.phase < state.phases)
+        else {
             cx.quit();
             return;
         };
@@ -202,7 +211,9 @@ fn play(recto: Entity<Recto>, run: Rc<RefCell<Run>>, window: &Window) {
         let frame = state.frame;
         state.frame += 1;
         if frame >= phase.frames {
-            report(phase, &state, &window.frame_duration_snapshot());
+            let read = recto.read(cx).recognition_progress();
+            let read = read.map_or(0, |progress| progress.read);
+            report(phase, &state, &window.frame_duration_snapshot(), read);
             state.phase += 1;
             state.frame = 0;
             state.unsharp = 0;
@@ -241,7 +252,7 @@ fn act(phase: &Phase, frame: usize, window: &mut Window, cx: &mut App) {
     }
 }
 
-fn report(phase: &Phase, run: &Run, after: &FrameDurationSnapshot) {
+fn report(phase: &Phase, run: &Run, after: &FrameDurationSnapshot, read: usize) {
     let Some(before) = &run.before else {
         return;
     };
@@ -257,7 +268,7 @@ fn report(phase: &Phase, run: &Run, after: &FrameDurationSnapshot) {
     let late = intervals.count_between(LATE_FROM, IDLE_FROM);
     let time = |nanoseconds: u64| nanoseconds as f64 / NANOSECONDS_PER_MILLISECOND;
     println!(
-        "{:<26} frames {:>4} | draw median {:>5.2} p99 {:>5.2} longest {:>5.2} | interval median {:>5.2} p95 {:>5.2} late {:>2} | not sharp {}",
+        "{:<26} frames {:>4} | draw median {:>5.2} p99 {:>5.2} longest {:>5.2} | interval median {:>5.2} p95 {:>5.2} late {:>2} | not sharp {} | recognized {read}",
         phase.name,
         drawing.len(),
         time(drawing.value_at_quantile(0.5)),

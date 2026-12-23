@@ -1,3 +1,4 @@
+use crate::album::Album;
 use crate::app::Finding;
 use crate::app::{Facts, Hints, Saves, Sheltered};
 use crate::arrangement::{Arrangement, PIXELS_PER_POINT, PageLayout};
@@ -18,7 +19,7 @@ use image::RgbaImage;
 use recto_document::{Destination, Document, Link, OpenError, OutlineItem, PagePoint, PageRect};
 use recto_i18n::Texts;
 use recto_render::{Pixels, Renderer, Settings, Update};
-use recto_text::{Selection, TextLayers};
+use recto_text::{Selection, TextLayer, TextLayers};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
@@ -74,6 +75,7 @@ pub struct Opened {
     pages: Arrangement,
     renderer: Renderer<Picture>,
     turned: TurnedPictures,
+    album: Album,
     updates: UnboundedReceiver<Update>,
     stamp: Option<Stamp>,
 }
@@ -92,8 +94,11 @@ impl Opened {
         let (sender, updates) = unbounded();
         let turned = TurnedPictures::default();
         let turning = turned.clone();
+        let album = Album::default();
+        let collected = album.clone();
         let into_picture = move |pixels| {
             let picture = into_picture(pixels);
+            collected.add(&picture);
             turning.turn(&picture);
             picture
         };
@@ -117,6 +122,7 @@ impl Opened {
             document,
             renderer,
             turned,
+            album,
             updates,
             stamp,
         })
@@ -209,6 +215,7 @@ pub struct Reader {
     pub viewport: Viewport,
     pub renderer: Renderer<Picture>,
     pub turned: TurnedPictures,
+    album: Album,
     pub unturned: RefCell<Vec<Picture>>,
     pub whirl: Option<Whirl>,
     pub contents: Vec<OutlineItem>,
@@ -219,7 +226,10 @@ pub struct Reader {
     pub attempted: HashSet<usize>,
     pub prepared: Range<usize>,
     pub selection: Option<Selection>,
+    pub(crate) selected_layers: Vec<(usize, Arc<TextLayer>)>,
     pub(crate) finding: Option<Finding>,
+    pub recognition: Option<recto_ocr::Reading>,
+    pub is_recognized_soon: bool,
     pub drawn_zoom: f64,
     pub zoom_changed_at: Option<Instant>,
     pub heads_down: bool,
@@ -255,6 +265,7 @@ impl Reader {
             mut pages,
             renderer,
             turned,
+            album,
             updates,
             stamp,
         } = opened;
@@ -275,6 +286,7 @@ impl Reader {
             viewport,
             renderer,
             turned,
+            album,
             unturned: RefCell::default(),
             whirl: None,
             contents: Vec::new(),
@@ -284,7 +296,10 @@ impl Reader {
             attempted: HashSet::new(),
             prepared: 0..0,
             selection: None,
+            selected_layers: Vec::new(),
             finding: None,
+            recognition: None,
+            is_recognized_soon: false,
             zoom_changed_at: None,
             heads_down: true,
             last_zoom: 0.0,
@@ -383,13 +398,27 @@ impl Reader {
         }
     }
 
+    pub fn all_pictures(&self) -> Vec<Picture> {
+        let mut pictures = self.album.pictures();
+        pictures.extend(self.turned.begin(self.pages.turns()));
+        pictures
+    }
+
     pub fn come_forward(&self) {
         self.renderer.set_memory_budget(FOREGROUND_MEMORY);
+        self.recognize_in_front(true);
     }
 
     pub fn step_back(&self) {
         self.renderer.set_memory_budget(BACKGROUND_MEMORY);
         self.renderer.show(recto_render::View::default());
+        self.recognize_in_front(false);
+    }
+
+    fn recognize_in_front(&self, is_in_front: bool) {
+        if let Some(recognition) = &self.recognition {
+            recognition.set_in_front(is_in_front);
+        }
     }
 }
 

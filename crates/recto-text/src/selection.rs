@@ -9,6 +9,7 @@ use std::thread;
 
 const PAGES_WORTH_SPLITTING: usize = 16;
 const MOST_THREADS: usize = 4;
+const END_OF_PAGE: usize = usize::MAX;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct TextPosition {
@@ -55,12 +56,13 @@ impl Selection {
             let place = before.middle_of(character)?;
             Some(after.nearest(place, None).0)
         };
+        let is_everything = end.offset == END_OF_PAGE;
         let moved = |position: TextPosition| {
             let offset = position.offset;
             let is_last = position == end && start != end;
             let offset = match offset {
-                _ if position.page != page || offset == 0 => offset,
-                _ if offset > before.len() => offset,
+                _ if position.page != page || offset > before.len() => offset,
+                0 if is_last || is_everything || before.is_empty() => 0,
                 _ if is_last => place_of(offset - 1).map_or(offset, |found| found + 1),
                 _ if offset == before.len() => after.len(),
                 _ => place_of(offset).unwrap_or(offset),
@@ -92,7 +94,7 @@ impl Selection {
         let start = TextPosition::default();
         let end = TextPosition {
             page: page_count.saturating_sub(1),
-            offset: usize::MAX,
+            offset: END_OF_PAGE,
         };
         Self {
             unit: SelectionUnit::Character,

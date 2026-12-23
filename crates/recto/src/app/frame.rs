@@ -15,6 +15,7 @@ use crate::lettering::{Face, Lettering};
 use crate::look::Look;
 use crate::memory::Memory;
 use crate::motion::{Beat, mix};
+use crate::recognition::Recognition;
 use crate::theme::Palette;
 use crate::viewport::Frame;
 use gpui::{
@@ -199,6 +200,7 @@ impl Recto {
         let needs_left_group = !self.tabs.is_empty() || self.casing.first_width() > 0.0;
         self.chrome.empty.aim(share(!needs_left_group));
 
+        self.settle_tally();
         let mut pieces = self.row_pieces(bar, room, window, cx);
         pieces.extend(self.casing.last_pieces());
         let taken = self.casing.first_width() + self.casing.lead;
@@ -243,10 +245,12 @@ impl Recto {
         moving |= self.scroll_while_selecting(beat.seconds);
 
         let frame = self.page_frame(window);
+        let mut is_in_hand = self.drag.is_some() || self.desk.act.is_some();
         let has_turned = self.with_reader(|reader| {
             reader.viewport.resize(frame, &reader.pages);
             if reader.viewport.advance(beat, now, &reader.pages) {
                 moving = true;
+                is_in_hand = true;
             }
             if !presenting {
                 reader.viewport.stop_easing();
@@ -258,6 +262,9 @@ impl Recto {
             }
             is_turning == Some(false)
         });
+        if is_in_hand {
+            Recognition::note_activity(cx);
+        }
         if has_turned == Some(true) {
             self.landing.begin();
         }
@@ -432,6 +439,11 @@ impl Render for Recto {
         let content = self
             .listen_to_actions(root, cx)
             .child(holder)
+            .capture_key_down(cx.listener(|app, _, window, cx| {
+                if !app.search_field.focus_handle(cx).is_focused(window) {
+                    Recognition::note_activity(cx);
+                }
+            }))
             .on_mouse_move(
                 cx.listener(|app, event: &gpui::MouseMoveEvent, window, cx| {
                     app.pointer_moved(event.position, window, cx);
@@ -479,7 +491,7 @@ impl Recto {
             self.notice_pointer(position, window, cx);
             return;
         }
-        self.stir(cx);
+        self.keep_awake(cx);
         if self.notice_edge(position, room.width) {
             cx.notify();
         }

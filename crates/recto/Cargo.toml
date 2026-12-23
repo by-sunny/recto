@@ -18,6 +18,7 @@ kurbo.workspace = true
 recto-document.workspace = true
 recto-edit.workspace = true
 recto-i18n.workspace = true
+recto-ocr = { workspace = true, features = ["embedded-models"] }
 recto-print.workspace = true
 recto-render.workspace = true
 recto-text.workspace = true

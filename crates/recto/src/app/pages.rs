@@ -1,8 +1,8 @@
-use super::Recto;
 use super::casing::Casing;
 use super::edit::overlay::Easel;
 use super::frame::Scene;
 use super::parts::{drawing, place};
+use super::{Finding, Recto};
 use crate::arrangement::PIXELS_PER_POINT;
 use crate::chrome::{BAR_HEIGHT, FOOT_HEIGHT, FOOT_MARGIN, PALETTE_WIDTH, Rect};
 use crate::glass::{Backdrop, Sheet, SoftPicture, blur_of};
@@ -20,9 +20,9 @@ use gpui::{
     AnyElement, Bounds, BoxShadow, Context, Corners, MouseMoveEvent, MouseUpEvent, PathBuilder,
     Pixels, Role, ScrollDelta, TouchPhase, Window, fill, point, prelude::*, px, size,
 };
-use recto_document::PageRect;
+use recto_document::{PagePoint, PageRect};
 use recto_render::{Failure, Glass, PageArea, PageState, Placement, Rgb, View};
-use recto_text::TextQuad;
+use recto_text::{Likeness, TextQuad};
 use std::time::{Duration, Instant};
 
 const DROPPED_PER_FRAME: usize = 4;
@@ -43,7 +43,50 @@ const SELECTION_STRENGTH: f32 = 0.3;
 const CURRENT_HIT: u32 = 0xffab2e;
 const TEXT_ON_CURRENT_HIT: u32 = 0x1a1a1a;
 const JOINED_WITHIN: f32 = 0.2;
+const NEARLY_STRAIGHT: f32 = 0.12;
+const SIMILAR_STRENGTH: f32 = 0.35;
+const SIMILAR_LINE: f32 = 2.0;
+const COVERING_STRENGTH: f32 = 0.45;
 const MOST_CUT_OUT_HITS: usize = 1500;
+
+type FourCorners = [gpui::Point<Pixels>; 4];
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Outline {
+    Straight(Bounds<Pixels>),
+    Slanted(FourCorners),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Hit {
+    outline: Outline,
+    foot: [gpui::Point<Pixels>; 2],
+    is_current: bool,
+    is_similar: bool,
+}
+
+impl Outline {
+    fn of(mark: &Mark, spot: &PageSpot) -> Self {
+        match mark.area {
+            Area::Straight(area) => Self::Straight(spot.window_area(area)),
+            Area::Slanted(quad) => Self::Slanted(
+                quad.corners()
+                    .map(|corner| spot.window_point(corner.x, corner.y)),
+            ),
+        }
+    }
+
+    fn bounds(&self) -> Bounds<Pixels> {
+        match self {
+            Self::Straight(bounds) => *bounds,
+            Self::Slanted([first, rest @ ..]) => rest
+                .iter()
+                .fold(Bounds::from_corners(*first, *first), |sum, corner| {
+                    sum.union(&Bounds::from_corners(*corner, *corner))
+                }),
+        }
+    }
+}
 
 #[derive(Clone)]
 pub(super) struct PageSheet {
@@ -51,9 +94,9 @@ pub(super) struct PageSheet {
     pub bounds: Bounds<Pixels>,
     pub pictures: Vec<(Bounds<Pixels>, Picture)>,
     soft: Vec<SoftPicture>,
-    hits: Vec<(Bounds<Pixels>, bool)>,
+    hits: Vec<Hit>,
     selected: Vec<Bounds<Pixels>>,
-    slanted: Vec<[gpui::Point<Pixels>; 4]>,
+    slanted: Vec<FourCorners>,
     pub failure: Option<Failure>,
     pub complete: bool,
     pub spot: PageSpot,
@@ -347,6 +390,9 @@ impl Recto {
             [above, near_ahead].concat()
         };
         reader.turn_ahead(&upcoming);
+        if let Some(recognition) = &reader.recognition {
+            recognition.look_at(visible.clone());
+        }
         let glass_areas = |grow: f32, down: f32| -> Vec<PageArea> {
             visible
                 .clone()
@@ -841,39 +887,41 @@ impl Gathering<'_> {
             .map(|finding| {
                 finding
                     .on_page(page)
-                    .flat_map(|index| {
-                        let is_current = finding.current == Some(index);
-                        joined(&finding.matches[index].areas)
-                            .into_iter()
-                            .map(move |area| (spot.window_area(area), is_current))
+                    .flat_map(|(found, is_current)| {
+                        let is_similar = found.likeness() == Likeness::Similar;
+                        joined(&found.areas).into_iter().map(move |mark| Hit {
+                            outline: Outline::of(&mark, &spot),
+                            foot: mark.foot().map(|end| spot.window_point(end.x, end.y)),
+                            is_current,
+                            is_similar,
+                        })
                     })
-                    .filter(|(area, _)| area.intersects(&seen))
+                    .filter(|hit| hit.outline.bounds().intersects(&seen))
                     .collect()
             })
             .unwrap_or_default();
+        let is_replaced = reader
+            .finding
+            .as_ref()
+            .is_some_and(Finding::hides_selection);
         let quads = reader
             .selection
             .as_ref()
-            .filter(|_| !hides_selection)
+            .filter(|_| !(hides_selection || is_replaced))
             .filter(|selection| selection.pages().contains(&page))
             .and_then(|selection| {
                 let layer = reader.texts.get_if_ready(page)?;
                 Some(selection.areas_on(page, &layer))
             })
             .unwrap_or_default();
-        let selected = joined(&quads)
-            .into_iter()
-            .map(|area| spot.window_area(area))
-            .filter(|area| area.intersects(&seen))
-            .collect();
-        let slanted = quads
-            .iter()
-            .filter(|area| !area.is_axis_aligned())
-            .map(|area| {
-                area.corners()
-                    .map(|corner| spot.window_point(corner.x, corner.y))
-            })
-            .collect();
+        let (mut selected, mut slanted) = (Vec::new(), Vec::new());
+        for mark in joined(&quads) {
+            match Outline::of(&mark, &spot) {
+                Outline::Straight(area) if area.intersects(&seen) => selected.push(area),
+                Outline::Straight(_) => {}
+                Outline::Slanted(corners) => slanted.push(corners),
+            }
+        }
         let failure = match shown.state {
             PageState::Failed(failure) => Some(failure),
             PageState::Complete | PageState::Drawing => None,
@@ -949,23 +997,16 @@ fn paint_page(
             let (seen, corners) = fitted(*place);
             let _ = window.paint_image(seen, *place, corners, picture.clone(), 0, false);
         }
-        for (place, is_current) in &sheet.hits {
-            let (surface, text) = if *is_current {
-                (gpui::rgb(CURRENT_HIT), gpui::rgb(TEXT_ON_CURRENT_HIT))
-            } else {
-                (palette.marks[0], paper_and_ink.1)
-            };
-            let inks = Inks {
-                paper: paper_and_ink.0,
-                ink: paper_and_ink.1,
-                surface,
-                text,
-            };
-            let is_cut_out = (*is_current || keeps_text)
-                && patches.paint_round(*place, &sheet.pictures, inks, window);
-            if !is_cut_out {
-                window.paint_quad(fill(*place, faded(surface, 0.45)).corner_radii(px(2.0)));
-            }
+        for hit in &sheet.hits {
+            paint_hit(
+                hit,
+                &sheet.pictures,
+                palette,
+                paper_and_ink,
+                keeps_text,
+                patches,
+                window,
+            );
         }
         let selection = Inks {
             paper: paper_and_ink.0,
@@ -979,12 +1020,66 @@ fn paint_page(
             }
         }
         for corners in &sheet.slanted {
-            paint_slanted(corners, palette, window);
+            paint_slanted(corners, faded(palette.accent, SELECTION_STRENGTH), window);
         }
     });
 }
 
-fn paint_slanted(corners: &[gpui::Point<Pixels>; 4], palette: &Palette, window: &mut Window) {
+fn paint_hit(
+    hit: &Hit,
+    pictures: &[(Bounds<Pixels>, Picture)],
+    palette: &Palette,
+    (paper, ink): (gpui::Rgba, gpui::Rgba),
+    keeps_text: bool,
+    patches: &mut crate::patches::Patches,
+    window: &mut Window,
+) {
+    let (full, text) = if hit.is_current {
+        (gpui::rgb(CURRENT_HIT), gpui::rgb(TEXT_ON_CURRENT_HIT))
+    } else {
+        (palette.marks[0], ink)
+    };
+    let (surface, text) = if hit.is_similar {
+        (blend(paper, full, SIMILAR_STRENGTH), ink)
+    } else {
+        (full, text)
+    };
+    let strength = if hit.is_similar {
+        COVERING_STRENGTH * SIMILAR_STRENGTH
+    } else {
+        COVERING_STRENGTH
+    };
+    match hit.outline {
+        Outline::Straight(place) => {
+            let inks = Inks {
+                paper,
+                ink,
+                surface,
+                text,
+            };
+            let is_cut_out = (hit.is_current || keeps_text)
+                && patches.paint_round(place, pictures, inks, window);
+            if !is_cut_out {
+                window.paint_quad(fill(place, faded(full, strength)).corner_radii(px(2.0)));
+            }
+        }
+        Outline::Slanted(corners) => paint_slanted(&corners, faded(full, strength), window),
+    }
+    if hit.is_similar {
+        paint_foot(hit.foot, faded(gpui::rgb(CURRENT_HIT), 1.0), window);
+    }
+}
+
+fn paint_foot([from, to]: [gpui::Point<Pixels>; 2], color: gpui::Hsla, window: &mut Window) {
+    let mut line = PathBuilder::stroke(px(SIMILAR_LINE));
+    line.move_to(from);
+    line.line_to(to);
+    if let Ok(path) = line.build() {
+        window.paint_path(path, color);
+    }
+}
+
+fn paint_slanted(corners: &FourCorners, color: gpui::Hsla, window: &mut Window) {
     let [first, rest @ ..] = *corners;
     let mut outline = PathBuilder::fill();
     outline.move_to(first);
@@ -993,19 +1088,94 @@ fn paint_slanted(corners: &[gpui::Point<Pixels>; 4], palette: &Palette, window: 
     }
     outline.close();
     if let Ok(path) = outline.build() {
-        window.paint_path(path, faded(palette.accent, SELECTION_STRENGTH));
+        window.paint_path(path, color);
     }
 }
 
-fn joined(quads: &[TextQuad]) -> Vec<PageRect> {
-    let mut areas: Vec<PageRect> = Vec::new();
-    for area in quads
-        .iter()
-        .filter(|quad| quad.is_axis_aligned())
-        .map(TextQuad::bounds)
-    {
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Area {
+    Straight(PageRect),
+    Slanted(TextQuad),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Mark {
+    area: Area,
+    down: (f32, f32),
+}
+
+impl Mark {
+    fn foot(&self) -> [PagePoint; 2] {
+        let area = match self.area {
+            Area::Straight(area) => area,
+            Area::Slanted(quad) => return [quad.bottom_start, quad.bottom_end],
+        };
+        let at = |x: f32, y: f32| PagePoint { x, y };
+        if self.down.1.abs() > self.down.0.abs() {
+            let y = if self.down.1 > 0.0 {
+                area.bottom
+            } else {
+                area.top
+            };
+            [at(area.left, y), at(area.right, y)]
+        } else {
+            let x = if self.down.0 > 0.0 {
+                area.right
+            } else {
+                area.left
+            };
+            [at(x, area.top), at(x, area.bottom)]
+        }
+    }
+}
+
+fn straightened(quad: &TextQuad) -> Option<PageRect> {
+    let mut area = quad.bounds();
+    if quad.is_axis_aligned() {
+        return Some(area);
+    }
+    let across = (
+        (quad.top_end.x - quad.top_start.x).abs(),
+        (quad.top_end.y - quad.top_start.y).abs(),
+    );
+    let drift = across.0.min(across.1);
+    let is_level = across.0 > across.1;
+    let height = if is_level {
+        area.height()
+    } else {
+        area.width()
+    } - drift;
+    if drift > height * NEARLY_STRAIGHT {
+        return None;
+    }
+    if is_level {
+        area.top += drift / 2.0;
+        area.bottom -= drift / 2.0;
+    } else {
+        area.left += drift / 2.0;
+        area.right -= drift / 2.0;
+    }
+    Some(area)
+}
+
+fn joined(quads: &[TextQuad]) -> Vec<Mark> {
+    let mut marks: Vec<Mark> = Vec::new();
+    for quad in quads {
+        let down = (
+            quad.bottom_start.x - quad.top_start.x,
+            quad.bottom_start.y - quad.top_start.y,
+        );
+        let Some(area) = straightened(quad) else {
+            let area = Area::Slanted(*quad);
+            marks.push(Mark { area, down });
+            continue;
+        };
         let line = area.height().min(area.width());
-        let neighbour = areas.last_mut().filter(|last| {
+        let last = marks.last_mut().and_then(|last| match &mut last.area {
+            Area::Straight(area) => Some(area),
+            Area::Slanted(_) => None,
+        });
+        let neighbour = last.filter(|last| {
             let level = (last.top - area.top).abs() < line * JOINED_WITHIN
                 && (last.bottom - area.bottom).abs() < line * JOINED_WITHIN;
             let near = area.left < last.right + line * JOINED_WITHIN
@@ -1014,16 +1184,18 @@ fn joined(quads: &[TextQuad]) -> Vec<PageRect> {
         });
         match neighbour {
             Some(last) => *last = last.union(&area),
-            None => areas.push(area),
+            None => marks.push(Mark {
+                area: Area::Straight(area),
+                down,
+            }),
         }
     }
-    areas
+    marks
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use recto_document::PagePoint;
 
     fn quad(left: f32, top: f32, right: f32, bottom: f32) -> TextQuad {
         let at = |x, y| PagePoint { x, y };
@@ -1044,7 +1216,42 @@ mod tests {
         ];
         let areas = joined(&pieces);
         assert_eq!(areas.len(), 2);
-        assert_eq!((areas[0].left, areas[0].right), (10.0, 80.0));
+        assert!(
+            matches!(areas[0].area, Area::Straight(area) if (area.left, area.right) == (10.0, 80.0))
+        );
+    }
+
+    fn leaning(slope: f32) -> TextQuad {
+        let at = |x: f32, y: f32| PagePoint {
+            x,
+            y: y + x * slope,
+        };
+        TextQuad {
+            top_start: at(0.0, 100.0),
+            top_end: at(60.0, 100.0),
+            bottom_end: at(60.0, 112.0),
+            bottom_start: at(0.0, 112.0),
+        }
+    }
+
+    #[test]
+    fn a_word_that_leans_a_little_is_marked_straight() {
+        let marks = joined(&[leaning(0.01)]);
+        let Area::Straight(area) = marks[0].area else {
+            panic!("{marks:?}");
+        };
+        assert!((area.top - 100.3).abs() < 0.01 && (area.bottom - 112.3).abs() < 0.01);
+        assert_eq!(marks[0].foot().map(|end| end.x), [0.0, 60.0]);
+        assert_eq!(marks[0].foot()[0].y, area.bottom);
+    }
+
+    #[test]
+    fn a_word_that_leans_clearly_keeps_its_slant() {
+        let quad = leaning(0.08);
+        let marks = joined(&[quad, leaning(0.0)]);
+        assert_eq!(marks[0].area, Area::Slanted(quad));
+        assert_eq!(marks[0].foot(), [quad.bottom_start, quad.bottom_end]);
+        assert!(matches!(marks[1].area, Area::Straight(_)));
     }
 
     #[test]

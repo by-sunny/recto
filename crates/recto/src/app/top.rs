@@ -3,6 +3,7 @@ use super::edit::{UNSAVED_DOT, UNSAVED_ROOM};
 use super::frame::{Room, Scene};
 use super::ordering::follow_tab;
 use super::parts::{Surface, Touchable, arriving_opacity, drawing, glass, place};
+use super::searching::Tally;
 use crate::chrome::{
     Arrival, BAR_HEIGHT, BAR_PADDING, BUTTON, FIELD_WIDTH, GROUP_PADDING, Mode, NARROWEST_HITS,
     Piece, PlacedSlot, PlacedTab, Rect, SHADES_WIDTH, SLOT_GAP, Slot, TAB_HEIGHT, TAB_PADDING,
@@ -29,6 +30,11 @@ const CLOSE_SCALE: f32 = 0.62;
 const ZOOM_VALUE_WIDTH: f32 = 50.0;
 const HITS_PADDING: f32 = 6.0;
 const NARROWEST_QUERY: f32 = 60.0;
+const SHORT_QUERY: f32 = 110.0;
+const ASIDE_FACE: Face = Face::NUMBER.sized(10.5);
+const ABOVE_ASIDE: f32 = 6.5;
+const BELOW_TALLY: f32 = 8.0;
+const ASIDE_WAITS: f32 = 0.4;
 const ROOM_FOR_ZOOM: f32 = 640.0;
 const ROOM_FOR_PAGE_NUMBER: f32 = 520.0;
 
@@ -114,23 +120,64 @@ impl Recto {
         if !bar {
             return FIELD_WIDTH;
         }
-        let others = BUTTON * 5.0 + self.hits_width(window) + SLOT_GAP * 5.0;
-        (room.width - BAR_PADDING * 3.0 - others).clamp(NARROWEST_QUERY, FIELD_WIDTH)
+        let hits = self.hits_width(window);
+        let others = BUTTON * 5.0 + hits + SLOT_GAP * 5.0;
+        let widest = (FIELD_WIDTH + NARROWEST_HITS - hits).max(SHORT_QUERY);
+        (room.width - BAR_PADDING * 3.0 - others).clamp(NARROWEST_QUERY, widest)
     }
 
     fn hits_width(&self, window: &Window) -> f32 {
-        let (number, rest) = self.hits_lettering(window);
-        (number.width() + rest.width() + HITS_PADDING * 2.0)
+        let Tally {
+            number,
+            rest,
+            aside,
+        } = self.tally();
+        let width = |text: SharedString, face| Lettering::shape(text, face, window).width();
+        let first = width(number, Face::STRONG_NUMBER) + width(rest, Face::NUMBER);
+        let second = aside.map_or(0.0, |aside| width(aside, ASIDE_FACE));
+        (first.max(second) + HITS_PADDING * 2.0)
             .ceil()
             .max(NARROWEST_HITS)
     }
 
-    fn hits_lettering(&self, window: &Window) -> (Lettering, Lettering) {
-        let (number, rest) = self.hits_text();
-        (
-            Lettering::shape(number, Face::STRONG_NUMBER, window),
-            Lettering::shape(rest, Face::NUMBER, window),
-        )
+    pub(super) fn settle_tally(&mut self) {
+        let aside = self.tally().aside;
+        self.chrome
+            .aside
+            .aim(if aside.is_some() { 1.0 } else { 0.0 });
+        if let Some(aside) = aside {
+            self.aside = aside;
+        }
+    }
+
+    fn hits(&self, area: Rect, share: f32, palette: Palette, window: &Window) -> AnyElement {
+        let Tally { number, rest, .. } = self.tally();
+        let number = Lettering::shape(number, Face::STRONG_NUMBER, window);
+        let rest = Lettering::shape(rest, Face::NUMBER, window);
+        let aside = Lettering::shape(self.aside.clone(), ASIDE_FACE, window);
+        let split = self.chrome.aside.value();
+        place(area)
+            .id("hits")
+            .role(Role::Status)
+            .aria_label(SharedString::from(self.search_status()))
+            .child(drawing(move |bounds, window, _| {
+                let opacity = arriving_opacity(share);
+                let second = Ink::new(palette.second).at(opacity);
+                let right = bounds.right() - px(HITS_PADDING);
+                let middle = bounds.center().y;
+                let first_line = middle - px(ABOVE_ASIDE * split);
+                let rest_x = right - px(rest.width());
+                rest.paint(rest_x, first_line, second, window);
+                let ink = Ink::new(palette.ink).at(opacity);
+                number.paint(rest_x - px(number.width()), first_line, ink, window);
+                let shown = unit((split - ASIDE_WAITS) / (1.0 - ASIDE_WAITS));
+                if shown > 0.0 {
+                    let line = middle + px(BELOW_TALLY);
+                    let left = right - px(aside.width());
+                    aside.paint(left, line, second.at(opacity * shown), window);
+                }
+            }))
+            .into_any_element()
     }
 
     pub(super) fn is_away(&self, scene: &Scene) -> bool {
@@ -557,28 +604,7 @@ impl Recto {
                 window,
                 cx,
             ),
-            Slot::Hits => {
-                let (number, rest) = self.hits_lettering(window);
-                let spoken = SharedString::from(self.hits_spoken());
-                place(area)
-                    .id("hits")
-                    .role(Role::Status)
-                    .aria_label(spoken)
-                    .child(drawing(move |bounds, window, _| {
-                        let opacity = arriving_opacity(share);
-                        let right = bounds.right() - px(HITS_PADDING);
-                        let rest_x = right - px(rest.width());
-                        let middle = bounds.center().y;
-                        rest.paint(rest_x, middle, Ink::new(palette.second).at(opacity), window);
-                        number.paint(
-                            rest_x - px(number.width()),
-                            middle,
-                            Ink::new(palette.ink).at(opacity),
-                            window,
-                        );
-                    }))
-                    .into_any_element()
-            }
+            Slot::Hits => self.hits(area, share, palette, window),
             Slot::Field => {
                 let field = place(Rect::new(x + 4.0, y, placed.width - 10.0, BUTTON))
                     .opacity(arriving_opacity(share));

@@ -380,6 +380,43 @@ fn two_documents_in_front_are_both_read() {
 }
 
 #[test]
+fn a_search_is_followed_before_the_document_counts_as_finished() {
+    let Some(room) = with_models(None) else {
+        return;
+    };
+    let long = layers_of(scans(&[LANGUAGES[0].1; 8]));
+    let (behind, updates) = begin(&room, &long);
+    behind.set_in_front(false);
+    updates
+        .iter()
+        .find(|update| update.page.is_some())
+        .expect("the first page is read");
+    let mut book = fonts();
+    let sheet = written(&mut book, LANGUAGES[0].1);
+    book.add(sheet);
+    let layers = layers_of(book.into_pdf());
+    let (reading, reports) = begin(&room, &layers);
+    wait_until_done(&reading);
+    while reports.try_recv().is_ok() {}
+
+    let (sender, ends) = channel();
+    let pattern = SearchPattern::new("Laterne", SearchOptions::default());
+    let search = layers.search(pattern, 0, move |update| {
+        let _ = sender.send(update.state);
+    });
+    ends.recv_timeout(PATIENCE).expect("the search ends");
+    let answer = reports
+        .iter()
+        .find(|report| report.state == ReadingState::Finished)
+        .expect("the search is followed");
+    assert_eq!(answer.expected, 0);
+    assert_eq!(reading.progress().state, ReadingState::Finished);
+    assert!(behind.progress().read < 8);
+    drop(search);
+    assert_eq!(wait_until_done(&behind).read, 8);
+}
+
+#[test]
 fn outlines_behind_a_normal_title_page_are_found_by_a_search() {
     let Some(room) = with_models(None) else {
         return;

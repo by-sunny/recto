@@ -62,8 +62,27 @@ mod tests {
             let is_whole = text.is_some_and(|text| text.len() > 200);
             assert!(is_whole, "{component:?} {text:?}");
         }
-        for name in ["gpui", "hayro", "Inter", "Foxit fonts"] {
+        for name in ["gpui", "hayro", "Inter", "Foxit fonts", "rten"] {
             assert!(licences.components.iter().any(|known| known.name == name));
+        }
+    }
+
+    #[test]
+    fn the_changes_to_the_reading_models_are_named() {
+        let licences = read();
+        let models = licences
+            .components
+            .iter()
+            .find(|component| component.name.starts_with("PP-OCRv6"))
+            .expect("the models are listed");
+        assert_eq!(models.licence, "Apache-2.0");
+        let text = &licences.texts[models.text];
+        for part in [
+            "PaddlePaddle Authors",
+            "Changes made for Recto",
+            "Apache License",
+        ] {
+            assert!(text.contains(part), "{part}");
         }
     }
 }

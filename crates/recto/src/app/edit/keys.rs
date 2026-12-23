@@ -296,7 +296,7 @@ impl Recto {
             }
             let end = moved_offset(&layer, end.offset, step, by_line);
             if end > start.offset {
-                reader.selection = Some(Selection::of_range(start.page, start.offset..end));
+                reader.select(Selection::of_range(start.page, start.offset..end));
             }
         });
         cx.notify();

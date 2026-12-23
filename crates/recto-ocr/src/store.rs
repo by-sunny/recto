@@ -7,6 +7,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
 const READING_METHOD: u32 = 1;
@@ -22,6 +23,8 @@ pub(crate) struct Store {
     saves: AtomicU32,
     temporary: AtomicU64,
     largest_folder: u64,
+    times_forgotten: AtomicU64,
+    changing: Mutex<()>,
 }
 
 pub fn usual_folder() -> Option<PathBuf> {
@@ -49,7 +52,21 @@ impl Store {
             saves: AtomicU32::new(0),
             temporary: AtomicU64::new(0),
             largest_folder: LARGEST_FOLDER,
+            times_forgotten: AtomicU64::new(0),
+            changing: Mutex::default(),
         }
+    }
+
+    pub(crate) fn times_forgotten(&self) -> u64 {
+        self.times_forgotten.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn forget_open_documents(&self) {
+        self.times_forgotten.fetch_add(1, Ordering::AcqRel);
+    }
+
+    fn change(&self) -> MutexGuard<'_, ()> {
+        self.changing.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn path_of(&self, identity: &Digested) -> PathBuf {
@@ -78,7 +95,20 @@ impl Store {
         lines
     }
 
-    pub(crate) fn save(&self, identity: &Digested, lines: &[RecognizedLine]) -> io::Result<()> {
+    pub(crate) fn save_unless_forgotten_since(
+        &self,
+        times_forgotten: u64,
+        identity: &Digested,
+        lines: &[RecognizedLine],
+    ) -> io::Result<()> {
+        let _changing = self.change();
+        if self.times_forgotten() != times_forgotten {
+            return Ok(());
+        }
+        self.save(identity, lines)
+    }
+
+    fn save(&self, identity: &Digested, lines: &[RecognizedLine]) -> io::Result<()> {
         let bytes = seal(lines);
         if bytes.len() as u64 > LARGEST_FILE {
             return Ok(());
@@ -137,6 +167,7 @@ impl Store {
     }
 
     pub(crate) fn clear(&self) -> io::Result<()> {
+        let _changing = self.change();
         let mut outcome = Ok(());
         let entries = match fs::read_dir(&self.folder) {
             Ok(entries) => entries,
@@ -248,6 +279,27 @@ mod tests {
         store.clear().unwrap();
         assert_eq!(store.load(&identity), None);
         assert_eq!(fs::read_dir(&folder.0).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn documents_that_were_open_while_forgetting_leave_nothing() {
+        let folder = Folder::new("forgotten");
+        let store = Store::at(folder.0.clone());
+        let before = store.times_forgotten();
+        let save = |opened: u64, page: u8| {
+            let lines = lines("geheim");
+            store
+                .save_unless_forgotten_since(opened, &[page; 32], &lines)
+                .unwrap();
+        };
+        save(before, 1);
+        assert!(store.load(&[1; 32]).is_some());
+        store.forget_open_documents();
+        store.clear().unwrap();
+        save(before, 2);
+        assert_eq!(fs::read_dir(&folder.0).unwrap().count(), 0);
+        save(store.times_forgotten(), 3);
+        assert!(store.load(&[3; 32]).is_some());
     }
 
     #[cfg(unix)]

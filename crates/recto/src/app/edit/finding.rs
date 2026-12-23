@@ -105,7 +105,10 @@ impl Recto {
     }
 
     pub(in crate::app) fn explain_missing_text(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.current else {
+        let Some(id) = self
+            .current
+            .filter(|_| self.found_nothing() && !self.can_recognize())
+        else {
             return;
         };
         let known = self

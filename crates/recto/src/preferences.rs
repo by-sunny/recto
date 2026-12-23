@@ -69,6 +69,7 @@ pub struct Preferences {
     pub opening_layout: PageLayout,
     pub reopens: bool,
     pub author: SharedString,
+    pub recognizes: bool,
 }
 
 impl Default for Preferences {
@@ -83,6 +84,7 @@ impl Default for Preferences {
             opening_layout: PageLayout::default(),
             reopens: false,
             author: SharedString::default(),
+            recognizes: true,
         }
     }
 }
@@ -98,7 +100,7 @@ fn choice<T: Copy>(value: &Value, all: &[T], tag: fn(T) -> &'static str) -> Opti
     all.iter().copied().find(|option| tag(*option) == wanted)
 }
 
-const ENTRIES: [Entry; 9] = [
+const ENTRIES: [Entry; 10] = [
     Entry {
         key: "language",
         take: |preferences, value| {
@@ -177,6 +179,14 @@ const ENTRIES: [Entry; 9] = [
         },
         give: |preferences| preferences.author.as_ref().into(),
     },
+    Entry {
+        key: "recognize-text",
+        take: |preferences, value| {
+            preferences.recognizes = value.as_bool()?;
+            Some(())
+        },
+        give: |preferences| preferences.recognizes.into(),
+    },
 ];
 
 impl Preferences {
@@ -232,6 +242,7 @@ mod tests {
             opening_layout: PageLayout::PairsWithCover,
             reopens: true,
             author: "Ada \"L\"".into(),
+            recognizes: false,
         }
     }
 
@@ -257,6 +268,7 @@ mod tests {
             "opening-layout": ["single"],
             "reopen-documents": true,
             "annotation-author": "x".repeat(5000),
+            "recognize-text": "no",
         }));
         let read = Preferences::read(&stored);
         assert_eq!(read.frost, MOST_FROSTED);

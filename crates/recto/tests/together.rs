@@ -435,7 +435,8 @@ fn recovered_work_wins_over_the_last_session(cx: &mut TestAppContext) {
         .map(|name| Sample::of_pages(1).file(name))
         .into();
     {
-        let mut stage = Stage::open(cx, 1280.0, 900.0);
+        let mut earlier = cx.new_app();
+        let mut stage = Stage::open(&mut earlier, 1280.0, 900.0);
         let (memory, kept) = (folder.clone(), recovery.clone());
         stage.cx.update(|_, cx| remember_in(&memory, cx));
         stage.change(|recto, _, _| recto.keep_recovery_copies_in(kept));
@@ -603,7 +604,7 @@ fn an_end_from_outside_keeps_the_last_change(cx: &mut TestAppContext) {
     stage.click(Control::MarkWith(Shade::Yellow));
     stage.frame();
     assert!(!folder.exists());
-    stage.cx.cx.quit();
+    stage.quit();
     assert_eq!(std::fs::read_dir(&folder).expect("the folder").count(), 1);
     let _ = std::fs::remove_dir_all(folder);
 }

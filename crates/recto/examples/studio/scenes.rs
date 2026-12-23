@@ -2,6 +2,7 @@
 mod comfort;
 mod editing;
 mod printing;
+mod recognition;
 
 use gpui::{
     AnyWindowHandle, AppContext, HeadlessAppContext, Keystroke, Modifiers, MouseButton,
@@ -629,8 +630,9 @@ fn films(set: &Set, target: &Path) -> Outcome<()> {
 
 pub fn run() -> Outcome<()> {
     recto_render::initialize_for(recto::DUTIES);
+    recto_ocr::initialize();
     let mut arguments = std::env::args().skip(1);
-    let usage = "usage: studio <states|narrow|notices|details|languages|seams|failing|widths|switching|films|panel|panel-films|layouts|start|stage|rail|busy|casing|tabs|turning|turned-work|marks|objects|forms|messages|slim|gallery|saving|edit-films|form-films|printing|print-films|print-languages> <folder> <file.pdf>...";
+    let usage = "usage: studio <states|narrow|notices|details|languages|seams|failing|widths|switching|films|panel|panel-films|layouts|start|stage|rail|busy|casing|tabs|turning|turned-work|marks|objects|forms|messages|slim|gallery|saving|edit-films|form-films|printing|print-films|print-languages|recognition> <folder> <file.pdf>...";
     let (Some(kind), Some(target)) = (arguments.next(), arguments.next()) else {
         return Err(usage.into());
     };
@@ -743,6 +745,18 @@ pub fn run() -> Outcome<()> {
         "slim" => {
             editing::narrow(&set(560.0, 1.5, false), "light", &target)?;
             editing::narrow(&set(560.0, 1.5, true), "dark", &target)
+        }
+        "recognition" => {
+            recognition::search(&set(1280.0, 1.5, false), "light", &target)?;
+            recognition::search(&set(1280.0, 1.5, true), "dark", &target)?;
+            for language in Language::ALL {
+                let set = Set {
+                    language,
+                    ..set(1280.0, 1.0, false)
+                };
+                recognition::settings(&set, language.tag(), &target)?;
+            }
+            recognition::search(&set(560.0, 1.5, false), "narrow", &target)
         }
         "saving" => editing::saving(&set(1280.0, 1.5, false), &target),
         "gallery" => editing::gallery(&set(1280.0, 2.0, false), &target),

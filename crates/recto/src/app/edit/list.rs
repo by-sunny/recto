@@ -205,6 +205,14 @@ impl Recto {
             .measure(f64::from(whole), f64::from(height));
     }
 
+    pub(in crate::app) fn forget_excerpts_on(&mut self, page: usize) {
+        let list = &mut self.desk.list;
+        let outdated = list.rows.iter().filter(|row| row.page == page);
+        for row in outdated {
+            list.asked.remove(&row.id);
+        }
+    }
+
     fn read_excerpts(&mut self, ids: &[AnnotationId], cx: &mut Context<Self>) {
         let Some(tab) = self.current else {
             return;

@@ -192,22 +192,16 @@ impl<F: Fn(SearchUpdate)> Job<F> {
     }
 
     fn deliver(&self, turn: usize, matches: Vec<SearchMatch>) {
-        if self.deliver_in_order(turn, matches) {
-            self.layers.announce_search();
-        }
-    }
-
-    fn deliver_in_order(&self, turn: usize, matches: Vec<SearchMatch>) -> bool {
         let page_count = self.layers.page_count();
         let mut delivery = self.delivery.lock().unwrap_or_else(PoisonError::into_inner);
         delivery.waiting.insert(turn, matches);
         loop {
             if delivery.ended || self.is_cancelled() {
-                return false;
+                return;
             }
             let turn = delivery.turns_delivered;
             let Some(mut matches) = delivery.waiting.remove(&turn) else {
-                return false;
+                return;
             };
             delivery.turns_delivered += 1;
             if delivery.refreshed.contains(&self.page_of(turn)) {
@@ -235,6 +229,7 @@ impl<F: Fn(SearchUpdate)> Job<F> {
             delivery.ended = state != SearchState::Running;
             if delivery.ended {
                 self.next_turn.store(page_count, Ordering::Relaxed);
+                self.layers.announce_search();
             }
             (self.report)(SearchUpdate {
                 matches,
@@ -243,9 +238,6 @@ impl<F: Fn(SearchUpdate)> Job<F> {
                 state,
                 refreshed: None,
             });
-            if delivery.ended {
-                return true;
-            }
         }
     }
 

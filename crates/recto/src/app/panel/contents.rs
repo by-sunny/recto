@@ -25,6 +25,9 @@ const MOST_FACT_LINES: usize = 4;
 const ROOM_FOR_TWO_COLUMNS: f32 = 640.0;
 const ABOVE_NAME: f32 = 14.0;
 const NAME_FACE: Face = Face::STRONG.sized(22.0);
+const HINT_FACE: Face = Face::PLAIN.sized(12.0);
+const MOST_HINT_LINES: usize = 4;
+const BELOW_HINT: f32 = 6.0;
 const REPOSITORY: &str = "https://github.com/by-sunny/recto";
 const PROBLEMS: &str = "https://github.com/by-sunny/recto/issues";
 
@@ -100,7 +103,7 @@ impl Recto {
             Page::Menu => self.menu_items(),
             Page::Recent => self.recent_items(cx),
             Page::View => self.view_items(window),
-            Page::Settings => self.settings_items(cx),
+            Page::Settings => self.settings_items(room, window, cx),
             Page::Language => self.language_items(),
             Page::OpeningZoom => OpeningZoom::ALL
                 .map(|zoom| {
@@ -234,7 +237,7 @@ impl Recto {
         items
     }
 
-    fn settings_items(&self, cx: &Context<Self>) -> Vec<Item> {
+    fn settings_items(&self, room: f32, window: &Window, cx: &Context<Self>) -> Vec<Item> {
         let texts = self.texts;
         let chosen = &self.preferences;
         let language = chosen
@@ -286,12 +289,41 @@ impl Recto {
             Item::switch(texts.settings_reopen(), chosen.reopens, Act::Reopen),
             Item::name(texts.settings_author()),
             Item::rule(),
-            Item::row(texts.settings_restore(), "", Act::Restore),
         ];
+        items.extend(self.recognition_items(room, window));
+        items.extend([
+            Item::rule(),
+            Item::row(texts.settings_restore(), "", Act::Restore),
+        ]);
         if let Some(reason) = crate::keeper::Keeper::failure(cx) {
             items.push(Item::note(texts.settings_failed(&reason)));
         }
         items.into_iter().map(Item::in_form).collect()
+    }
+
+    fn recognition_items(&self, room: f32, window: &Window) -> Vec<Item> {
+        let texts = self.texts;
+        let room = room.min(FORM_WIDTH) - INSET * 2.0 - super::PADDING * 2.0;
+        let hint = texts.settings_recognition_hint();
+        let mut items = vec![Item::switch(
+            texts.settings_recognition(),
+            self.preferences.recognizes,
+            Act::Recognize,
+        )];
+        items.extend(
+            wrapped(hint, room, HINT_FACE, MOST_HINT_LINES, window)
+                .into_iter()
+                .map(|line| Item::text(line, HINT_FACE, true)),
+        );
+        items.extend([
+            Item::space(BELOW_HINT),
+            Item::row(
+                texts.settings_recognition_forget(),
+                "",
+                Act::ForgetRecognized,
+            ),
+        ]);
+        items
     }
 
     fn language_items(&self) -> Vec<Item> {

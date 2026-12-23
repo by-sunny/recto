@@ -202,6 +202,8 @@ impl Recto {
         reader.prepared = 0..0;
         reader.selection = None;
         reader.finding = None;
+        reader.recognition = None;
+        reader.is_recognized_soon = false;
         reader.edits = None;
         reader.facts = None;
         reader.has_text = None;
@@ -217,6 +219,7 @@ impl Recto {
         self.read_contents(id, cx);
         if is_current {
             self.refresh_contents();
+            self.search_again(cx);
             self.say(self.texts.changed_reloaded(), cx);
         }
         cx.notify();

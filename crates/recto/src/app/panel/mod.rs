@@ -238,6 +238,10 @@ impl Recto {
         self.panel.page()
     }
 
+    pub fn entry_name(&self, index: usize) -> Option<SharedString> {
+        self.panel.sheet.as_ref()?.items.get(index)?.spoken_label()
+    }
+
     pub(super) fn toggle_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.toggle_panel(Page::Menu, window, cx);
     }
@@ -528,6 +532,10 @@ impl Recto {
             Act::Reopen => Keeper::change(cx, |preferences| {
                 preferences.reopens = !preferences.reopens;
             }),
+            Act::Recognize => Keeper::change(cx, |preferences| {
+                preferences.recognizes = !preferences.recognizes;
+            }),
+            Act::ForgetRecognized => self.forget_recognized_text(cx),
             Act::Restore => {
                 Keeper::change(cx, |preferences| *preferences = Preferences::default());
                 self.author_field

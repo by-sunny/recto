@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 pub const OWN_FOLDER: &str = "RECTO_HOME";
 const RECOVERY: &str = "recovery";
 const SIGNATURES: &str = "signatures";
+const RECOGNIZED: &str = "recognized-text";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum System {
@@ -26,12 +27,19 @@ pub struct Folders {
     pub meeting: PathBuf,
     pub recovery: PathBuf,
     pub signatures: PathBuf,
+    pub recognized: Option<PathBuf>,
 }
 
 impl Folders {
     pub fn of_this_user() -> Option<Self> {
-        Self::find(HERE, std::env::home_dir(), |name| {
-            std::env::var_os(name).map(PathBuf::from)
+        let variable = |name: &str| std::env::var_os(name).map(PathBuf::from);
+        let found = Self::find(HERE, std::env::home_dir(), variable)?;
+        if found.recognized.is_some() {
+            return Some(found);
+        }
+        Some(Self {
+            recognized: recto_ocr::usual_folder(),
+            ..found
         })
     }
 
@@ -42,6 +50,7 @@ impl Folders {
             meeting: folder.to_owned(),
             recovery: folder.join(RECOVERY),
             signatures: folder.join(SIGNATURES),
+            recognized: Some(folder.join(RECOGNIZED)),
         }
     }
 
@@ -71,11 +80,14 @@ impl Folders {
                     meeting: below("XDG_RUNTIME_DIR", &[".local", "state"])?,
                     recovery: memory.join(RECOVERY),
                     signatures: below("XDG_DATA_HOME", &[".local", "share"])?.join(SIGNATURES),
+                    recognized: None,
                     memory,
                 })
             }
-            System::Mac => at_home(&["Library", "Application Support", "Recto"])
-                .map(|path| Self::inside(&path)),
+            System::Mac => at_home(&["Library", "Application Support", "Recto"]).map(|path| Self {
+                recognized: None,
+                ..Self::inside(&path)
+            }),
             System::Windows => {
                 let settings = absolute("APPDATA").or_else(|| at_home(&["AppData", "Roaming"]))?;
                 let memory = absolute("LOCALAPPDATA").or_else(|| at_home(&["AppData", "Local"]))?;
@@ -84,6 +96,7 @@ impl Folders {
                     signatures: settings.join(SIGNATURES),
                     recovery: memory.join(RECOVERY),
                     meeting: memory.clone(),
+                    recognized: None,
                     settings,
                     memory,
                 })
