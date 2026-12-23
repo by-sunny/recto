@@ -184,6 +184,7 @@ fn scrolled(steps: &mut Vec<Step>, name: &'static str) {
 
 fn main() {
     recto_render::initialize();
+    recto_ocr::initialize();
     let mut arguments = std::env::args().skip(1);
     let usage = "usage: measure_editing <draw|mark|move|form|scroll|search|save|parts|samples> <file or folder>";
     let (Some(kind), Some(target)) = (arguments.next(), arguments.next()) else {
