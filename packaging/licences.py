@@ -5,6 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MODELS = ROOT / "crates/recto-ocr/models"
+TEXTS = ROOT / "crates/recto/examples/licences"
 LINE = "=" * 78
 NAMED = ["gpui", "hayro", "Inter", "Caveat", "Liberation Fonts"]
 
@@ -18,7 +19,7 @@ def third_party():
     if missing:
         sys.exit(f"the list of licences lacks {', '.join(missing)}")
     components.append(["Rust standard library", "", "MIT OR Apache-2.0", len(texts)])
-    texts.append((ROOT / "LICENSE-APACHE").read_text("utf-8"))
+    texts.append((TEXTS / "Apache-2.0.txt").read_text("utf-8"))
     users = {}
     for name, version, licence, text in components:
         label = " ".join(part for part in [name, version] if part)
@@ -40,8 +41,7 @@ def main():
     folder = Path(sys.argv[1])
     folder.mkdir(parents=True, exist_ok=True)
     texts = {
-        "LICENSE-MIT.txt": (ROOT / "LICENSE-MIT").read_text("utf-8"),
-        "LICENSE-APACHE.txt": (ROOT / "LICENSE-APACHE").read_text("utf-8"),
+        "LICENSE.txt": (ROOT / "LICENSE").read_text("utf-8"),
         "THIRD-PARTY.txt": third_party(),
         "TEXT-RECOGNITION-LICENSE.txt": (MODELS / "LICENSE.txt").read_text("utf-8"),
         "TEXT-RECOGNITION-ORIGIN.txt": (MODELS / "ORIGIN.txt").read_text("utf-8"),

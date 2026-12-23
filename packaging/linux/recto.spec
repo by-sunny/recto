@@ -7,7 +7,7 @@ Name: recto
 Version: %{recto_version}
 Release: 1
 Summary: Viewer for PDF documents with annotations and forms
-License: MIT OR Apache-2.0
+License: GPL-3.0-or-later
 BuildArch: x86_64
 
 Recommends: vulkan-loader
