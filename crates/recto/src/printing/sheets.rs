@@ -1,5 +1,6 @@
-use crate::motion::{Beat, Spring};
+use crate::motion::{Beat, Spring, unit};
 use recto_print::SheetView;
+use std::cmp::Reverse;
 
 const RESPONSE: f32 = 0.38;
 const FADE: f32 = 0.3;
@@ -7,6 +8,7 @@ const SHIFT: f32 = 26.0;
 const GAP: f32 = 14.0;
 const A4: (f32, f32) = (595.3, 841.9);
 const GONE: f32 = 0.004;
+const COVERED_FROM: f32 = 0.6;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Place {
@@ -82,12 +84,21 @@ impl Place {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum State {
+    Lies,
+    Leaves,
+    WaitsToBeCovered,
+}
+
 #[derive(Debug, Clone)]
 struct Paper {
     position: usize,
     page: Option<usize>,
     course: Course,
     share: Spring,
+    state: State,
+    is_beneath: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -253,43 +264,58 @@ impl Sheets {
             if let Some((_, _, place)) = stays {
                 paper.course.aim(*place);
                 paper.share.aim(1.0);
+                paper.state = State::Lies;
                 continue;
             }
-            if paper.share.target() == 0.0 {
+            if paper.state != State::Lies {
                 continue;
             }
-            paper.share.aim(0.0);
-            if turned_by != 0.0 {
-                paper
-                    .course
-                    .aim(paper.course.goal().moved(-turned_by * SHIFT));
+            paper.is_beneath = changes_sides;
+            if turned_by > 0.0 {
+                paper.course.aim(paper.course.goal().moved(-SHIFT));
             } else if let Some(front) = front.filter(|_| changes_sides) {
                 paper.course.aim(front);
+            } else {
+                paper.state = State::WaitsToBeCovered;
+                continue;
             }
+            paper.state = State::Leaves;
+            paper.share.aim(0.0);
         }
         for (position, page, place) in goals {
             let is_known = self.papers.iter().any(|paper| {
-                paper.position == position && paper.page == page && paper.share.target() > 0.0
+                (paper.position, paper.page, paper.state) == (position, page, State::Lies)
             });
             if is_known {
                 continue;
             }
             let start = match staying {
-                _ if turned_by != 0.0 => place.moved(turned_by * SHIFT),
+                _ if turned_by < 0.0 => place.moved(-SHIFT),
                 Some(staying) if changes_sides => staying,
                 _ => place,
             };
             let mut course = Course::at(start);
             course.aim(place);
-            let mut share = Spring::share(if is_first { 1.0 } else { 0.0 }, FADE);
+            let lay_there_already = is_first || turned_by > 0.0;
+            let mut share = Spring::share(if lay_there_already { 1.0 } else { 0.0 }, FADE);
             share.aim(1.0);
             self.papers.push(Paper {
                 position,
                 page,
                 course,
                 share,
+                state: State::Lies,
+                is_beneath: changes_sides,
             });
         }
+    }
+
+    fn arrival(&self) -> f32 {
+        self.papers
+            .iter()
+            .filter(|paper| paper.state == State::Lies)
+            .map(|paper| paper.share.value())
+            .fold(1.0, f32::min)
     }
 
     pub fn advance(&mut self, beat: Beat) -> bool {
@@ -298,25 +324,29 @@ impl Sheets {
             moving |= paper.course.advance(beat);
             moving |= paper.share.advance(beat.for_fading());
         }
-        self.papers
-            .retain(|paper| paper.share.target() > 0.0 || paper.share.value() > GONE);
+        let arrival = self.arrival();
+        self.papers.retain(|paper| match paper.state {
+            State::Lies => true,
+            State::Leaves => paper.share.value() > GONE,
+            State::WaitsToBeCovered => arrival < 1.0,
+        });
         moving
     }
 
     pub fn shown(&self) -> Vec<ShownPaper> {
+        let covered = unit((self.arrival() - COVERED_FROM) / (1.0 - COVERED_FROM));
         let mut papers: Vec<_> = self.papers.iter().collect();
-        papers.sort_by(|one, other| {
-            one.share
-                .value()
-                .total_cmp(&other.share.value())
-                .then(other.position.cmp(&one.position))
-        });
+        papers.sort_by_key(|paper| (!paper.is_beneath, Reverse(paper.position)));
         papers
             .into_iter()
             .map(|paper| ShownPaper {
                 page: paper.page,
                 place: paper.course.now(),
-                opacity: paper.share.value(),
+                opacity: if paper.state == State::WaitsToBeCovered {
+                    1.0 - covered
+                } else {
+                    paper.share.value()
+                },
             })
             .collect()
     }
@@ -410,6 +440,58 @@ mod tests {
         assert_eq!(sheets.shown().len(), 1);
         assert_eq!(sheets.shown()[0].page, Some(2));
         assert_eq!(sheets.wanted_pages(&plan(&pages, false, &upright)), [2, 1]);
+    }
+
+    #[test]
+    fn the_paper_never_turns_pale_while_it_is_leafed() {
+        let pages: Vec<usize> = (0..9).collect();
+        for is_double_sided in [false, true] {
+            let mut sheets = Sheets::default();
+            let plan = plan(&pages, is_double_sided, &upright);
+            sheets.arrange(&plan);
+            for (step, frames) in [(1, 200), (1, 9), (1, 9), (-1, 12), (-1, 200), (1, 200)] {
+                assert!(sheets.turn(step));
+                sheets.arrange(&plan);
+                for _ in 0..frames {
+                    sheets.advance(FRAME);
+                    let seen_through = sheets
+                        .shown()
+                        .iter()
+                        .filter(|paper| paper.place.x < 100.0 || !is_double_sided)
+                        .map(|paper| 1.0 - paper.opacity)
+                        .product::<f32>();
+                    assert!(seen_through < 0.12, "{seen_through}");
+                }
+            }
+            settle(&mut sheets);
+            assert_eq!(sheets.shown().len(), if is_double_sided { 2 } else { 1 });
+        }
+    }
+
+    #[test]
+    fn a_sheet_that_is_leafed_away_turns_around_where_it_is() {
+        let pages = [0, 1, 2];
+        let mut sheets = Sheets::default();
+        sheets.arrange(&plan(&pages, false, &upright));
+        let rest = sheets.shown()[0].place.x;
+        sheets.turn(1);
+        sheets.arrange(&plan(&pages, false, &upright));
+        for _ in 0..8 {
+            sheets.advance(FRAME);
+        }
+        let away = sheets
+            .shown()
+            .last()
+            .map(|paper| (paper.page, paper.place.x));
+        let (page, x) = away.expect("the first sheet");
+        assert_eq!(page, Some(0));
+        assert!(x < rest);
+        sheets.turn(-1);
+        sheets.arrange(&plan(&pages, false, &upright));
+        assert_eq!(sheets.shown().last().map(|paper| paper.place.x), Some(x));
+        settle(&mut sheets);
+        assert_eq!(sheets.shown().len(), 1);
+        assert_eq!(sheets.shown()[0].page, Some(0));
     }
 
     #[test]
