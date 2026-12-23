@@ -119,5 +119,8 @@ impl Recto {
         if let Some(shape) = self.shape {
             Memory::window_is(shape, cx);
         }
+        if let Some(sight) = self.sight {
+            Memory::sight_is(sight, cx);
+        }
     }
 }

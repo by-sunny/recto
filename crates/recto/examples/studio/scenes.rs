@@ -629,7 +629,7 @@ fn films(set: &Set, target: &Path) -> Outcome<()> {
 }
 
 pub fn run() -> Outcome<()> {
-    recto_render::initialize();
+    recto_render::initialize_for(recto::DUTIES);
     recto_ocr::initialize();
     let mut arguments = std::env::args().skip(1);
     let usage = "usage: studio <states|narrow|notices|details|languages|seams|failing|widths|switching|films|panel|panel-films|layouts|start|stage|rail|busy|casing|tabs|turning|turned-work|marks|objects|forms|messages|slim|gallery|saving|edit-films|form-films|printing|print-films|print-languages|recognition> <folder> <file.pdf>...";

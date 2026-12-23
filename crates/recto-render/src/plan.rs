@@ -22,6 +22,7 @@ pub struct View {
     pub upcoming: Vec<PageArea>,
     pub thumbnails: Vec<usize>,
     pub thumbnail_edge: u32,
+    pub fills_idle_time: bool,
     pub glass: Glass,
 }
 
@@ -32,6 +33,7 @@ impl Default for View {
             upcoming: Vec::new(),
             thumbnails: Vec::new(),
             thumbnail_edge: DEFAULT_THUMBNAIL_EDGE,
+            fills_idle_time: true,
             glass: Glass::default(),
         }
     }
@@ -78,6 +80,7 @@ pub(crate) fn plan(
         .next()
         .or_else(|| view.thumbnails.first().copied());
     let everything = center
+        .filter(|_| view.fills_idle_time)
         .into_iter()
         .flat_map(|center| outwards(center, page_count));
 
@@ -243,6 +246,29 @@ mod tests {
         .collect();
         listed.dedup();
         listed
+    }
+
+    #[test]
+    fn idle_time_stays_idle_when_the_view_says_so() {
+        let spares = |fills_idle_time| {
+            let view = View {
+                visible: vec![whole(3, 1.0)],
+                fills_idle_time,
+                ..View::default()
+            };
+            let look = Look {
+                colors: None,
+                annotations: true,
+                frost: None,
+                edition: Edition::default(),
+            };
+            plan(&view, 20, |_| Some(SIZE), |_| look, PLENTY, true)
+                .iter()
+                .filter(|want| want.key.page != 3)
+                .count()
+        };
+        assert_eq!(spares(true), 19);
+        assert_eq!(spares(false), 0);
     }
 
     #[test]

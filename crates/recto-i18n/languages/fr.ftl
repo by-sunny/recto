@@ -360,6 +360,7 @@ open-failed-damaged = Le fichier est endommagé. Une nouvelle copie peut résoud
 open-failed-not-pdf = Le fichier n’est pas un PDF.
 open-failed-empty = Le fichier est vide. Une nouvelle copie peut résoudre le problème.
 open-failed-encryption = Le fichier utilise un type de chiffrement que Recto ne prend pas en charge.
+open-failed-too-demanding = L’ouverture du fichier nécessite trop de mémoire ou de temps.
 open-failed-missing = Le fichier n’existe plus ou a été déplacé.
 open-failed-permission = Droits insuffisants pour lire ce fichier.
 open-failed-other = Impossible de lire le fichier : { $reason }

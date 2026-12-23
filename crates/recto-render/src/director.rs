@@ -1,4 +1,6 @@
 use crate::colors::ReadingColors;
+use crate::crew::Work;
+use crate::duties::Task;
 use crate::failure::Failure;
 use crate::job::{Edition, Job, Look};
 use crate::library::Library;
@@ -12,8 +14,9 @@ use crate::store::{Key, Shelf, Store};
 use crate::wire::Reply;
 use recto_document::Document;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 const PREVIEW_PAINTERS: usize = 2;
@@ -25,6 +28,8 @@ const HOPELESS_AFTER_BARREN_ENDS: usize = 3;
 const BLAMED_AFTER_KILLS: usize = 3;
 pub(crate) const DOCUMENT_COPIES: u64 = 4;
 const JOB_EDGE_LIMIT: u32 = 8192;
+const MOST_READERS: usize = 4;
+const PAGES_WORTH_OF_EXAMINING: u32 = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Update {
@@ -32,11 +37,33 @@ pub enum Update {
     Thumbnail { page: usize },
     Glass { page: usize },
     Failed { page: usize },
+    Examined,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    Pending,
+    Harmless,
+    Hostile,
+}
+
+pub(crate) type Answer = Result<Vec<u8>, Failure>;
+
+pub(crate) enum Recipient {
+    Examination { number: u64, document: Document },
+    Reader(Sender<Answer>),
+    Served,
+}
+
+pub(crate) struct Errand {
+    pub task: Task,
+    pub recipient: Recipient,
 }
 
 pub(crate) enum Message {
     Changed,
     Print(PrintPart),
+    Errand(Errand),
     Retry(usize),
     Station(StationId, StationEvent),
     Stop,
@@ -57,6 +84,8 @@ pub(crate) struct Board<I> {
     pub store: Store<I>,
     pub failures: HashMap<usize, Failure>,
     pub library: Arc<Library>,
+    pub verdict: Verdict,
+    pub examinations: u64,
 }
 
 impl<I> Board<I> {
@@ -80,18 +109,25 @@ impl<I> Shared<I> {
     }
 }
 
-struct Post {
-    id: StationId,
-    station: Station,
-    opened_at: Instant,
-    ready: bool,
-    memory_at_start: u64,
-    opened: HashSet<Edition>,
+pub(crate) struct Post {
+    pub id: StationId,
+    pub station: Station,
+    pub opened_at: Instant,
+    pub ready: bool,
+    pub memory_at_start: u64,
+    pub opened: HashSet<Edition>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Case {
+    Page(usize),
+    Letters(usize),
+    Document,
 }
 
 struct Running {
     station: StationId,
-    page: usize,
+    case: Case,
     purpose: Purpose,
     since: Instant,
     stale: bool,
@@ -120,6 +156,7 @@ impl Post {
 enum Purpose {
     Pictures(Vec<Key>),
     Print(PrintPart),
+    Errand(Errand),
 }
 
 pub(crate) struct Director<I> {
@@ -128,7 +165,7 @@ pub(crate) struct Director<I> {
     library: Arc<Library>,
     limits: Limits,
     into_image: Box<dyn Fn(Pixels) -> I + Send>,
-    on_update: Box<dyn Fn(Update) + Send>,
+    on_update: Arc<dyn Fn(Update) + Send + Sync>,
     main: Option<Post>,
     successor: Option<Post>,
     quarantine: Option<Post>,
@@ -141,10 +178,11 @@ pub(crate) struct Director<I> {
     wants: Vec<Want>,
     cursor: usize,
     prints: VecDeque<PrintPart>,
-    suspects: HashSet<usize>,
-    hungry: HashSet<usize>,
-    kills: HashMap<usize, usize>,
-    proven: HashSet<usize>,
+    errands: VecDeque<Errand>,
+    suspects: HashSet<Case>,
+    hungry: HashSet<Case>,
+    kills: HashMap<Case, usize>,
+    proven: HashSet<Case>,
     crashes: usize,
     barren_ends: usize,
     efforts: HashMap<usize, Duration>,
@@ -154,13 +192,14 @@ pub(crate) struct Director<I> {
     last_busy: Instant,
 }
 
-impl<I: Clone> Director<I> {
+impl<I: Clone + Send + 'static> Director<I> {
     pub fn new(
         shared: Arc<Shared<I>>,
         equipment: Equipment,
         limits: Limits,
+        main: Option<Post>,
         into_image: Box<dyn Fn(Pixels) -> I + Send>,
-        on_update: Box<dyn Fn(Update) + Send>,
+        on_update: Arc<dyn Fn(Update) + Send + Sync>,
     ) -> Self {
         let library = shared.board().library.clone();
         Self {
@@ -170,7 +209,8 @@ impl<I: Clone> Director<I> {
             limits,
             into_image,
             on_update,
-            main: None,
+            next_station: main.as_ref().map_or(0, |post| post.id.0),
+            main,
             successor: None,
             quarantine: None,
             retiring: Vec::new(),
@@ -182,6 +222,7 @@ impl<I: Clone> Director<I> {
             wants: Vec::new(),
             cursor: 0,
             prints: VecDeque::new(),
+            errands: VecDeque::new(),
             suspects: HashSet::new(),
             hungry: HashSet::new(),
             kills: HashMap::new(),
@@ -191,13 +232,14 @@ impl<I: Clone> Director<I> {
             efforts: HashMap::new(),
             typical_effort: Duration::ZERO,
             next_job: 0,
-            next_station: 0,
             last_busy: Instant::now(),
         }
     }
 
     pub fn run(mut self, inbox: &Receiver<Message>) {
-        self.main = Some(self.open_post());
+        if self.main.is_none() {
+            self.main = Some(self.open_post());
+        }
         loop {
             let first = match self.next_alarm() {
                 Some(alarm) => {
@@ -217,6 +259,7 @@ impl<I: Clone> Director<I> {
                 match message {
                     Message::Changed => changed = true,
                     Message::Print(part) => self.prints.push_back(part),
+                    Message::Errand(errand) => self.errands.push_back(errand),
                     Message::Retry(page) => {
                         self.shared.board().failures.remove(&page);
                         self.failed.remove(&page);
@@ -299,7 +342,7 @@ impl<I: Clone> Director<I> {
                     .values()
                     .filter_map(|running| match &running.purpose {
                         Purpose::Print(part) => Some(part),
-                        Purpose::Pictures(_) => None,
+                        Purpose::Pictures(_) | Purpose::Errand(_) => None,
                     }),
             )
             .map(|part| part.document.0)
@@ -330,6 +373,8 @@ impl<I: Clone> Director<I> {
                 memory,
             }) => self.conclude(id, job, effort, memory),
             StationEvent::Said(Reply::Failed { job }) => self.job_failed(id, job),
+            StationEvent::Said(Reply::Answered { job, answer }) => self.pass_on(job, answer),
+            StationEvent::Said(Reply::Opened { .. }) => {}
             StationEvent::Gone(end) => self.station_ended(id, end),
         }
     }
@@ -387,6 +432,47 @@ impl<I: Clone> Director<I> {
                     }
                 }
             }
+            Purpose::Errand(_) => {}
+        }
+    }
+
+    fn pass_on(&mut self, job: u64, answer: Vec<u8>) {
+        if let Some(Running {
+            purpose: Purpose::Errand(errand),
+            ..
+        }) = self.running.get_mut(&job)
+        {
+            let recipient = std::mem::replace(&mut errand.recipient, Recipient::Served);
+            self.report(recipient, Ok(answer));
+        }
+    }
+
+    fn report(&self, recipient: Recipient, answer: Answer) {
+        match recipient {
+            Recipient::Reader(reader) => {
+                let _ = reader.send(answer);
+            }
+            Recipient::Examination { number, document } => {
+                let (shared, on_update) = (self.shared.clone(), self.on_update.clone());
+                let conclude = move || {
+                    let verdict = if answer.is_ok() {
+                        document.settle();
+                        Verdict::Harmless
+                    } else {
+                        Verdict::Hostile
+                    };
+                    let mut board = shared.board();
+                    if board.examinations == number {
+                        board.verdict = verdict;
+                        drop(board);
+                        on_update(Update::Examined);
+                    }
+                };
+                let _ = thread::Builder::new()
+                    .name("recto-verdict".into())
+                    .spawn(conclude);
+            }
+            Recipient::Served => {}
         }
     }
 
@@ -394,14 +480,16 @@ impl<I: Clone> Director<I> {
         let Some(running) = self.running.remove(&job) else {
             return;
         };
-        self.proven.insert(running.page);
-        if !self.hungry.contains(&running.page) {
-            self.suspects.remove(&running.page);
+        self.proven.insert(running.case);
+        if !self.hungry.contains(&running.case) {
+            self.suspects.remove(&running.case);
         }
-        self.kills.remove(&running.page);
+        self.kills.remove(&running.case);
         self.barren_ends = 0;
-        self.efforts.insert(running.page, effort);
-        self.typical_effort = (self.typical_effort * 3 + effort) / 4;
+        if let Case::Page(page) = running.case {
+            self.efforts.insert(page, effort);
+            self.typical_effort = (self.typical_effort * 3 + effort) / 4;
+        }
         if self.quarantine.as_ref().is_some_and(|post| post.id == id) {
             self.crashes = self.crashes.saturating_sub(1);
         }
@@ -429,7 +517,7 @@ impl<I: Clone> Director<I> {
             return;
         }
         self.crashes += 1;
-        self.suspects.insert(running.page);
+        self.suspects.insert(running.case);
         self.reschedule(running);
         if self.main.as_ref().is_some_and(|post| post.id == id) {
             self.retiring.extend(self.main.take());
@@ -458,20 +546,20 @@ impl<I: Clone> Director<I> {
         };
         self.crashes += 1;
         if was_quarantine && end == End::KilledFromOutside {
-            let pages: HashSet<usize> = lost.iter().map(|running| running.page).collect();
-            for page in pages {
-                *self.kills.entry(page).or_default() += 1;
+            let cases: HashSet<Case> = lost.iter().map(|running| running.case).collect();
+            for case in cases {
+                *self.kills.entry(case).or_default() += 1;
             }
         }
         for running in lost {
-            let kills = self.kills.get(&running.page).copied().unwrap_or(0);
+            let kills = self.kills.get(&running.case).copied().unwrap_or(0);
             let forgiven = end == End::KilledFromOutside && kills < BLAMED_AFTER_KILLS;
             if was_quarantine && !forgiven {
                 self.give_up(running, reason);
             } else {
-                self.suspects.insert(running.page);
+                self.suspects.insert(running.case);
                 if end == End::OutOfMemory {
-                    self.hungry.insert(running.page);
+                    self.hungry.insert(running.case);
                 }
                 self.reschedule(running);
             }
@@ -492,22 +580,30 @@ impl<I: Clone> Director<I> {
 
     fn reschedule(&mut self, running: Running) {
         self.cursor = 0;
-        if let Purpose::Print(part) = running.purpose
-            && !part.bands.is_empty()
-        {
-            self.prints.push_front(part);
+        match running.purpose {
+            Purpose::Print(part) if !part.bands.is_empty() => self.prints.push_front(part),
+            Purpose::Errand(errand) if !matches!(errand.recipient, Recipient::Served) => {
+                self.errands.push_front(errand);
+            }
+            Purpose::Errand(_) | Purpose::Print(_) | Purpose::Pictures(_) => {}
         }
     }
 
     fn give_up(&mut self, running: Running, reason: Failure) {
         self.cursor = 0;
-        self.suspects.insert(running.page);
-        self.shared.board().failures.insert(running.page, reason);
-        self.failed.insert(running.page);
-        if let Purpose::Print(part) = running.purpose {
-            let _ = part.recipient.send(Err(reason));
+        self.suspects.insert(running.case);
+        match running.purpose {
+            Purpose::Print(part) => {
+                let _ = part.recipient.send(Err(reason));
+            }
+            Purpose::Errand(errand) => self.report(errand.recipient, Err(reason)),
+            Purpose::Pictures(_) => {}
         }
-        (self.on_update)(Update::Failed { page: running.page });
+        if let Case::Page(page) = running.case {
+            self.shared.board().failures.insert(page, reason);
+            self.failed.insert(page);
+            (self.on_update)(Update::Failed { page });
+        }
     }
 
     fn enforce_time_limits(&mut self) {
@@ -516,14 +612,14 @@ impl<I: Clone> Director<I> {
             .running
             .values()
             .filter(|running| self.is_ready(running.station))
-            .filter(|running| now >= running.since + self.limits.time)
+            .filter(|running| now >= running.since + self.time_for(running.case))
             .map(|running| running.station)
             .collect();
         overdue.dedup();
         for id in overdue {
             self.discard(id);
             for running in self.take_jobs_of(id) {
-                if now >= running.since + self.limits.time {
+                if now >= running.since + self.time_for(running.case) {
                     self.give_up(running, Failure::TookTooLong);
                 } else {
                     self.reschedule(running);
@@ -541,6 +637,13 @@ impl<I: Clone> Director<I> {
             for running in self.take_jobs_of(id) {
                 self.reschedule(running);
             }
+        }
+    }
+
+    fn time_for(&self, case: Case) -> Duration {
+        match case {
+            Case::Document => self.limits.time * PAGES_WORTH_OF_EXAMINING,
+            Case::Page(_) | Case::Letters(_) => self.limits.time,
         }
     }
 
@@ -593,7 +696,7 @@ impl<I: Clone> Director<I> {
         if self.barren_ends >= HOPELESS_AFTER_BARREN_ENDS {
             let running = Running {
                 station: StationId(0),
-                page: assignment.page,
+                case: assignment.case,
                 purpose: assignment.purpose,
                 since: Instant::now(),
                 stale: false,
@@ -603,22 +706,38 @@ impl<I: Clone> Director<I> {
             return;
         }
         let library = self.library.clone();
-        let (document, sheet, regions) = match &assignment.purpose {
+        self.next_job += 1;
+        let id = self.next_job;
+        let (document, order) = match &assignment.purpose {
             Purpose::Pictures(keys) => {
                 let Some(first) = keys.first() else {
                     return;
                 };
-                (
-                    library.source_of(first.page),
-                    first.sheet,
-                    keys.iter().map(|key| key.region).collect(),
-                )
+                let document = library.source_of(first.page);
+                let regions = keys.iter().map(|key| key.region).collect();
+                let job = Job {
+                    id,
+                    document: document.0,
+                    page: first.page,
+                    sheet: first.sheet,
+                    regions,
+                };
+                (document, Work::Paint(job))
             }
-            Purpose::Print(part) => (
-                &part.document,
-                part.sheet,
-                part.bands.iter().copied().collect(),
-            ),
+            Purpose::Print(part) => {
+                let job = Job {
+                    id,
+                    document: part.document.0,
+                    page: part.page,
+                    sheet: part.sheet,
+                    regions: part.bands.iter().copied().collect(),
+                };
+                (&part.document, Work::Paint(job))
+            }
+            Purpose::Errand(errand) => {
+                let task = errand.task;
+                (library.current(), Work::Perform { job: id, task })
+            }
         };
         let known_post = if assignment.isolated {
             self.quarantine.take()
@@ -626,20 +745,13 @@ impl<I: Clone> Director<I> {
             self.main.take()
         };
         let mut post = known_post.unwrap_or_else(|| self.open_post());
-        self.next_job += 1;
         post.open(document);
-        post.station.submit(Job {
-            id: self.next_job,
-            document: document.0,
-            page: assignment.page,
-            sheet,
-            regions,
-        });
+        post.station.submit(document.0, order);
         self.running.insert(
-            self.next_job,
+            id,
             Running {
                 station: post.id,
-                page: assignment.page,
+                case: assignment.case,
                 purpose: assignment.purpose,
                 since: Instant::now(),
                 stale: false,
@@ -659,6 +771,9 @@ impl<I: Clone> Director<I> {
         {
             self.cursor += 1;
         }
+        if let Some(assignment) = self.next_errand() {
+            return Some(assignment);
+        }
         let mut prints_considered = false;
         for at in self.cursor..self.wants.len() {
             let want = self.wants[at];
@@ -674,7 +789,8 @@ impl<I: Clone> Director<I> {
             if self.is_settled(&want) {
                 continue;
             }
-            let isolated = self.is_suspect(want.key.page);
+            let case = Case::Page(want.key.page);
+            let isolated = self.is_suspect(case);
             if isolated && self.quarantine_is_busy() {
                 continue;
             }
@@ -686,7 +802,7 @@ impl<I: Clone> Director<I> {
                 return None;
             }
             return Some(Assignment {
-                page: want.key.page,
+                case,
                 isolated,
                 purpose: Purpose::Pictures(self.group(at, free)),
             });
@@ -698,10 +814,33 @@ impl<I: Clone> Director<I> {
         }
     }
 
+    fn next_errand(&mut self) -> Option<Assignment> {
+        let readers = self
+            .running
+            .values()
+            .filter(|running| matches!(running.purpose, Purpose::Errand(_)))
+            .count();
+        let quarantine_is_busy = self.quarantine_is_busy();
+        let at = (0..self.errands.len()).find(|at| {
+            if self.is_suspect(self.errands[*at].case()) {
+                !quarantine_is_busy
+            } else {
+                readers < MOST_READERS
+            }
+        })?;
+        let errand = self.errands.remove(at)?;
+        Some(Assignment {
+            case: errand.case(),
+            isolated: self.is_suspect(errand.case()),
+            purpose: Purpose::Errand(errand),
+        })
+    }
+
     fn next_print(&mut self) -> Option<Assignment> {
         for at in 0..self.prints.len() {
             let page = self.prints[at].page;
-            let isolated = self.is_suspect(page);
+            let case = Case::Page(page);
+            let isolated = self.is_suspect(case);
             let blocked = if isolated {
                 self.quarantine_is_busy()
             } else {
@@ -720,7 +859,7 @@ impl<I: Clone> Director<I> {
                 continue;
             }
             return self.prints.remove(at).map(|part| Assignment {
-                page,
+                case,
                 isolated,
                 purpose: Purpose::Print(part),
             });
@@ -770,7 +909,7 @@ impl<I: Clone> Director<I> {
         self.failed.contains(&want.key.page)
             || self.stored.contains(&want.key)
             || self.running.values().any(|running| {
-                running.page == want.key.page
+                running.case == Case::Page(want.key.page)
                     && !running.dropped
                     && matches!(&running.purpose, Purpose::Pictures(keys) if keys.contains(&want.key))
             })
@@ -805,9 +944,9 @@ impl<I: Clone> Director<I> {
         }
     }
 
-    fn is_suspect(&self, page: usize) -> bool {
-        self.suspects.contains(&page)
-            || (self.crashes >= CAUTIOUS_AFTER_CRASHES && !self.proven.contains(&page))
+    fn is_suspect(&self, case: Case) -> bool {
+        self.suspects.contains(&case)
+            || (self.crashes >= CAUTIOUS_AFTER_CRASHES && !self.proven.contains(&case))
     }
 
     fn quarantine_is_busy(&self) -> bool {
@@ -830,7 +969,8 @@ impl<I: Clone> Director<I> {
         let mut busy = 0;
         let mut abandoned = 0;
         for running in self.running.values() {
-            if Some(running.station) == quarantine {
+            if Some(running.station) == quarantine || matches!(running.purpose, Purpose::Errand(_))
+            {
                 continue;
             }
             if running.stale {
@@ -850,7 +990,7 @@ impl<I: Clone> Director<I> {
             .running
             .values()
             .filter(|running| self.is_ready(running.station))
-            .map(|running| Some(running.since + self.limits.time));
+            .map(|running| Some(running.since + self.time_for(running.case)));
         let openings = self
             .posts()
             .filter(|post| !post.ready)
@@ -882,8 +1022,17 @@ impl<I: Clone> Director<I> {
     }
 }
 
+impl Errand {
+    fn case(&self) -> Case {
+        match self.task {
+            Task::Examine => Case::Document,
+            Task::Read { page } => Case::Letters(page),
+        }
+    }
+}
+
 struct Assignment {
-    page: usize,
+    case: Case,
     isolated: bool,
     purpose: Purpose,
 }
@@ -921,12 +1070,15 @@ mod tests {
                 store: Store::new(0),
                 failures: HashMap::new(),
                 library: Arc::new(Library::new(sample.document())),
+                verdict: Verdict::Harmless,
+                examinations: 0,
             }),
         });
         let equipment = Equipment {
             password: None,
             painters: 1,
             memory_limit: 0,
+            is_quiet: false,
             listener: Arc::new(|_, _| {}),
         };
         let limits = Limits {
@@ -938,8 +1090,9 @@ mod tests {
             shared,
             equipment,
             limits,
+            None,
             Box::new(|_| ()),
-            Box::new(|_| {}),
+            Arc::new(|_| {}),
         )
     }
 
@@ -949,7 +1102,7 @@ mod tests {
             director.next_job,
             Running {
                 station,
-                page: PAGE,
+                case: Case::Page(PAGE),
                 purpose: Purpose::Pictures(Vec::new()),
                 since: Instant::now(),
                 stale: false,
@@ -988,6 +1141,30 @@ mod tests {
         }
         killed_alone(&mut director);
         assert_eq!(failure(&director), None);
+    }
+
+    #[test]
+    fn a_verdict_on_a_former_version_says_nothing_about_the_new_one() {
+        let mut director = director();
+        let (news, verdicts) = std::sync::mpsc::channel();
+        director.on_update = Arc::new(move |_| {
+            let _ = news.send(());
+        });
+        let document = director.library.document().clone();
+        let judge = |number, answer| {
+            let document = document.clone();
+            director.report(Recipient::Examination { number, document }, answer);
+            let _ = verdicts.recv_timeout(Duration::from_millis(500));
+            director.shared.board().verdict
+        };
+        {
+            let mut board = director.shared.board();
+            board.verdict = Verdict::Pending;
+            board.examinations = 2;
+        }
+        assert_eq!(judge(1, Ok(Vec::new())), Verdict::Pending);
+        assert_eq!(judge(2, Err(Failure::TookTooLong)), Verdict::Hostile);
+        assert_eq!(judge(2, Ok(Vec::new())), Verdict::Harmless);
     }
 
     #[test]

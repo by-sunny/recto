@@ -1,5 +1,7 @@
+use super::writing::script_of;
 use crate::app::{Recto, TabId};
 use crate::edits::{Catalogue, Changes, Edits, Overview};
+use crate::lettering::warm_up;
 use crate::motion::Beat;
 use crate::session::{Reader, Tab};
 use gpui::{Context, Window};
@@ -7,6 +9,7 @@ use recto_document::Document;
 use recto_edit::{
     EditError, EditSession, FormNotices, Permissions, SaveError, Signatures, Snapshot,
 };
+use recto_render::Verdict;
 use std::collections::BTreeSet;
 use std::time::Duration;
 
@@ -37,6 +40,17 @@ pub(crate) struct Facts {
     pub notices: FormNotices,
 }
 
+impl Facts {
+    fn of_hostile_document() -> Self {
+        Self {
+            obstacle: Some(Obstacle::Damaged),
+            permissions: Permissions::UNRESTRICTED,
+            signatures: Signatures::default(),
+            notices: FormNotices::default(),
+        }
+    }
+}
+
 struct Prepared {
     overview: Overview,
     facts: Facts,
@@ -47,9 +61,15 @@ fn length_of(document: &Document) -> usize {
     document.pdf().data().as_ref().len()
 }
 
-fn prepare(snapshot: &Snapshot, document: &Document, password: Option<&str>) -> Prepared {
+pub(crate) fn rehearse(document: &Document) {
+    let session = EditSession::new(document.clone());
+    prepare(&session.snapshot(), document);
+    session.rehearse_filling();
+}
+
+fn prepare(snapshot: &Snapshot, document: &Document) -> Prepared {
     let display = snapshot.document();
-    let scan = EditSession::unlocked_with(document.clone(), password);
+    let scan = EditSession::new(document.clone());
     let annotations: Vec<_> = (0..document.page_count())
         .map(|page| (page, scan.annotations(page)))
         .filter(|(_, annotations)| !annotations.is_empty())
@@ -93,19 +113,29 @@ impl Reader {
         }
     }
 
-    fn start_editing(&mut self, author: &str) -> Option<Snapshot> {
+    fn start_editing(&mut self, author: &str) {
         if self.edits.is_some() {
-            return None;
+            return;
         }
         let edits = Edits::new(
             self.document.clone(),
-            self.password.as_deref(),
             (!self.is_recovered).then_some(self.path.as_path()),
             author,
         );
-        let snapshot = edits.session().snapshot();
         self.edits = Some(Box::new(edits));
-        Some(snapshot)
+        self.is_prepared = false;
+    }
+
+    fn take_preparation(&mut self) -> Option<Snapshot> {
+        let verdict = self.renderer.verdict();
+        if verdict == Verdict::Pending || std::mem::replace(&mut self.is_prepared, true) {
+            return None;
+        }
+        if verdict == Verdict::Hostile {
+            self.facts = Some(Facts::of_hostile_document());
+            return None;
+        }
+        Some(self.edits.as_ref()?.session().snapshot())
     }
 }
 
@@ -126,7 +156,12 @@ impl Recto {
     }
 
     pub(in crate::app) fn prepare_edits(&mut self, id: TabId, cx: &mut Context<Self>) {
-        self.prepare_edits_after(id, AFTER_FIRST_PAGE, cx);
+        let rest = if self.has_early_steps() {
+            Duration::ZERO
+        } else {
+            AFTER_FIRST_PAGE
+        };
+        self.prepare_edits_after(id, rest, cx);
     }
 
     pub(super) fn prepare_edits_after(
@@ -139,15 +174,16 @@ impl Recto {
         let Some(reader) = self.reader_of(id) else {
             return;
         };
-        let Some(snapshot) = reader.start_editing(&author) else {
+        reader.start_editing(&author);
+        let Some(snapshot) = reader.take_preparation() else {
             return;
         };
-        let (document, password) = (reader.document.clone(), reader.password.clone());
+        let document = reader.document.clone();
         let edition = reader.edition;
         let wait = cx.background_executor().timer(rest);
         let preparing = cx.background_executor().spawn(async move {
             wait.await;
-            prepare(&snapshot, &document, password.as_deref())
+            prepare(&snapshot, &document)
         });
         cx.spawn(async move |app, cx| {
             let prepared = preparing.await;
@@ -177,6 +213,7 @@ impl Recto {
         };
         let is_untouched = edits.is_untouched();
         edits.become_ready(prepared.overview);
+        warm_up(edits.families_to_write_in().into_iter().map(script_of), cx);
         if let Some((document, pages)) = prepared.display {
             if is_untouched {
                 reader.renderer.replace_document(document, &pages);

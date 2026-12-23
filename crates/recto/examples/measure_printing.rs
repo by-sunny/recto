@@ -106,7 +106,7 @@ struct Run {
 }
 
 fn main() {
-    recto_render::initialize();
+    recto_render::initialize_for(recto::DUTIES);
     let paths: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     let folder = std::env::temp_dir().join(format!("recto-measure-{}", std::process::id()));
     let folders = recto::Folders::inside(&folder);

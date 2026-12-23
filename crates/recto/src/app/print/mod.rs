@@ -6,7 +6,7 @@ mod strip;
 mod view;
 
 use super::edit::messages::MessageAction;
-use super::{Recto, TabId};
+use super::{Recto, Tab, TabId};
 use crate::edits::WorkInProgress;
 use crate::printing::PrintControl;
 use crate::printing::choices::Wishes;
@@ -18,11 +18,12 @@ use crate::storage::Shelf;
 use card::Card;
 use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use futures_util::StreamExt;
-use gpui::{Context, SharedString, Task, Window};
+use gpui::{AnyWindowHandle, Context, SharedString, Task, Window};
 use recto_document::Document;
 use recto_edit::EditSession;
 use recto_i18n::Texts;
 use recto_print::{Control, Failure, Hint, Job, Outcome, OwnerWindow, Printer, Progress};
+use recto_render::Verdict;
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -85,6 +86,13 @@ pub(super) struct Printing {
     card: Option<Box<Card>>,
     last: Option<Attempt>,
     withdrawn: HashSet<u64>,
+    postponed: Option<Postponed>,
+}
+
+struct Postponed {
+    tab: TabId,
+    wishes: Option<Wishes>,
+    window: AnyWindowHandle,
 }
 
 struct Attempt {
@@ -96,7 +104,6 @@ struct Attempt {
 struct Paperwork {
     work: Option<WorkInProgress>,
     document: Document,
-    password: Option<String>,
     has_changes: bool,
     may_be_printed: Option<bool>,
     title: String,
@@ -106,21 +113,21 @@ struct Paperwork {
 
 impl Paperwork {
     fn into_job(self) -> Result<Job, Failure> {
-        let password = self.password.as_deref();
-        let shown = match self.work.map(|work| work.document(password)) {
+        let shown = match self.work.map(WorkInProgress::document) {
             Some(Ok(document)) => document,
             Some(Err(error)) if self.has_changes => return Err(Failure::Other(error.to_string())),
             Some(Err(_)) | None => self.document.clone(),
         };
+        let opened_with_password = self.document.password().is_some();
         let may_be_printed = self.may_be_printed.unwrap_or_else(|| {
-            EditSession::unlocked_with(self.document, password)
+            EditSession::new(self.document)
                 .permissions()
                 .map_or(true, |allowed| allowed.opened_as_owner || allowed.print)
         });
         Ok(Job {
             current_page: self.current_page,
             quarter_turns: self.quarter_turns,
-            opened_with_password: self.password.is_some(),
+            opened_with_password,
             author_allows_printing: may_be_printed,
             ..Job::new(shown, self.title)
         })
@@ -224,7 +231,6 @@ impl Recto {
                 .as_mut()
                 .map(|edits| edits.work_in_progress(draft)),
             document: reader.document.clone(),
-            password: reader.password.clone(),
             has_changes,
             may_be_printed: allowed.map(|allowed| allowed.opened_as_owner || allowed.print),
             title,
@@ -275,13 +281,31 @@ impl Recto {
         let Some(office) = self.printing.office.clone() else {
             return;
         };
+        let reader = self.tab_of(id).and_then(Tab::reader);
+        match reader.map(|reader| reader.renderer.verdict()) {
+            Some(Verdict::Harmless) => {}
+            Some(Verdict::Hostile) => {
+                let reason = self.texts.open_failed_damaged();
+                self.tell(self.texts.print_failed(reason), None, cx);
+                return;
+            }
+            Some(Verdict::Pending) => {
+                self.printing.postponed = Some(Postponed {
+                    tab: id,
+                    wishes,
+                    window: window.window_handle(),
+                });
+                return;
+            }
+            None => return,
+        }
         let Some(paperwork) = self.paperwork(id, cx) else {
             return;
         };
         self.close_menu(cx);
         self.close_link(cx);
         let owner = office.owner(window);
-        let is_protected = paperwork.password.is_some();
+        let is_protected = paperwork.document.password().is_some();
         let (news, control) = self.begin_run(id, Stage::Asking, is_protected, window, cx);
         self.printing.last = Some(Attempt {
             number: self.printing.attempts,
@@ -291,6 +315,24 @@ impl Recto {
         let shelf = self.printing.shelf.clone();
         self.work_apart(cx, move || {
             ask_and_print(paperwork, &*office, &owner, shelf.as_ref(), &control, &news);
+        });
+    }
+
+    pub(super) fn begin_postponed_printing(&mut self, examined: TabId, cx: &mut Context<Self>) {
+        let is_meant = |postponed: &mut Postponed| postponed.tab == examined;
+        let Some(postponed) = self.printing.postponed.take_if(is_meant) else {
+            return;
+        };
+        if self.current != Some(examined) {
+            return;
+        }
+        let app = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = postponed.window.update(cx, |_, window, cx| {
+                app.update(cx, |app, cx| {
+                    app.begin_printing(postponed.tab, postponed.wishes, window, cx);
+                })
+            });
         });
     }
 

@@ -3,10 +3,9 @@ use super::saving::After;
 use crate::app::{Recto, Tab, TabId};
 use crate::arrangement::Arrangement;
 use crate::disk::{Content, News, Stamp, Watch};
-use crate::session::{read_document, title_of};
+use crate::session::{read_document, text_layers, title_of};
 use gpui::{Context, Window};
 use recto_document::Document;
-use recto_text::TextLayers;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -143,10 +142,10 @@ impl Recto {
         let Some(reader) = self.reader_of(id) else {
             return;
         };
-        let (path, password) = (reader.path.clone(), reader.password.clone());
+        let (path, former) = (reader.path.clone(), reader.document.clone());
         let reading = cx.background_executor().spawn(async move {
             let stamp = Stamp::of(&path);
-            let document = read_document(&path, password.as_deref()).ok()?;
+            let document = read_document(&path, former.password()).ok()?;
             Some((document, stamp))
         });
         cx.spawn_in(window, async move |app, cx| {
@@ -190,10 +189,11 @@ impl Recto {
         };
         let pages: Vec<usize> = (0..document.page_count()).collect();
         reader.renderer.replace_document(document.clone(), &pages);
+        reader.renderer.examine();
         let (layout, turns) = (reader.pages.layout(), reader.pages.turns());
         reader.pages = Arrangement::of(&document, layout, turns);
         reader.whirl = None;
-        reader.texts = TextLayers::new(document.clone());
+        reader.texts = text_layers(&document, &reader.renderer);
         reader.document = document;
         reader.links.clear();
         reader.known.clear();
@@ -216,37 +216,12 @@ impl Recto {
         reader
             .viewport
             .nudge(crate::viewport::Spot::new(0.0, 0.0), &reader.pages);
-        self.read_contents_again(id, cx);
+        self.read_contents(id, cx);
         if is_current {
             self.refresh_contents();
             self.search_again(cx);
             self.say(self.texts.changed_reloaded(), cx);
         }
         cx.notify();
-    }
-
-    fn read_contents_again(&self, id: TabId, cx: &mut Context<Self>) {
-        let Some(reader) = self.tab_of(id).and_then(Tab::reader) else {
-            return;
-        };
-        let (document, edition) = (reader.document.clone(), reader.edition);
-        let reading = cx
-            .background_executor()
-            .spawn(async move { document.outline() });
-        cx.spawn(async move |app, cx| {
-            let contents = reading.await;
-            let _ = app.update(cx, |app, cx| {
-                if let Some(reader) = app.reader_of(id)
-                    && reader.edition == edition
-                {
-                    reader.contents = contents;
-                }
-                if app.current == Some(id) {
-                    app.refresh_contents();
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
 }

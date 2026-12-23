@@ -58,7 +58,7 @@ fn edit_file(
     password: Option<&str>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let document = Document::open(source, password)?;
-    let mut session = EditSession::unlocked_with(document.clone(), password).stored_at(source);
+    let mut session = EditSession::new(document.clone()).stored_at(source);
     for page in 0..document.page_count().min(6) {
         annotate(&mut session, page)?;
         change_existing(&mut session, page)?;

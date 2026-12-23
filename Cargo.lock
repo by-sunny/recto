@@ -4772,7 +4772,8 @@ dependencies = [
  "gpui_renderer_wgpu",
  "image",
  "kurbo",
- "miniz_oxide 0.9.1",
+ "memory-stats",
+ "miniz_oxide 0.8.9",
  "objc2-app-kit 0.3.2",
  "recto-document",
  "recto-edit",
@@ -4796,7 +4797,9 @@ version = "0.1.0"
 dependencies = [
  "hayro-syntax",
  "kurbo",
+ "miniz_oxide 0.9.1",
  "thiserror 2.0.21",
+ "zlib-rs",
 ]
 
 [[package]]
@@ -4880,6 +4883,7 @@ dependencies = [
  "png",
  "recto-document",
  "thiserror 2.0.21",
+ "thread-priority",
 ]
 
 [[package]]

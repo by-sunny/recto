@@ -23,6 +23,7 @@ pub struct Annotation {
     pub author: Option<String>,
     pub modified: Option<SystemTime>,
     pub reply_to: Option<AnnotationId>,
+    pub is_signature: bool,
     pub abilities: Abilities,
 }
 
@@ -33,6 +34,7 @@ pub struct NewAnnotation {
     pub color: Color,
     pub opacity: f32,
     pub comment: String,
+    pub is_signature: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -140,7 +142,13 @@ impl NewAnnotation {
             color,
             opacity: 1.0,
             comment: String::new(),
+            is_signature: false,
         }
+    }
+
+    pub fn as_signature(mut self) -> Self {
+        self.is_signature = true;
+        self
     }
 
     pub fn with_color(mut self, color: Color) -> Self {

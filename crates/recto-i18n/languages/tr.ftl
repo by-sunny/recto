@@ -324,6 +324,7 @@ open-failed-damaged = Dosya hasarlı. Yeni bir kopya sorunu çözebilir.
 open-failed-not-pdf = Bu dosya bir PDF değil.
 open-failed-empty = Dosya boş. Yeni bir kopya sorunu çözebilir.
 open-failed-encryption = Dosya, Recto’nun desteklemediği bir şifreleme türü kullanıyor.
+open-failed-too-demanding = Dosyanın açılması çok fazla bellek veya zaman gerektiriyor.
 open-failed-missing = Dosya artık yok veya taşınmış.
 open-failed-permission = Dosyayı okuma izni yok.
 open-failed-other = Dosya okunamıyor: { $reason }

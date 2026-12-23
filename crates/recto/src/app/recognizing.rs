@@ -5,6 +5,7 @@ use futures_channel::mpsc::unbounded;
 use futures_util::StreamExt;
 use gpui::Context;
 use recto_ocr::{Progress, ReadingState};
+use recto_render::Verdict;
 use recto_text::Selection;
 use std::sync::Arc;
 use std::time::Duration;
@@ -51,6 +52,10 @@ impl Reader {
             .any(|(known, layer)| *known == page && layer.is_empty())
     }
 
+    fn may_be_recognized(&self) -> bool {
+        self.recognition.is_none() && self.renderer.verdict() == Verdict::Harmless
+    }
+
     fn progress(&self) -> Option<Progress> {
         self.recognition.as_ref().map(recto_ocr::Reading::progress)
     }
@@ -61,7 +66,7 @@ impl Recto {
         let is_due = self.reads_pictures
             && self
                 .reader_of(id)
-                .filter(|reader| reader.recognition.is_none())
+                .filter(|reader| reader.may_be_recognized())
                 .is_some_and(|reader| !std::mem::replace(&mut reader.is_recognized_soon, true));
         if !is_due {
             return;
@@ -83,12 +88,13 @@ impl Recto {
             return;
         };
         reader.is_recognized_soon = false;
-        let Some(room) = room.filter(|_| reader.recognition.is_none()) else {
+        let Some(room) = room.filter(|_| reader.may_be_recognized()) else {
             return;
         };
         let (sender, mut inbox) = unbounded();
         let edition = reader.edition;
-        let (layers, password) = (reader.texts.clone(), reader.password.clone());
+        let password = reader.document.password().map(str::to_owned);
+        let layers = reader.texts.clone();
         let reading = room.read(layers, password, move |progress| {
             let _ = sender.unbounded_send(progress);
         });
@@ -177,7 +183,8 @@ impl Recto {
 
     pub(super) fn progress_of(&self, reader: &Reader) -> Option<Progress> {
         reader.progress().or_else(|| {
-            self.reads_pictures.then_some(Progress {
+            let is_expected = self.reads_pictures && reader.renderer.verdict() != Verdict::Hostile;
+            is_expected.then_some(Progress {
                 page: None,
                 read: 0,
                 expected: 0,

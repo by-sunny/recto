@@ -7,7 +7,7 @@ use recto::markup::beads::{Bead, EditControl};
 use recto::markup::pen::Thickness;
 use recto::recto_edit::{
     Annotation, AnnotationContent, Color, EditSession, FieldValue, FontFamily, MarkupStyle,
-    NewAnnotation, TextBox,
+    NewAnnotation, Picture, TextBox,
 };
 use recto::{Control, SideView};
 use recto_document::{Document, PagePoint, PageRect};
@@ -365,7 +365,10 @@ fn a_signature_is_drawn_kept_and_placed_again(cx: &mut TestAppContext) {
     stage.click(edit(EditControl::PlaceSignature));
     stage.settle();
     assert!(!stage.read(|recto| recto.is_signing()));
-    assert_eq!(stage.read(|recto| recto.annotations().len()), 1);
+    assert_eq!(
+        stage.read(|recto| recto.names_of_annotations()),
+        ["Signature"]
+    );
     assert!(stage.read(|recto| recto.picked_annotation().is_some()));
     stage.click_at(spot(200.0, 600.0));
     stage.settle();
@@ -411,6 +414,36 @@ fn a_typed_signature_becomes_a_picture(cx: &mut TestAppContext) {
     assert!(
         found.len() == 1 && found[0].contains("picture: Some"),
         "{found:?}"
+    );
+}
+
+#[gpui::test]
+fn the_list_tells_signatures_from_other_pictures(cx: &mut TestAppContext) {
+    let picture = Picture::from_rgba(2, 1, vec![0, 0, 0, 255, 0, 0, 0, 255]).expect("a picture");
+    let content = |top: f32| AnnotationContent::Picture {
+        area: PageRect {
+            left: 80.0,
+            top,
+            right: 160.0,
+            bottom: top + 40.0,
+        },
+        picture: Some(picture.clone()),
+    };
+    let document = Document::from_bytes(Sample::of_pages(1).bytes(), None).expect("it opens");
+    let mut session = EditSession::new(document);
+    session
+        .add_annotation(NewAnnotation::new(0, content(100.0)))
+        .expect("a stamp");
+    session
+        .add_annotation(NewAnnotation::new(0, content(200.0)).as_signature())
+        .expect("a signature");
+    let bytes = session.snapshot().to_bytes().expect("the file");
+    let mut stage = Stage::open(cx, 1280.0, 800.0);
+    stage.show(&[file_with("Stamps.pdf", &bytes)]);
+    stage.ready_to_edit();
+    assert_eq!(
+        stage.read(|recto| recto.names_of_annotations()),
+        ["Picture", "Signature"]
     );
 }
 

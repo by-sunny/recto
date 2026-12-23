@@ -8,6 +8,7 @@ use gpui::{
     ClipboardItem, Context, CursorStyle, MouseDownEvent, Pixels, Point, Task, Window, point, px,
 };
 use recto_document::{Link, PagePoint, PageRect, PageSize};
+use recto_render::Verdict;
 use recto_text::{LineBreaks, Selection, SelectionUnit};
 use std::ops::Range;
 
@@ -147,6 +148,7 @@ impl Recto {
         if reader.viewport.is_moving() && !is_dragging {
             return;
         }
+        let verdict = reader.renderer.verdict();
         if reader.prepared != visible {
             reader.prepared = visible.clone();
             reader.attempted.clear();
@@ -162,7 +164,11 @@ impl Recto {
             reader.attempted.insert(page);
             let (layers, document) = (reader.texts.clone(), reader.document.clone());
             let reading = cx.background_executor().spawn(async move {
-                let links = document.links(page);
+                let links = if verdict == Verdict::Harmless {
+                    document.links(page)
+                } else {
+                    Vec::new()
+                };
                 let _ = layers.get(page);
                 links
             });
@@ -176,7 +182,11 @@ impl Recto {
                         .and_then(super::Tab::reader_mut);
                     if let Some(reader) = reader {
                         reader.preparing.remove(&page);
-                        reader.remember(page, links);
+                        if verdict == Verdict::Pending {
+                            reader.attempted.remove(&page);
+                        } else {
+                            reader.remember(page, links);
+                        }
                         cx.notify();
                     }
                 });

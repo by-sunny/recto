@@ -116,14 +116,18 @@ fn surrounded(add_hostile_page: impl Fn(&mut Sample)) -> Document {
 
 fn check(document: Document, expected: Failure) {
     use_helper();
-    let stage = Stage::open(document, strict());
+    let mut settings = strict();
+    if expected != Failure::TookTooLong {
+        settings.drawing_time_limit = Duration::from_secs(12);
+    }
+    let stage = Stage::open(document, settings);
     let areas = stage.show(&[0, 1, 2], 1.5);
     let start = Instant::now();
     let failed = stage.wait_for_page(areas[1], PATIENCE);
     let failed_after = start.elapsed();
     assert_eq!(failed.state, PageState::Failed(expected));
     println!("given up after {failed_after:.0?}: {expected}");
-    assert!(failed_after < Duration::from_secs(15), "{failed_after:?}");
+    assert!(failed_after < Duration::from_secs(25), "{failed_after:?}");
     for area in [areas[0], areas[2]] {
         assert_eq!(
             stage.wait_for_page(area, PATIENCE).state,

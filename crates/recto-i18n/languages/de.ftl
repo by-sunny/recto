@@ -357,6 +357,7 @@ open-failed-damaged = Die Datei ist beschädigt. Eine neue Kopie kann helfen.
 open-failed-not-pdf = Die Datei ist kein PDF.
 open-failed-empty = Die Datei ist leer. Eine neue Kopie kann helfen.
 open-failed-encryption = Die Datei ist auf eine Art verschlüsselt, die Recto nicht unterstützt.
+open-failed-too-demanding = Die Datei braucht beim Öffnen zu viel Arbeitsspeicher oder Zeit.
 open-failed-missing = Die Datei existiert nicht mehr oder wurde verschoben.
 open-failed-permission = Die Berechtigung zum Lesen der Datei fehlt.
 open-failed-other = Die Datei lässt sich nicht lesen: { $reason }

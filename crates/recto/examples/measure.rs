@@ -156,7 +156,7 @@ fn milliseconds(from: Instant) -> f64 {
 }
 
 fn main() {
-    recto_render::initialize();
+    recto_render::initialize_for(recto::DUTIES);
     recto_ocr::initialize();
     let started = Instant::now();
     let paths: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();

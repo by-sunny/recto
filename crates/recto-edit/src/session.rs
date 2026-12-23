@@ -43,6 +43,7 @@ struct Step {
 pub struct Edit {
     pub kind: EditKind,
     pub pages: Vec<usize>,
+    pub fields: Vec<FieldId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -52,6 +53,16 @@ pub enum EditKind {
     MoveAnnotation,
     RemoveAnnotation,
     FillForm,
+}
+
+impl Edit {
+    fn of(kind: EditKind, pages: Vec<usize>) -> Self {
+        Self {
+            kind,
+            pages,
+            fields: Vec::new(),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -75,12 +86,8 @@ pub struct Saved {
 
 impl EditSession {
     pub fn new(document: Document) -> Self {
-        Self::unlocked_with(document, None)
-    }
-
-    pub fn unlocked_with(document: Document, password: Option<&str>) -> Self {
         Self {
-            base: Arc::new(Base::new(document, password.map(str::to_owned))),
+            base: Arc::new(Base::new(document)),
             steps: Vec::new(),
             position: 0,
             saved_revision: 0,
@@ -142,14 +149,14 @@ impl EditSession {
         }
     }
 
-    fn commit(&mut self, state: State, kind: EditKind, mut pages: Vec<usize>) {
-        pages.sort_unstable();
-        pages.dedup();
+    fn commit(&mut self, state: State, mut edit: Edit) {
+        edit.pages.sort_unstable();
+        edit.pages.dedup();
         self.steps.truncate(self.position);
         self.steps.push(Step {
             state,
             revision: self.next_revision,
-            edit: Edit { kind, pages },
+            edit,
         });
         self.next_revision += 1;
         self.position = self.steps.len();
@@ -257,6 +264,7 @@ impl EditSession {
             author: self.author.clone(),
             modified: Some(now),
             reply_to: None,
+            is_signature: new.is_signature,
         };
         let moment = now
             .duration_since(UNIX_EPOCH)
@@ -269,7 +277,7 @@ impl EditSession {
         self.next_serial += 1;
         let mut state = self.state();
         Arc::make_mut(&mut state.annotations).insert(id, AnnotationChange::Added(Arc::new(added)));
-        self.commit(state, EditKind::AddAnnotation, vec![page]);
+        self.commit(state, Edit::of(EditKind::AddAnnotation, vec![page]));
         Ok(id)
     }
 
@@ -320,7 +328,7 @@ impl EditSession {
             _ => AnnotationChange::Changed(Arc::new(next)),
         };
         changes.insert(changed.id, change);
-        self.commit(state, kind, vec![page]);
+        self.commit(state, Edit::of(kind, vec![page]));
         Ok(())
     }
 
@@ -359,7 +367,7 @@ impl EditSession {
             }
         }
         if !pages.is_empty() {
-            self.commit(state, EditKind::RemoveAnnotation, pages);
+            self.commit(state, Edit::of(EditKind::RemoveAnnotation, pages));
         }
         Ok(())
     }
@@ -455,6 +463,7 @@ fn check_change(current: &Annotation, changed: &Annotation) -> Result<(), EditEr
     require(
         changed.author == current.author
             && changed.reply_to == current.reply_to
+            && changed.is_signature == current.is_signature
             && changed.abilities == current.abilities,
     )?;
     check_opacity(changed.opacity)?;
@@ -534,6 +543,10 @@ impl EditSession {
         FormWriter::new(&self.base.document, form).fit(self.base.field(id)?, widget, text)
     }
 
+    pub fn rehearse_filling(&self) {
+        FormWriter::new(&self.base.document, self.base.form()).load_every_font();
+    }
+
     pub fn set_field(&mut self, id: FieldId, value: FieldValue) -> Result<(), EditError> {
         self.set_fields(vec![(id, value)])
     }
@@ -546,9 +559,9 @@ impl EditSession {
 
     pub fn set_fields(&mut self, values: Vec<(FieldId, FieldValue)>) -> Result<(), EditError> {
         let mut state = self.state();
-        let pages = self.fill(&mut state, values)?;
-        if !pages.is_empty() {
-            self.commit(state, EditKind::FillForm, pages);
+        let filled = self.fill(&mut state, values)?;
+        if !filled.fields.is_empty() {
+            self.commit(state, filled);
         }
         Ok(())
     }
@@ -557,8 +570,8 @@ impl EditSession {
         &self,
         state: &mut State,
         values: Vec<(FieldId, FieldValue)>,
-    ) -> Result<Vec<usize>, EditError> {
-        let mut pages = Vec::new();
+    ) -> Result<Edit, EditError> {
+        let mut filled = Edit::of(EditKind::FillForm, Vec::new());
         for (id, value) in values {
             let stored = self.base.field(id).ok_or(EditError::UnknownField)?;
             let current = current_field(&stored.field, state);
@@ -566,7 +579,13 @@ impl EditSession {
             if value == current.value {
                 continue;
             }
-            pages.extend(stored.field.widgets.iter().map(|widget| widget.page));
+            let widgets = &stored.field.widgets;
+            filled
+                .pages
+                .extend(widgets.iter().map(|widget| widget.page));
+            if !filled.fields.contains(&id) {
+                filled.fields.push(id);
+            }
             let fields = Arc::make_mut(&mut state.fields);
             if value == stored.field.value {
                 fields.remove(&id);
@@ -574,7 +593,7 @@ impl EditSession {
                 fields.insert(id, Arc::new(value));
             }
         }
-        Ok(pages)
+        Ok(filled)
     }
 
     pub fn press_button(&mut self, id: FieldId, widget: usize) -> Result<(), EditError> {

@@ -1,13 +1,15 @@
-use crate::crew::{Audience, Crew, Source};
+use crate::crew::{Audience, Crew, Source, Work};
 use crate::helper::{ARGUMENT, OUT_OF_MEMORY, program};
 use crate::job::{Edition, Job};
 use crate::pixels::Pixels;
 use crate::raster::PixelRect;
 use crate::unwanted::Unwanted;
 use crate::wire::{
-    Reply, encode_close, encode_drop, encode_job, read_reply, write_assignment, write_open,
+    Reply, encode_close, encode_drop, encode_job, encode_task, read_reply, write_assignment,
+    write_open,
 };
 use recto_document::Document;
+use recto_document::hayro_syntax::PdfData;
 use std::collections::HashMap;
 use std::io::{self, BufReader, BufWriter, Write};
 use std::path::Path;
@@ -67,6 +69,7 @@ pub(crate) struct Equipment {
     pub password: Option<String>,
     pub painters: usize,
     pub memory_limit: u64,
+    pub is_quiet: bool,
     pub listener: Listener,
 }
 
@@ -76,11 +79,15 @@ pub(crate) enum Station {
 }
 
 impl Station {
+    pub fn separate(id: StationId, equipment: &Equipment) -> Option<Self> {
+        SeparateStation::open(program()?, id, equipment)
+            .ok()
+            .map(Self::Separate)
+    }
+
     pub fn open(id: StationId, equipment: &Equipment) -> Self {
-        if let Some(program) = program()
-            && let Ok(station) = SeparateStation::open(program, id, equipment)
-        {
-            return Self::Separate(station);
+        if let Some(station) = Self::separate(id, equipment) {
+            return station;
         }
         let listener = equipment.listener.clone();
         listener(id, StationEvent::Said(Reply::Ready { memory: 0 }));
@@ -93,9 +100,23 @@ impl Station {
         })
     }
 
+    pub fn open_unknown(&self, edition: Edition, data: PdfData) {
+        if let Self::Separate(station) = self {
+            station.send(Errand::Open {
+                edition,
+                data,
+                is_unknown: true,
+            });
+        }
+    }
+
     pub fn open_document(&mut self, edition: Edition, document: &Document) {
         match self {
-            Self::Separate(station) => station.send(Errand::Open(edition, document.clone())),
+            Self::Separate(station) => station.send(Errand::Open {
+                edition,
+                data: document.pdf().data().clone(),
+                is_unknown: false,
+            }),
             Self::Local(station) => station.open_document(edition, document.clone()),
         }
     }
@@ -109,10 +130,13 @@ impl Station {
         }
     }
 
-    pub fn submit(&self, job: Job) {
+    pub fn submit(&self, document: Edition, work: Work) {
         match self {
-            Self::Separate(station) => station.send(Errand::Say(encode_job(&job))),
-            Self::Local(station) => station.submit(job),
+            Self::Separate(station) => station.send(Errand::Say(match &work {
+                Work::Paint(job) => encode_job(job),
+                Work::Perform { job, task } => encode_task(*job, document, *task),
+            })),
+            Self::Local(station) => station.hand_over(document, work),
         }
     }
 
@@ -135,7 +159,7 @@ pub(crate) struct LocalStation {
 impl LocalStation {
     fn open_document(&mut self, edition: Edition, document: Document) {
         let crew = Crew::new(
-            Source::new(Box::new(|| Some(document))),
+            Source::new(Box::new(|| Ok(document))),
             self.painters,
             LocalAudience {
                 id: self.id,
@@ -146,17 +170,24 @@ impl LocalStation {
         self.crews.insert(edition, crew);
     }
 
-    fn submit(&self, job: Job) {
-        match self.crews.get(&job.document) {
-            Some(crew) => crew.submit(job),
-            None => (self.listener)(self.id, StationEvent::Said(Reply::Failed { job: job.id })),
+    fn hand_over(&self, document: Edition, work: Work) {
+        match self.crews.get(&document) {
+            Some(crew) => crew.submit(work),
+            None => {
+                let failed = Reply::Failed { job: work.job() };
+                (self.listener)(self.id, StationEvent::Said(failed));
+            }
         }
     }
 }
 
 enum Errand {
     Say(Vec<u8>),
-    Open(Edition, Document),
+    Open {
+        edition: Edition,
+        data: PdfData,
+        is_unknown: bool,
+    },
     Close(Edition),
 }
 
@@ -173,7 +204,7 @@ impl SeparateStation {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        hide_console(&mut command);
+        keep_out_of_sight(&mut command, equipment.is_quiet);
         let mut child = command.spawn()?;
         let pipes = child.stdin.take().zip(child.stdout.take());
         let child = Arc::new(Mutex::new(child));
@@ -225,25 +256,36 @@ fn feed(
     errands: impl Iterator<Item = Errand>,
 ) -> io::Result<()> {
     let mut input = BufWriter::new(input);
-    let mut opened: Vec<(Edition, Document)> = Vec::new();
+    let mut opened: Vec<(Edition, PdfData)> = Vec::new();
     write_assignment(
         &mut input,
         equipment.painters,
         equipment.memory_limit,
+        equipment.is_quiet,
         equipment.password.as_deref(),
     )?;
     input.flush()?;
     for errand in errands {
         match errand {
             Errand::Say(order) => input.write_all(&order)?,
-            Errand::Open(edition, document) => {
-                let bytes = document.pdf().data().as_ref();
-                let shared_with = opened.last().map(|(former, known)| {
-                    (*former, common_start(known.pdf().data().as_ref(), bytes))
-                });
+            Errand::Open {
+                edition,
+                data,
+                is_unknown,
+            } => {
+                let bytes = data.as_ref();
+                let shared_with = opened
+                    .last()
+                    .map(|(former, known)| (*former, common_start(known.as_ref(), bytes)));
                 let start = shared_with.map_or(0, |(_, length)| length);
-                write_open(&mut input, edition, shared_with, &bytes[start..])?;
-                opened.push((edition, document));
+                write_open(
+                    &mut input,
+                    edition,
+                    is_unknown,
+                    shared_with,
+                    &bytes[start..],
+                )?;
+                opened.push((edition, data));
             }
             Errand::Close(edition) => {
                 input.write_all(&encode_close(edition))?;
@@ -281,14 +323,16 @@ fn common_start(a: &[u8], b: &[u8]) -> usize {
 }
 
 #[cfg(windows)]
-fn hide_console(command: &mut Command) {
+fn keep_out_of_sight(command: &mut Command, is_quiet: bool) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    command.creation_flags(CREATE_NO_WINDOW);
+    const IDLE_PRIORITY_CLASS: u32 = 0x0000_0040;
+    let priority = if is_quiet { IDLE_PRIORITY_CLASS } else { 0 };
+    command.creation_flags(CREATE_NO_WINDOW | priority);
 }
 
 #[cfg(not(windows))]
-fn hide_console(_: &mut Command) {}
+fn keep_out_of_sight(_: &mut Command, _: bool) {}
 
 struct LocalAudience {
     id: StationId,
@@ -319,18 +363,22 @@ impl Audience for LocalAudience {
         });
     }
 
-    fn finished(&self, job: &Job, effort: Duration) {
-        self.unwanted.forget(job.id);
+    fn answered(&self, job: u64, answer: Vec<u8>) {
+        self.say(Reply::Answered { job, answer });
+    }
+
+    fn finished(&self, job: u64, effort: Duration) {
+        self.unwanted.forget(job);
         self.say(Reply::Finished {
-            job: job.id,
+            job,
             effort,
             memory: 0,
         });
     }
 
-    fn failed(&self, job: &Job) {
-        self.unwanted.forget(job.id);
-        self.say(Reply::Failed { job: job.id });
+    fn failed(&self, job: u64) {
+        self.unwanted.forget(job);
+        self.say(Reply::Failed { job });
     }
 }
 

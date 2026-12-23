@@ -9,8 +9,9 @@ use crate::session::{
 use futures_channel::mpsc::UnboundedReceiver;
 use futures_util::StreamExt;
 use gpui::{Context, Entity, Focusable, PathPromptOptions, Window};
-use recto_render::Update;
+use recto_render::{Update, Verdict};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::Receiver;
 
 const REMEMBERED_CLOSED_TABS: usize = 20;
 
@@ -39,6 +40,32 @@ impl Recto {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let id = self.tab_for(path, window, cx);
+        self.receive(id, 0, result, window, cx);
+    }
+
+    pub fn open_awaited(
+        &mut self,
+        path: &Path,
+        arriving: Receiver<Result<Opened, Refusal>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = self.tab_for(path, window, cx);
+        let waiting = cx
+            .background_executor()
+            .spawn(async move { arriving.recv() });
+        cx.spawn_in(window, async move |app, cx| {
+            if let Ok(result) = waiting.await {
+                let _ = app.update_in(cx, |app, window, cx| {
+                    app.receive(id, 0, result, window, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn tab_for(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) -> TabId {
         let known = self
             .tabs
             .iter_mut()
@@ -47,14 +74,13 @@ impl Recto {
                 tab.is_asleep = false;
                 tab.id
             });
-        let id = match known {
+        match known {
             Some(id) => {
                 self.activate(id, window, cx);
                 id
             }
             None => self.add_tab(path, window, cx),
-        };
-        self.receive(id, 0, result, window, cx);
+        }
     }
 
     pub(super) fn add_tab(
@@ -95,6 +121,9 @@ impl Recto {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let foresight = (self.current == Some(id))
+            .then(|| self.foresight(&path, window, cx))
+            .flatten();
         let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) else {
             return;
         };
@@ -103,7 +132,7 @@ impl Recto {
         let opening = cx.background_executor().spawn(async move {
             match rescued {
                 Some(rescued) => open_rescued(&rescued, password.as_deref()),
-                None => open_file(&path, password.as_deref()),
+                None => open_file(&path, password.as_deref(), foresight),
             }
         });
         cx.spawn_in(window, async move |app, cx| {
@@ -145,10 +174,13 @@ impl Recto {
                     Reader::start(opened, &path, frame, reading, &self.preferences);
                 self.listen(id, updates, cx);
                 self.apply_page_colors(&reader);
-                self.read_contents(id, &reader, cx);
+                if !is_current {
+                    reader.step_back();
+                }
                 if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
                     tab.stage = Stage::Open(Box::new(reader));
                 }
+                self.read_contents(id, cx);
                 self.welcome_reader(id, window, cx);
                 if is_current {
                     self.password_field
@@ -195,8 +227,27 @@ impl Recto {
         .detach();
     }
 
-    fn read_contents(&self, id: TabId, reader: &Reader, cx: &mut Context<Self>) {
-        let document = reader.document.clone();
+    pub(super) fn read_contents(&mut self, id: TabId, cx: &mut Context<Self>) {
+        let reader = self
+            .tabs
+            .iter_mut()
+            .find(|tab| tab.id == id)
+            .and_then(Tab::reader_mut);
+        let Some(reader) = reader else {
+            return;
+        };
+        match reader.renderer.verdict() {
+            Verdict::Harmless => {}
+            Verdict::Pending => return,
+            Verdict::Hostile => {
+                reader.contents.clear();
+                if self.current == Some(id) {
+                    self.refresh_contents();
+                }
+                return;
+            }
+        }
+        let (document, edition) = (reader.document.clone(), reader.edition);
         let reading = cx
             .background_executor()
             .spawn(async move { document.outline() });
@@ -208,6 +259,7 @@ impl Recto {
                     .iter_mut()
                     .find(|tab| tab.id == id)
                     .and_then(Tab::reader_mut)
+                    .filter(|reader| reader.edition == edition)
                 {
                     reader.contents = contents;
                 }

@@ -443,6 +443,46 @@ fn unsupported_and_locked_annotations_stay_untouched() {
 }
 
 #[test]
+fn signatures_are_recognised_and_other_stamps_are_not() {
+    let mut session = open(&annotated());
+    let known = session.annotations(0).len();
+    let contents: Vec<AnnotationContent> = one_of_each_kind()
+        .into_iter()
+        .filter(|content| {
+            matches!(
+                content,
+                AnnotationContent::Ink { .. } | AnnotationContent::Picture { .. }
+            )
+        })
+        .collect();
+    assert_eq!(contents.len(), 2);
+    for content in contents {
+        let plain = NewAnnotation::new(0, content);
+        session
+            .add_annotation(plain.clone().as_signature())
+            .unwrap();
+        session.add_annotation(plain).unwrap();
+    }
+    let marks = |session: &EditSession| -> Vec<bool> {
+        let annotations = session.annotations(0);
+        annotations[known..]
+            .iter()
+            .map(|annotation| annotation.is_signature)
+            .collect()
+    };
+    assert_eq!(marks(&session), [true, false, true, false]);
+    let mut reopened = open(&saved(&session));
+    assert_eq!(marks(&reopened), [true, false, true, false]);
+
+    let signature = reopened.annotations(0)[known].clone();
+    reopened.move_annotation(signature.id, 4.0, 5.0).unwrap();
+    let mut forged = reopened.annotations(0)[known + 1].clone();
+    forged.is_signature = true;
+    assert!(reopened.change_annotation(&forged).is_err());
+    assert_eq!(marks(&open(&saved(&reopened))), [true, false, true, false]);
+}
+
+#[test]
 fn undo_and_redo_walk_through_every_state() {
     let mut session = open(&four_rotations());
     assert!(session.undo().is_none() && !session.has_unsaved_changes());

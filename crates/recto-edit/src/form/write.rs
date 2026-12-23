@@ -120,6 +120,15 @@ impl<'a> FormWriter<'a> {
         Ok(())
     }
 
+    pub fn load_every_font(&mut self) {
+        let xref = self.document.pdf().xref();
+        for widget in self.form.fields.iter().flat_map(|field| &field.widgets) {
+            if let Some(source) = xref.get::<Dict<'_>>(widget.object) {
+                self.fonts.load(widget.appearance.font.as_deref(), &source);
+            }
+        }
+    }
+
     pub fn fit(&mut self, stored: &StoredField, widget: usize, text: &str) -> Option<TextFit> {
         let shape = match &stored.field.kind {
             FieldKind::Text(options) => shape_of(options),
