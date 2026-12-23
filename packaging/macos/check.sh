@@ -23,6 +23,7 @@ fail() {
 }
 
 before=$(swift "$here/handlers.swift" | sed -n 's/^default //p')
+mkdir "$work/image"
 hdiutil attach -quiet -nobrowse -readonly -mountpoint "$work/image" "$1"
 mounted=yes
 [ "$(readlink "$work/image/Applications")" = /Applications ] || fail "the link to the applications folder is missing"
