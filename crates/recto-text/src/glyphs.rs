@@ -71,9 +71,9 @@ pub(crate) struct Run {
     pub(crate) invisible: bool,
     pub(crate) recognized: bool,
     pub(crate) tilt: Tilt,
-    font: u32,
-    vertical: bool,
-    synthetic_size: bool,
+    pub(crate) font: u32,
+    pub(crate) vertical: bool,
+    pub(crate) synthetic_size: bool,
 }
 
 impl Run {

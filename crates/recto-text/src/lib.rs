@@ -12,6 +12,7 @@ mod glyphs;
 mod guard;
 mod layer;
 mod layout;
+mod letters;
 mod packing;
 mod pattern;
 mod recognized;
@@ -22,7 +23,7 @@ mod selection;
 mod unread;
 
 pub use area::TextQuad;
-pub use cache::{SearchWatch, TextLayers};
+pub use cache::{PageReader, SearchWatch, TextLayers};
 pub use layer::{LineBreaks, TextLayer};
 pub use packing::{pack_lines, unpack_lines};
 pub use pattern::{SearchOptions, SearchPattern};
