@@ -665,6 +665,32 @@ fn every_page_of_the_panel_opens_everywhere(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_shortcuts_fit_into_every_window(cx: &mut TestAppContext) {
+    let mut stage = Stage::open(cx, 1280.0, 800.0);
+    stage.show(&[Sample::of_pages(3).file("One.pdf")]);
+    let in_every_language = Language::ALL.into_iter().map(|language| (language, 700.0));
+    let in_german = [480.0, 660.0, 740.0, 1280.0].map(|width| (Language::De, width));
+    for (language, width) in in_every_language.chain(in_german) {
+        stage.change(|recto, _, cx| {
+            let preferences = Preferences {
+                language: Some(language),
+                ..Preferences::default()
+            };
+            recto.set_preferences(preferences, cx);
+        });
+        stage.cx.simulate_resize(size(px(width), px(700.0)));
+        open_page(&mut stage, Page::Shortcuts);
+        let panel = stage.read(|recto| recto.panel_goal());
+        assert!(
+            panel.x >= 0.0 && panel.right() <= width,
+            "{language:?} at {width}: {panel:?}"
+        );
+        stage.keys("escape");
+        stage.settle();
+    }
+}
+
+#[gpui::test]
 fn no_line_is_lost_on_a_screen_with_a_broken_scale(cx: &mut TestAppContext) {
     let mut stage = Stage::open(cx, 1280.0, 900.0);
     stage.show(&[Sample::of_pages(3).file("One.pdf")]);
