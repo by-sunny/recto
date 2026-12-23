@@ -17,44 +17,42 @@ env:
   PYTHONDONTWRITEBYTECODE: 1
 
 jobs:
+  before:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 51274291808 --name recto-linux-x86_64 --dir dist
+      - run: .github/probe/both.sh third
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: probe-before
+          path: probe/
+          retention-days: 1
+
   linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 18
-    env:
-      DEBIAN_12: debian:12@sha256:b67460dbc208490b4a9bc304fbf64bdbba683ac535343686e2fe5639eeffd9e6
-      UBUNTU_22: ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - id: source
-        run: echo "run=$(cat .github/probe/run)" >> "$GITHUB_OUTPUT"
-      - if: steps.source.outputs.run == 'build'
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           prefix-key: package-linux-glibc-2.34
           save-if: false
-      - if: steps.source.outputs.run == 'build'
-        run: packaging/linux/build.sh build && packaging/linux/deb.sh build/recto dist
-      - if: steps.source.outputs.run == 'build'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - run: packaging/linux/build.sh build && packaging/linux/deb.sh build/recto dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: recto-linux-x86_64
           path: dist/
           compression-level: 0
           retention-days: 1
-      - if: steps.source.outputs.run != 'build'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run download ${{ steps.source.outputs.run }} --name recto-linux-x86_64 --dir dist
-      - run: |
-          run() {
-            docker run --rm --cap-add SYS_PTRACE --volume "$PWD:$PWD" --workdir "$PWD" "$1" \
-              .github/probe/inside.sh "probe/$2" "$(cat .github/probe/script)" > "$2.txt" 2>&1
-          }
-          run "$DEBIAN_12" debian & run "$UBUNTU_22" ubuntu & wait
-          cat debian.txt; echo ======; cat ubuntu.txt
+      - run: .github/probe/both.sh fourth bare
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: probe
+          name: probe-after
           path: probe/
           retention-days: 1
