@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 fn main() {
+    recto::complaints::start();
     recto_render::initialize_for(recto::DUTIES);
     recto_ocr::initialize();
     recto::fonts_ahead::start();
