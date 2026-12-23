@@ -63,6 +63,7 @@ struct Plan {
     buttons_at: f32,
     margin: f32,
     is_wide: bool,
+    begins_with_preview: bool,
 }
 
 fn page_texts(texts: Texts) -> [(&'static str, &'static str, PrintControl); 3] {
@@ -202,6 +203,7 @@ impl Card {
             .min(room.height - EDGE * 2.0 - around)
             .max(ROW * 2.0);
         let height = view + around;
+        let begins_with_preview = view >= GROUND_LEAST + ROW * 3.0;
         let hints_top = if is_beside {
             height - margin - footer + (footer - hint_height) / 2.0
         } else {
@@ -213,7 +215,12 @@ impl Card {
                 Rect::new(PADDING, top, GROUND_WIDTH, view)
             } else {
                 let width = form_width - INSET * 2.0;
-                Rect::new(INSET, 0.0, width, GROUND_LEAST)
+                let top = if begins_with_preview {
+                    0.0
+                } else {
+                    rows + COLUMN_GAP
+                };
+                Rect::new(INSET, top, width, GROUND_LEAST)
             },
             form: if is_wide {
                 Rect::new(beside, top - 4.0, form_width, view + 4.0)
@@ -226,6 +233,7 @@ impl Card {
             buttons_at: height - margin - BUTTON,
             margin,
             is_wide,
+            begins_with_preview,
         }
     }
 }
@@ -265,6 +273,7 @@ impl Recto {
         let pane = card.pane.clone();
         let plan = card.plan(scene, texts, now, window);
         card.sheet_height = plan.sheet_height();
+        card.begins_with_preview = plan.begins_with_preview;
         let palette = scene.palette;
         let scale = if self.still { 1.0 } else { 0.96 + 0.04 * share };
         let height = plan.bounds.height;
@@ -487,7 +496,7 @@ impl Recto {
             };
             parts.push(self.print_preview(ground, easel.live, easel.palette, window, cx));
         }
-        let above = if plan.is_wide {
+        let above = if plan.is_wide || !plan.begins_with_preview {
             0.0
         } else {
             plan.ground.height + COLUMN_GAP
@@ -725,7 +734,11 @@ impl Recto {
             .take_while(|known| *known != row)
             .map(length_of)
             .sum();
-        let above = (card.scroller.length() - f64::from(rows)).max(0.0);
+        let above = if card.begins_with_preview {
+            (card.scroller.length() - f64::from(rows)).max(0.0)
+        } else {
+            0.0
+        };
         let from = above + f64::from(before);
         let to = from + f64::from(length_of(row));
         if !card.scroller.shows(from, to) {

@@ -903,6 +903,10 @@ fn a_small_window_scrolls_to_what_is_focused(cx: &mut TestAppContext) {
     stage.keys("secondary-p");
     stage.wait_for("the own dialog", Recto::is_choosing_print);
     stage.settle();
+    let printer = stage
+        .bounds(at(PrintControl::Printers))
+        .expect("the printer");
+    assert!(printer.top() >= px(0.0) && printer.bottom() < px(180.0));
     for _ in 0..7 {
         stage.keys("tab");
     }
