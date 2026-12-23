@@ -14,11 +14,14 @@ use futures_channel::mpsc::{UnboundedReceiver, unbounded};
 use futures_util::StreamExt;
 use gpui::{
     App, AppContext, AsyncApp, Bounds, Entity, Global, Pixels, QuitMode, SharedString, Size,
-    TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowHandle, WindowOptions, point,
-    px, size,
+    SystemNotification, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowHandle,
+    WindowOptions, point, px, size,
 };
 use recto_ocr::Setup;
+use std::cell::Cell;
+use std::fmt::Display;
 use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, LazyLock};
 use std::thread;
@@ -38,6 +41,7 @@ const CAN_COME_FORWARD: bool = cfg!(any(windows, target_os = "macos"));
 const DRAWS_ITS_TITLEBAR: bool = cfg!(any(windows, target_os = "macos"));
 
 const PATIENCE: Duration = Duration::from_millis(400);
+const TIME_TO_DELIVER_A_NOTICE: Duration = Duration::from_secs(1);
 
 type FirstFile = Result<Opened, Refusal>;
 
@@ -180,6 +184,8 @@ pub fn launch_in(
         let visit = visit_from(paths);
         let _ = sender.unbounded_send((visit, None));
     });
+    let has_failed = Rc::new(Cell::new(false));
+    let failure = has_failed.clone();
     application.run(move |cx: &mut App| {
         if let Err(error) = prepare(cx) {
             eprintln!("recto: {error}");
@@ -229,7 +235,8 @@ pub fn launch_in(
         });
         cx.spawn(async move |cx| {
             if let Err(error) = opened.await {
-                eprintln!("recto: {error}");
+                failure.set(true);
+                tell_that_no_window_opens(error, cx).await;
                 cx.update(|cx| cx.quit());
             }
         })
@@ -237,6 +244,33 @@ pub fn launch_in(
         cx.spawn(async move |cx| receive_visits(visits, cx).await)
             .detach();
     });
+    if has_failed.get() {
+        std::process::exit(1);
+    }
+}
+
+async fn tell_that_no_window_opens(error: impl Display, cx: &mut AsyncApp) {
+    eprintln!("recto: no window can be opened: {error:#}");
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    eprintln!(
+        "recto: drawing needs Vulkan or OpenGL, \
+         on Debian and Ubuntu from the packages mesa-vulkan-drivers and libegl1"
+    );
+    cx.update(|cx| {
+        let texts = texts_of(Keeper::preferences(cx));
+        cx.set_app_identity(APP_ID, NAME);
+        cx.show_system_notification(SystemNotification {
+            tag: "no-window".into(),
+            title: texts.start_failed_title().into(),
+            body: texts.start_failed_drivers().into(),
+            actions: Vec::new(),
+        });
+    });
+    cx.background_executor()
+        .timer(TIME_TO_DELIVER_A_NOTICE)
+        .await;
 }
 
 struct Reading {

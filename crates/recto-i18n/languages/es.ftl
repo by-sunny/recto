@@ -369,6 +369,9 @@ draw-failed-slow = La página ha tardado demasiado en mostrarse.
 draw-failed-memory = La página necesita demasiada memoria.
 draw-running = Dibujando la página…
 
+start-failed-title = Recto no puede abrir ninguna ventana
+start-failed-drivers = Es posible que falten los controladores gráficos de este equipo o que estén dañados.
+
 save-failed-title = “{ $name }” no se ha guardado
 save-failed-read-only = El archivo es de solo lectura. Guardarlo con otro nombre.
 save-failed-folder = En esta carpeta no se pueden crear archivos. Elegir otra.

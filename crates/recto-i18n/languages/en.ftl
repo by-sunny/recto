@@ -373,6 +373,9 @@ draw-failed-slow = Drawing the page took too long.
 draw-failed-memory = The page needs too much memory.
 draw-running = Drawing page…
 
+start-failed-title = Recto cannot open a window
+start-failed-drivers = The graphics drivers of this computer may be missing or damaged.
+
 save-failed-title = “{ $name }” was not saved
 save-failed-read-only = The file is read only. Save it under a different name.
 save-failed-folder = No files can be created in this folder. Choose another one.
