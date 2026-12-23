@@ -680,6 +680,7 @@ fn random_use_never_breaks_anything(cx: &mut TestAppContext) {
         "o",
     ];
     let mut stage = Stage::open(cx, 1280.0, 800.0);
+    stage.stay_in_place();
     let files = [
         Sample::of_pages(1)
             .linking_to("https://example.com/")

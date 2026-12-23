@@ -48,6 +48,12 @@ impl Stage<'_> {
         self.settle();
     }
 
+    pub fn stay_in_place(&mut self) {
+        if cfg!(target_os = "macos") {
+            self.put_into(FRAME_OF_THE_DESKTOP);
+        }
+    }
+
     pub fn click_and_see_what_is_left(&mut self, position: Point<Pixels>) -> LeftToTheSystem {
         let (button, modifiers) = (MouseButton::Left, Modifiers::default());
         self.cx.simulate_mouse_move(position, None, modifiers);
