@@ -55,6 +55,8 @@ pub enum Act {
     Reopen,
     Name,
     Restore,
+    Recognize,
+    ForgetRecognized,
     ShowInFolder,
     Visit(&'static str),
 }

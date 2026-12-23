@@ -167,6 +167,10 @@ fn settings_work_with_mouse_and_keyboard(cx: &mut TestAppContext) {
     let author = stage.read(|recto| recto.preferences().author.clone());
     assert_eq!(author.as_ref(), "Ada L");
     stage.keys("tab");
+    stage.keys("space");
+    assert!(!stage.read(|recto| recto.preferences().recognizes));
+    stage.keys("tab");
+    stage.keys("tab");
     stage.keys("enter");
     stage.settle();
     assert_eq!(
