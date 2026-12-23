@@ -5,6 +5,7 @@ use recto::chrome::{Mode, Tool};
 use recto::markup::beads::EditControl;
 use recto::{Control, Page, Recto};
 use std::time::Duration;
+use support::frames::FRAME_OF_THE_DESKTOP;
 use support::{
     Quick, Sample, Stage, encrypted, file_with, form, quick_click, quick_keys, quick_text,
 };
@@ -169,6 +170,7 @@ fn a_click_right_after_a_letter_knows_the_new_text(cx: &mut TestAppContext) {
     ]));
     leave(&mut stage);
     assert_eq!(value(&mut stage, "name"), "Hansel");
+    stage.put_into(FRAME_OF_THE_DESKTOP);
     stage.keys("secondary-f");
     stage.settle();
     stage.within_one_frame(quick_text("Hansel and"));
