@@ -5,7 +5,7 @@ mod office;
 mod packed;
 mod support;
 
-use gpui::TestAppContext;
+use gpui::{TestAppContext, point, px};
 use office::{Answer, PretendedOffice};
 use packed::Packed;
 use recto::DUTIES;
@@ -173,6 +173,7 @@ fn printing_waits_for_the_examination_and_refuses_hostile_documents(cx: &mut Tes
 
     stage.show(&[file_with("Form.pdf", &with_hidden_form(BOMB_MEGABYTES))]);
     stage.wait_for("the verdict", |recto| recto.refuses_to_edit());
+    stage.click_at(point(px(640.0), px(400.0)));
     stage.keys("secondary-p");
     let texts = Texts::new(Language::En);
     let refusal = texts.print_failed(texts.open_failed_damaged());
