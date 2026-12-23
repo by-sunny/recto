@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/by-sunny/recto/actions/workflows/check.yml"><img src="https://github.com/by-sunny/recto/actions/workflows/check.yml/badge.svg?branch=main" alt="Tests"></a>
-  <img src="https://img.shields.io/badge/licence-MIT%20or%20Apache%202.0-3b6ea5" alt="Licence: MIT or Apache 2.0">
+  <img src="https://img.shields.io/badge/licence-GPL%203.0-3b6ea5" alt="Licence: GPL 3.0">
   <img src="https://img.shields.io/badge/pure-Rust-8a4b2a" alt="Pure Rust">
 </p>
 
@@ -146,6 +146,22 @@ Recto consists of small crates that can be read and tested on their own.
 
 Pages are drawn by [hayro](https://github.com/LaurenzV/hayro), and the window is made with [GPUI](https://github.com/zed-industries/gpui). Text in pictures is read by the PP-OCR models of PaddlePaddle, which run on [rten](https://github.com/robertknight/rten). Recto would not exist without these projects.
 
+## Contributing
+
+Help is welcome, whether it is an idea, a bug report, a translation or code. The interface texts are in `crates/recto-i18n/languages`, and native speakers can improve them without knowing Rust. Please open an issue before you start on a larger change, so that nobody works on the same thing twice.
+
+A change is ready when these commands pass:
+
+```sh
+cargo fmt --check
+cargo clippy --workspace --all-targets
+cargo test --workspace
+```
+
+Everything you contribute is published under the licence of Recto.
+
 ## Licence
 
-Recto is available under the [MIT licence](LICENSE-MIT) or the [Apache licence 2.0](LICENSE-APACHE), whichever you prefer. The licences of all included components are listed in the program under About.
+Recto is free software under the [GNU General Public License](LICENSE), version 3 or any later version. You may use, study, change and share it. Whoever passes on a changed version has to make its source code available under the same licence, so Recto and everything built from it stays open.
+
+The licences of all included components are listed in the program under About.
