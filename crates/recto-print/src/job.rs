@@ -1,6 +1,8 @@
-use crate::control::Cancelled;
+use crate::compose::Composition;
+use crate::control::{Cancelled, Control};
 #[cfg(unix)]
 use crate::cups::QueuedJob;
+use crate::layout::Size;
 use crate::pages::Pages;
 use recto_document::Document;
 use std::io;
@@ -12,6 +14,7 @@ pub struct Job {
     pub document: Document,
     pub title: String,
     pub current_page: usize,
+    pub quarter_turns: u8,
     pub annotations: bool,
     pub opened_with_password: bool,
     pub author_allows_printing: bool,
@@ -78,6 +81,7 @@ impl Job {
             document,
             title: title.into(),
             current_page: 0,
+            quarter_turns: 0,
             annotations: true,
             opened_with_password: false,
             author_allows_printing: true,
@@ -92,8 +96,27 @@ impl Job {
         restricted.into_iter().chain(readable).collect()
     }
 
+    pub fn pages(&self, pages: &Pages) -> Vec<usize> {
+        pages.resolve(self.document.page_count(), self.current_page)
+    }
+
+    pub fn page_alone(&self, page: usize) -> Option<Document> {
+        let composition = Composition {
+            pages: vec![page],
+            ..Composition::whole(self)
+        };
+        let bytes = composition
+            .write(&self.document, Vec::new(), &Control::default())
+            .ok()?;
+        Document::from_bytes(bytes, None).ok()
+    }
+
+    pub(crate) fn page_size(&self, page: usize) -> Size {
+        crate::compose::page_size(&self.document, page, self.quarter_turns)
+    }
+
     pub(crate) fn chosen_pages(&self, pages: &Pages) -> Result<Vec<usize>, Failure> {
-        let chosen = pages.resolve(self.document.page_count(), self.current_page);
+        let chosen = self.pages(pages);
         if chosen.is_empty() {
             Err(Failure::NoPages)
         } else {

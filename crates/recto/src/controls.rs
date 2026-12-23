@@ -1,6 +1,7 @@
 use crate::chrome::{Shade, TabId, Tool};
 use crate::markup::beads::EditControl;
 use crate::motion::{Beat, Spring, advance_all};
+use crate::printing::PrintControl;
 use gpui::{App, FocusHandle, Window, WindowButton};
 use std::collections::HashMap;
 
@@ -43,6 +44,7 @@ pub enum Control {
     OpenLink,
     CopyLink,
     Edit(EditControl),
+    Print(PrintControl),
 }
 
 #[derive(Default)]
@@ -55,7 +57,10 @@ impl Controls {
     pub fn focus(&mut self, control: Control, cx: &App) -> FocusHandle {
         self.focus
             .entry(control)
-            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .or_insert_with(|| {
+                let is_reached_by_tab = !matches!(control, Control::Window(_));
+                cx.focus_handle().tab_stop(is_reached_by_tab)
+            })
             .clone()
     }
 

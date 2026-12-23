@@ -1,0 +1,13 @@
+Recto, a viewer for PDF documents
+
+Start recto.exe. Nothing has to be installed and administrator rights are not
+needed.
+
+Windows shows "Windows protected your PC" at the first start, because the
+program is not signed. "More info" and "Run anyway" start it.
+
+Settings and the list of recent documents are kept in %APPDATA%\Recto and
+%LOCALAPPDATA%\Recto, not in this folder.
+
+Recto needs Windows 10, version 1903 or newer. The licences are in the folder
+"licences".

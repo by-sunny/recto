@@ -19,7 +19,7 @@ use crate::theme::{Palette, blend, faded, laid_over};
 use crate::turns::Turns;
 use crate::writer::{Form, Hand, Writer, WriterEvent};
 use gpui::{
-    AnyElement, BorderStyle, Bounds, Context, Corners, Entity, FocusHandle, Focusable,
+    AnyElement, App, BorderStyle, Bounds, Context, Corners, Entity, FocusHandle, Focusable,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions,
     Pixels, Point, Rgba, Role, Subscription, Toggled, Window, fill, point, prelude::*, px, quad,
     size,
@@ -89,6 +89,14 @@ impl Recto {
             .signing
             .as_ref()
             .is_some_and(|signing| signing.is_open)
+    }
+
+    pub(super) fn focus_of_signing(&self, cx: &App) -> Option<FocusHandle> {
+        let signing = self.desk.signing.as_ref().filter(|open| open.is_open)?;
+        Some(match signing.way {
+            Way::Type => signing.name.focus_handle(cx),
+            Way::Draw | Way::Picture => signing.focus.clone(),
+        })
     }
 
     pub fn keep_signatures_in(&mut self, folder: PathBuf) {
@@ -844,7 +852,6 @@ impl Recto {
             return gpui::Empty.into_any_element();
         };
         let mut strokes: Vec<Vec<PagePoint>> = signing.strokes.clone();
-        let is_drawing = signing.live.is_some();
         strokes.extend(signing.live.as_ref().map(Stroke::curve));
         let is_empty = match way {
             Way::Draw => strokes.is_empty(),
@@ -912,9 +919,7 @@ impl Recto {
                             window.paint_path(path, ink);
                         }
                     }
-                    if is_drawing {
-                        follow_pen(app, window);
-                    }
+                    follow_pen(app, window);
                 }
                 Way::Picture => {
                     if let Some(Signature::Picture(picture)) = &picture {

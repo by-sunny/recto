@@ -78,6 +78,9 @@ impl Keeper {
     }
 
     pub fn hear_system_motion(reduced: bool, cx: &mut App) {
+        if cx.global::<Self>().system_reduces_motion == reduced {
+            return;
+        }
         cx.update_global(|keeper: &mut Self, _| keeper.system_reduces_motion = reduced);
         Self::apply(cx);
     }

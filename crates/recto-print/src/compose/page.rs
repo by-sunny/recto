@@ -60,9 +60,26 @@ impl PageParts {
     }
 }
 
-pub(crate) fn page_size(document: &Document, page: usize) -> Size {
+pub(crate) fn page_size(document: &Document, page: usize, quarter_turns: u8) -> Size {
     let (size, _) = physical_size(document, page);
-    size
+    turned_size(size, quarter_turns)
+}
+
+fn turned_size(size: Size, quarter_turns: u8) -> Size {
+    if quarter_turns % 2 == 1 {
+        size.turned()
+    } else {
+        size
+    }
+}
+
+fn turning(size: Size, quarter_turns: u8) -> Affine {
+    match quarter_turns % 4 {
+        0 => Affine::IDENTITY,
+        1 => Affine::new([0.0, 1.0, -1.0, 0.0, size.height, 0.0]),
+        2 => Affine::new([-1.0, 0.0, 0.0, -1.0, size.width, size.height]),
+        _ => Affine::new([0.0, -1.0, 1.0, 0.0, 0.0, size.width]),
+    }
 }
 
 fn physical_size(document: &Document, index: usize) -> (Size, f64) {
@@ -89,7 +106,8 @@ pub(super) fn read_page(
     copier: &mut Copier<'_>,
     writer: &mut FileWriter<'_>,
 ) -> Result<PageParts, ComposeError> {
-    let (size, unit) = physical_size(document, index);
+    let (upright, unit) = physical_size(document, index);
+    let size = turned_size(upright, composition.quarter_turns);
     let (Some(page), Some(geometry)) =
         (document.pdf().pages().get(index), document.geometry(index))
     else {
@@ -117,7 +135,9 @@ pub(super) fn read_page(
     Ok(PageParts {
         size,
         group,
-        to_page: Affine::scale(unit) * geometry.user_space_to_page(),
+        to_page: turning(upright, composition.quarter_turns)
+            * Affine::scale(unit)
+            * geometry.user_space_to_page(),
         content,
         appearances,
     })

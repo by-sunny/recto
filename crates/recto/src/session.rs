@@ -393,7 +393,7 @@ impl Reader {
     }
 }
 
-fn into_picture(pixels: Pixels) -> Picture {
+pub fn into_picture(pixels: Pixels) -> Picture {
     let buffer = RgbaImage::from_raw(pixels.width, pixels.height, pixels.bgra).unwrap_or_default();
     Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]))
 }

@@ -40,13 +40,15 @@ pub mod chrome;
 pub mod glass;
 pub mod motion;
 pub mod preferences;
+pub mod printing;
 pub mod theme;
 
 pub use app::edit_actions;
-pub use app::{Page, Pretended, Recto, SideView, prepare};
+pub use app::{Page, Recto, SideView, WindowFrame, prepare};
 pub use controls::Control;
 pub use launch::{launch, launch_in, remember_in, remembered_session};
 pub use recognition::recognize_with;
 pub use recto_edit;
 pub use recto_ocr;
+pub use recto_print;
 pub use storage::Folders;

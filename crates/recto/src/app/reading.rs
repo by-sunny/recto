@@ -44,6 +44,10 @@ impl Under {
     }
 }
 
+fn is_far(distance: Point<Pixels>) -> bool {
+    distance.x.as_f32().hypot(distance.y.as_f32()) > FASTEST_CLICK_TRAVEL
+}
+
 impl Reader {
     pub fn pixels_per_point(&self) -> f64 {
         self.viewport.zoom() * PIXELS_PER_POINT
@@ -223,7 +227,10 @@ impl Recto {
         self.close_link(cx);
         self.hide_selection_bar(cx);
         self.with_reader(|reader| reader.viewport.stop());
+        self.hasten_editing(cx);
+        self.remember_early_press(event, window, cx);
         if self.press_tool(event, window, cx) {
+            self.end_early_press(true);
             return;
         }
         let unit = match event.click_count {
@@ -269,9 +276,7 @@ impl Recto {
             return;
         };
         drag.at = position;
-        let distance = position - drag.from;
-        let far = distance.x.as_f32().hypot(distance.y.as_f32()) > FASTEST_CLICK_TRAVEL;
-        drag.travelled |= far;
+        drag.travelled |= is_far(position - drag.from);
         if drag.travelled {
             self.extend_selection();
         }
@@ -363,7 +368,10 @@ impl Recto {
             return;
         };
         let view = self.view_spot(position);
-        if !drag.travelled && !self.pick_at(position, window, cx) {
+        let mut is_answered = is_far(position - drag.from);
+        if !drag.travelled && self.pick_at(position, window, cx) {
+            is_answered = true;
+        } else if !drag.travelled {
             let target = self
                 .current_tab()
                 .and_then(super::Tab::reader)
@@ -376,6 +384,7 @@ impl Recto {
                     Some((link.target.clone(), area))
                 });
             if let Some((target, area)) = target {
+                is_answered = true;
                 self.link_anchor = area;
                 self.follow(&target, cx);
             }
@@ -388,6 +397,7 @@ impl Recto {
                 reader.selection.is_none()
             })
             .unwrap_or(true);
+        self.end_early_press(is_answered || !is_empty);
         if marks {
             self.finish_marking(cx);
         } else if !is_empty {

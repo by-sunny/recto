@@ -13,7 +13,7 @@ use recto_edit::{
     SaveError, StorageError,
 };
 use std::fs::File;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -436,6 +436,20 @@ fn session_at(path: &Path) -> EditSession {
     let mut session = EditSession::new(Document::open(path, None).unwrap()).stored_at(path);
     session.add_annotation(highlight(0)).unwrap();
     session
+}
+
+#[test]
+fn saves_while_another_program_reads_the_file() {
+    let folder = Folder::new("watched");
+    let path = folder.file("watched.pdf", &four_rotations());
+    let mut session = session_at(&path);
+    let mut other_program = File::open(&path).unwrap();
+    session.save().unwrap();
+    let mut seen = Vec::new();
+    other_program.read_to_end(&mut seen).unwrap();
+    assert_eq!(seen, four_rotations());
+    check_update(&seen, &std::fs::read(&path).unwrap());
+    assert_eq!(folder.names(), ["watched.pdf"]);
 }
 
 #[cfg(unix)]

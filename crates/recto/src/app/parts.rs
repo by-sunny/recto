@@ -37,15 +37,14 @@ pub(super) fn snapped(rect: Rect, window: &Window) -> Rect {
 }
 
 fn is_on_drag_area(control: Control) -> bool {
-    cfg!(windows)
-        && matches!(
-            control,
-            Control::Window(_) | Control::Sidebar | Control::Tab(_) | Control::CloseTab(_)
-        )
+    matches!(
+        control,
+        Control::Window(_) | Control::Sidebar | Control::Tab(_) | Control::CloseTab(_)
+    )
 }
 
-fn is_pressed_by_the_system(control: Control, event: &ClickEvent) -> bool {
-    cfg!(windows) && matches!((control, event), (Control::Window(_), ClickEvent::Mouse(_)))
+fn is_window_button_under_the_mouse(control: Control, event: &ClickEvent) -> bool {
+    matches!((control, event), (Control::Window(_), ClickEvent::Mouse(_)))
 }
 
 pub(super) fn drawing(
@@ -247,6 +246,7 @@ impl Recto {
             focused,
         };
         let muted = self.muted == Some(control);
+        let is_left_to_the_system = self.casing.leaves_the_mouse_to_the_system();
         let (label, hint) = (what.label.clone(), what.hint.clone());
         element
             .role(what.role)
@@ -267,11 +267,14 @@ impl Recto {
                     cx.notify();
                 }),
             )
-            .when(is_on_drag_area(control), |element| element.occlude())
+            .when(
+                is_left_to_the_system && is_on_drag_area(control),
+                |element| element.occlude(),
+            )
             .on_click(cx.listener(move |app, event: &ClickEvent, window, cx| {
                 app.pressed = None;
                 app.muted = Some(control);
-                if is_pressed_by_the_system(control, event) {
+                if is_left_to_the_system && is_window_button_under_the_mouse(control, event) {
                     return;
                 }
                 app.press(control, window, cx);

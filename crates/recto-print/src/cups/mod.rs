@@ -157,6 +157,7 @@ impl PrintService {
         let composition = Composition {
             pages: job.chosen_pages(&settings.pages)?,
             layout: Layout::on_paper(&settings.paper, settings.orientation, settings.scaling),
+            quarter_turns: job.quarter_turns,
             annotations: job.annotations,
         };
         let landscape = composition

@@ -1,6 +1,7 @@
 #[path = "comfort.rs"]
 mod comfort;
 mod editing;
+mod printing;
 mod recognition;
 
 use gpui::{
@@ -631,7 +632,7 @@ pub fn run() -> Outcome<()> {
     recto_render::initialize();
     recto_ocr::initialize();
     let mut arguments = std::env::args().skip(1);
-    let usage = "usage: studio <states|narrow|notices|details|languages|seams|failing|widths|switching|films|panel|panel-films|layouts|start|stage|rail|busy|casing|tabs|turning|turned-work|marks|objects|forms|messages|slim|gallery|saving|edit-films|form-films|recognition> <folder> <file.pdf>...";
+    let usage = "usage: studio <states|narrow|notices|details|languages|seams|failing|widths|switching|films|panel|panel-films|layouts|start|stage|rail|busy|casing|tabs|turning|turned-work|marks|objects|forms|messages|slim|gallery|saving|edit-films|form-films|printing|print-films|print-languages|recognition> <folder> <file.pdf>...";
     let (Some(kind), Some(target)) = (arguments.next(), arguments.next()) else {
         return Err(usage.into());
     };
@@ -761,6 +762,21 @@ pub fn run() -> Outcome<()> {
         "gallery" => editing::gallery(&set(1280.0, 2.0, false), &target),
         "edit-films" => editing::films(&set(1280.0, 2.0, false), &target),
         "form-films" => editing::form_films(&set(1280.0, 2.0, false), &target),
+        "printing" => {
+            printing::dialog(&set(1280.0, 1.5, false), "light", &target)?;
+            printing::dialog(&set(1280.0, 1.5, true), "dark", &target)?;
+            let german = Set {
+                language: Language::De,
+                ..set(1280.0, 1.5, false)
+            };
+            printing::dialog(&german, "german", &target)?;
+            printing::small(&set(560.0, 1.5, false), &target)
+        }
+        "print-films" => {
+            printing::films(&set(1280.0, 1.5, false), "light", &target)?;
+            printing::films(&set(1280.0, 1.5, true), "dark", &target)
+        }
+        "print-languages" => printing::languages(&set(900.0, 1.0, false), &target),
         "marks" => {
             editing::marks(&set(1280.0, 2.0, false), "light", &target)?;
             editing::marks(&set(1280.0, 2.0, true), "dark", &target)

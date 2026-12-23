@@ -1,12 +1,15 @@
 #![allow(dead_code, reason = "every test file uses its own part")]
 
+pub mod frames;
+
 use gpui::{
-    App, Bounds, Context, Entity, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, TestAppContext, VisualTestContext, Window, point,
-    px, size,
+    App, Bounds, Context, Entity, InputEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, TestAppContext,
+    VisualTestContext, Window, point, px, size,
 };
 use recto::{Control, Recto, prepare};
 use recto_i18n::{Language, Texts};
+use std::collections::VecDeque;
 use std::fmt::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -14,6 +17,7 @@ use std::time::{Duration, Instant};
 
 pub const FRAME: Duration = Duration::from_micros(8333);
 const LONGEST_WAIT: Duration = Duration::from_secs(240);
+const CHAIN_OF_EFFECTS: usize = 6;
 
 pub struct Sample {
     pages: Vec<Vec<&'static str>>,
@@ -149,6 +153,94 @@ pub fn file_with(name: &str, bytes: &[u8]) -> PathBuf {
     path
 }
 
+#[derive(Debug, Clone)]
+pub enum Quick {
+    Pointer(PlatformInput),
+    Key(String),
+    Letter(Keystroke),
+    Frame,
+}
+
+pub fn quick_click(position: Point<Pixels>) -> Vec<Quick> {
+    let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+    let moved = MouseMoveEvent {
+        position,
+        pressed_button: None,
+        modifiers,
+    };
+    let pressed = MouseDownEvent {
+        position,
+        button,
+        modifiers,
+        click_count: 1,
+        first_mouse: false,
+    };
+    let released = MouseUpEvent {
+        position,
+        button,
+        modifiers,
+        click_count: 1,
+    };
+    vec![
+        Quick::Pointer(moved.to_platform_input()),
+        Quick::Pointer(pressed.to_platform_input()),
+        Quick::Pointer(released.to_platform_input()),
+    ]
+}
+
+pub fn quick_keys(keys: &str) -> Vec<Quick> {
+    keys.split(' ')
+        .map(|key| Quick::Key(key.to_owned()))
+        .collect()
+}
+
+pub fn quick_text(text: &str) -> Vec<Quick> {
+    text.chars()
+        .map(|letter| {
+            let key = match letter {
+                ' ' => "space".to_owned(),
+                letter => letter.to_lowercase().to_string(),
+            };
+            Quick::Letter(Keystroke {
+                modifiers: Modifiers {
+                    shift: letter.is_uppercase(),
+                    ..Modifiers::default()
+                },
+                key,
+                key_char: Some(letter.to_string()),
+            })
+        })
+        .collect()
+}
+
+fn take_quickly(mut inputs: VecDeque<Quick>, window: &mut Window, cx: &mut App) {
+    match inputs.pop_front() {
+        Some(Quick::Pointer(input)) => {
+            window.dispatch_event(input, cx);
+        }
+        Some(Quick::Key(key)) => {
+            let system = cx.platform_info().os;
+            let keystroke = Keystroke::parse_with_os(&key, system).expect("a key");
+            window.dispatch_keystroke(keystroke, cx);
+        }
+        Some(Quick::Letter(keystroke)) => {
+            window.dispatch_keystroke(keystroke, cx);
+        }
+        Some(Quick::Frame) => {
+            window.simulate_next_frame(cx);
+        }
+        None => return,
+    }
+    after_consequences(CHAIN_OF_EFFECTS, inputs, window, cx);
+}
+
+fn after_consequences(links: usize, inputs: VecDeque<Quick>, window: &Window, cx: &mut App) {
+    window.defer(cx, move |window, cx| match links {
+        0 => take_quickly(inputs, window, cx),
+        links => after_consequences(links - 1, inputs, window, cx),
+    });
+}
+
 pub struct Stage<'a> {
     pub app: Entity<Recto>,
     pub cx: &'a mut VisualTestContext,
@@ -244,6 +336,13 @@ impl<'a> Stage<'a> {
         self.cx
             .simulate_mouse_move(position, None, Modifiers::default());
         self.cx.simulate_click(position, Modifiers::default());
+    }
+
+    pub fn within_one_frame(&mut self, inputs: impl IntoIterator<Item = Quick>) {
+        let inputs = inputs.into_iter().collect();
+        self.cx
+            .update(|window, cx| take_quickly(inputs, window, cx));
+        self.cx.run_until_parked();
     }
 
     pub fn drag(&mut self, from: (f32, f32), to: (f32, f32)) {

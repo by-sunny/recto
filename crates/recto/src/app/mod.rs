@@ -14,6 +14,7 @@ mod pages;
 mod panel;
 mod parts;
 mod present;
+mod print;
 mod rail;
 mod reading;
 mod recognizing;
@@ -52,7 +53,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-pub use casing::Pretended;
+pub use casing::WindowFrame;
 pub(crate) use edit::display::Facts;
 pub use edit::keys as edit_actions;
 pub(crate) use edit::messages::Hints;
@@ -111,7 +112,7 @@ pub struct Recto {
     rail: rail::Rail,
     casing: casing::Casing,
     shape: Option<WindowShape>,
-    pretended_frame: Option<Pretended>,
+    pretended_frame: Option<WindowFrame>,
     moves_window_from: Option<gpui::Point<Pixels>>,
     held_tab: Option<ordering::HeldTab>,
     tabs_left: f32,
@@ -145,6 +146,7 @@ pub struct Recto {
     fully_drawn: bool,
     window_title: SharedString,
     desk: edit::Desk,
+    printing: print::Printing,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -180,6 +182,7 @@ impl Recto {
             cx.observe_window_bounds(window, Self::note_window),
             cx.on_app_quit(Self::quitting),
             cx.on_release(Self::released),
+            edit::early::keep_early_keys(window, cx),
         ];
         focus.focus(window, cx);
         edit::guard_window(window, cx);
@@ -248,6 +251,7 @@ impl Recto {
             fully_drawn: false,
             window_title: SharedString::default(),
             desk: edit::Desk::default(),
+            printing: print::Printing::default(),
             focus,
             _subscriptions: subscriptions,
         };
@@ -280,7 +284,7 @@ impl Recto {
         }
     }
 
-    fn follow_preferences(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    fn follow_preferences(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = Keeper::preferences(cx).clone();
         if now.language != self.preferences.language {
             self.texts = texts_of(&now);
@@ -288,7 +292,8 @@ impl Recto {
             self.describe_fields(cx);
         }
         let written = self.author_field.read(cx).text().trim().to_owned();
-        if now.author != written {
+        let is_being_written = self.author_field.read(cx).is_focused(window);
+        if now.author != written && !is_being_written {
             self.author_field
                 .update(cx, |field, cx| field.set_text(&now.author, cx));
         }

@@ -22,6 +22,7 @@ use contents::width_range;
 use gpui::{Bounds, Context, FocusHandle, Focusable, Pixels, SharedString, Window};
 use growth::Growth;
 use items::{Act, Item, Kind};
+pub(super) use paint::paint_switch;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -335,6 +336,10 @@ impl Recto {
         cx.notify();
     }
 
+    pub(super) fn focus_of_panel(&self) -> Option<FocusHandle> {
+        self.panel.focus.clone().filter(|_| self.panel.is_open())
+    }
+
     fn focus_panel(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(focus) = &self.panel.focus {
             focus.focus(window, cx);
@@ -481,6 +486,10 @@ impl Recto {
             Act::SaveCopy => {
                 self.close_panel_for_good(window, cx);
                 self.save_copy(window, cx);
+            }
+            Act::Print => {
+                self.close_panel_for_good(window, cx);
+                self.print_document(window, cx);
             }
             Act::ClearRecent => Memory::clear(cx),
             Act::FitWidth => self.fit_width(cx),
