@@ -27,7 +27,7 @@ pub(crate) struct Painter<'a> {
     scene: Scene,
     canvas: Vec<u8>,
     kept: Vec<u8>,
-    recoloring: Option<Arc<Recoloring>>,
+    recoloring: Option<Recoloring>,
 }
 
 pub(crate) struct Scene {
@@ -155,12 +155,14 @@ impl<'a> Painter<'a> {
         mut deliver: impl FnMut(usize, PixelRect, &mut Vec<u8>),
     ) -> Result<Duration, Unpaintable> {
         let page = self.document.pdf().pages().get(index).ok_or(Unpaintable)?;
-        let recoloring = match look.colors {
+        let insight = match look.colors {
             Some(colors) => {
                 let insight = self.insight(page, index)?;
-                insight
-                    .wants(colors)
-                    .then(|| (self.recoloring(colors), insight))
+                let wanted = insight.wants(colors);
+                if wanted {
+                    self.prepare_recoloring(colors);
+                }
+                wanted.then_some(insight)
             }
             None => None,
         };
@@ -174,37 +176,39 @@ impl<'a> Painter<'a> {
             }
             self.scene
                 .rasterize(extent, *region, WHITE, &mut self.canvas)?;
-            match &recoloring {
-                Some((_, insight)) if insight.has_photos() => {
+            if let Some(insight) = &insight {
+                if insight.has_photos() {
                     canvases.push(std::mem::take(&mut self.canvas));
                     continue;
                 }
-                Some((recoloring, _)) => recoloring.apply(&mut self.canvas),
-                None => {}
+                if let Some(recoloring) = &mut self.recoloring {
+                    recoloring.apply(&mut self.canvas);
+                }
             }
             deliver(index, *region, &mut self.canvas);
         }
-        let Some((recoloring, insight)) = recoloring.filter(|_| !canvases.is_empty()) else {
+        let Some(insight) = insight.filter(|_| !canvases.is_empty()) else {
             return Ok(effort);
         };
         insight.mark_photos(self.scene.begin(extent)?, from_page);
         for ((index, region), mut canvas) in regions.iter().enumerate().zip(canvases) {
             self.scene
                 .rasterize(extent, *region, TRANSPARENT, &mut self.kept)?;
-            recoloring.apply_except(&mut canvas, &self.kept);
+            if let Some(recoloring) = &mut self.recoloring {
+                recoloring.apply_except(&mut canvas, &self.kept);
+            }
             deliver(index, *region, &mut canvas);
         }
         Ok(effort)
     }
 
-    fn recoloring(&mut self, colors: ReadingColors) -> Arc<Recoloring> {
-        match &self.recoloring {
-            Some(known) if known.colors() == colors => known.clone(),
-            _ => {
-                let recoloring = Arc::new(Recoloring::new(colors));
-                self.recoloring = Some(recoloring.clone());
-                recoloring
-            }
+    fn prepare_recoloring(&mut self, colors: ReadingColors) {
+        let is_known = self
+            .recoloring
+            .as_ref()
+            .is_some_and(|known| known.colors() == colors);
+        if !is_known {
+            self.recoloring = Some(Recoloring::new(colors));
         }
     }
 

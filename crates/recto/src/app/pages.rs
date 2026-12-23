@@ -6,7 +6,7 @@ use super::parts::{drawing, place};
 use crate::arrangement::PIXELS_PER_POINT;
 use crate::chrome::{BAR_HEIGHT, FOOT_HEIGHT, FOOT_MARGIN, PALETTE_WIDTH, Rect};
 use crate::glass::{Backdrop, Sheet, SoftPicture, blur_of};
-use crate::markup::inks::DARK_INK;
+use crate::markup::inks::dark_page;
 use crate::markup::spot::PageSpot;
 use crate::patches::Inks;
 use crate::session::{Picture, Reader, Tab};
@@ -20,7 +20,7 @@ use gpui::{
     Pixels, Role, ScrollDelta, TouchPhase, Window, fill, point, prelude::*, px, size,
 };
 use recto_document::PageRect;
-use recto_render::{Failure, Glass, PageArea, PageState, Placement, ReadingColors, Rgb, View};
+use recto_render::{Failure, Glass, PageArea, PageState, Placement, Rgb, View};
 use recto_text::TextQuad;
 use std::time::{Duration, Instant};
 
@@ -207,10 +207,7 @@ impl Reader {
 impl Recto {
     pub(super) fn apply_page_colors(&self, reader: &Reader) {
         let dark = self.chrome.paper.target() > 0.5;
-        reader.renderer.set_colors(dark.then(|| ReadingColors {
-            paper: rgb_of(DARK.paper),
-            ink: DARK_INK,
-        }));
+        reader.renderer.set_colors(dark.then(dark_page));
     }
 
     fn glass_places(&self, scene: &Scene, window: &Window) -> Vec<Rect> {
