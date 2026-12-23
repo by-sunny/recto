@@ -20,6 +20,7 @@ const IDLE_FROM: u64 = 60_000_000;
 const MOST_WAITING: usize = 600;
 const TEXT_PAGE: usize = 12;
 
+#[derive(Debug)]
 enum Step {
     Phase(&'static str),
     Keys(&'static str),
@@ -39,6 +40,14 @@ struct Run {
     resting: usize,
     since: Instant,
     opened: Instant,
+    slow: Option<SlowFrames>,
+}
+
+struct SlowFrames {
+    from: f64,
+    before: FrameDurationSnapshot,
+    last_step: String,
+    frames_since: usize,
 }
 
 fn milliseconds(from: Instant) -> f64 {
@@ -215,6 +224,15 @@ fn main() {
             resting: 0,
             since: Instant::now(),
             opened,
+            slow: std::env::var("RECTO_NAME_FRAMES_ABOVE")
+                .ok()
+                .and_then(|from| from.parse().ok())
+                .map(|from| SlowFrames {
+                    from,
+                    before: window.frame_duration_snapshot(),
+                    last_step: String::new(),
+                    frames_since: 0,
+                }),
         };
         wait_until_ready(recto.clone(), run, window);
     });
@@ -245,7 +263,26 @@ fn play(recto: Entity<Recto>, run: Rc<RefCell<Run>>, window: &Window) {
     });
 }
 
+fn name_slow_frame(slow: &mut SlowFrames, window: &Window) {
+    let now = window.frame_duration_snapshot();
+    let mut drawn = now.draw_duration_histogram.clone();
+    if drawn.subtract(&slow.before.draw_duration_histogram).is_ok() && !drawn.is_empty() {
+        let longest = drawn.value_at_quantile(1.0) as f64 / NANOSECONDS_PER_MILLISECOND;
+        if longest > slow.from {
+            println!(
+                "  frame of {longest:.1} ms, {} frames after {}",
+                slow.frames_since, slow.last_step
+            );
+        }
+    }
+    slow.before = now;
+    slow.frames_since += 1;
+}
+
 fn advance(recto: &Entity<Recto>, run: &mut Run, window: &mut Window, cx: &mut App) -> bool {
+    if let Some(slow) = &mut run.slow {
+        name_slow_frame(slow, window);
+    }
     if run.resting > 0 {
         run.resting -= 1;
         return true;
@@ -267,6 +304,12 @@ fn advance(recto: &Entity<Recto>, run: &mut Run, window: &mut Window, cx: &mut A
             return false;
         };
         let started = Instant::now();
+        if let (Some(slow), Step::Keys(_) | Step::Release(..) | Step::Phase(_)) =
+            (&mut run.slow, &step)
+        {
+            slow.last_step = format!("{step:?}");
+            slow.frames_since = 0;
+        }
         match step {
             Step::Phase(name) => {
                 report(run, window);
