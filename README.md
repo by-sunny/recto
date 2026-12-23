@@ -90,7 +90,21 @@ Recto has no account and no telemetry, and it never connects to the internet. A 
 
 ## Installation
 
-Ready-made packages for Linux, Windows and macOS are being prepared. Until then, Recto can be built with a current stable version of [Rust](https://rustup.rs):
+The packages are on the [release page](https://github.com/by-sunny/recto/releases/latest).
+
+| System | File |
+|---|---|
+| Windows 10 and 11 | `…-setup.exe` installs Recto for your user account, `….zip` runs without installation |
+| Debian, Ubuntu | `….deb` |
+| Fedora, AlmaLinux | `….rpm` |
+| Other Linux systems | `….AppImage`, or `….tar.gz` with an install script |
+| macOS 12 or newer | `…-apple-silicon.dmg` or `…-intel.dmg` |
+
+Installing Recto does not change which program opens your PDF files. The programs are not signed yet. Windows therefore shows a warning at the first start, and macOS asks you to allow Recto in the system settings under Privacy & Security. An AppImage has to be made executable once.
+
+### Building it yourself
+
+Recto needs a current stable version of [Rust](https://rustup.rs).
 
 ```sh
 git clone https://github.com/by-sunny/recto
