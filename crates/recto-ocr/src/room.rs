@@ -32,6 +32,7 @@ const MOST_THREADS: usize = 3;
 const PICTURE_MEMORY: usize = 4 * 1024 * 1024;
 const DECORATION_SEEN_ON: u32 = 3;
 const LONGEST_REST: Duration = Duration::from_secs(3);
+const LONGEST_DRAWING: Duration = Duration::from_secs(180);
 const BUSY_MACHINE: f32 = 2.5;
 const LETTERS_OF_REAL_TEXT: usize = 40;
 const LARGE_SHARE: f32 = 0.3;
@@ -779,6 +780,7 @@ fn quiet_renderer(case: &Case) -> Option<Renderer<()>> {
         memory_budget: PICTURE_MEMORY,
         painters: 1,
         is_quiet: true,
+        drawing_time_limit: LONGEST_DRAWING,
         ..Settings::default()
     };
     let start = move || {
