@@ -25,7 +25,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/hero.webp" alt="The word Recto is marked letter by letter in four colours while the page around it changes, then text is marked, circled and commented">
+  <img src="docs/hero.webp" alt="The word Recto is marked letter by letter in four colours while the pages around it change">
 </p>
 
 Recto opens a document almost immediately and then stays out of the way. The page has the whole window, and the few controls float above it on glass. It reads, searches, annotates, fills in forms, signs and prints, and everything it adds is stored in the PDF itself.
