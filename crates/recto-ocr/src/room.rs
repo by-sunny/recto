@@ -730,11 +730,11 @@ impl Worker {
                 for picture in &unread.pictures {
                     *file.pictures.entry(*picture).or_default() += 1;
                 }
-                if let (Some(store), Some(identity)) = (store, file.known.get(&page)) {
-                    let since = file.case.times_forgotten;
-                    let _ = store.save_unless_forgotten_since(since, identity, &lines);
-                }
                 if !file.case.is_closed() {
+                    if let (Some(store), Some(identity)) = (store, file.known.get(&page)) {
+                        let since = file.case.times_forgotten;
+                        let _ = store.save_unless_forgotten_since(since, identity, &lines);
+                    }
                     layers.add_recognized(page, &lines);
                 }
                 file.finish(page, Outcome::Read);
