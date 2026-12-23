@@ -372,6 +372,10 @@ fn a_signature_is_drawn_kept_and_placed_again(cx: &mut TestAppContext) {
     assert!(stage.read(|recto| recto.picked_annotation().is_some()));
     stage.click_at(spot(200.0, 600.0));
     stage.settle();
+    assert!(stage.read(|recto| recto.picked_annotation().is_none()));
+    assert_eq!(stage.read(|recto| recto.annotations().len()), 1);
+    stage.click_at(spot(200.0, 600.0));
+    stage.settle();
     assert_eq!(stage.read(|recto| recto.annotations().len()), 2);
     std::thread::sleep(Duration::from_millis(100));
     let files: Vec<_> = std::fs::read_dir(&folder)
