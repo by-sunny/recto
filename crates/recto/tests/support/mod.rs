@@ -283,7 +283,8 @@ impl<'a> Stage<'a> {
 
     pub fn quit(&mut self) {
         if !std::mem::replace(&mut self.has_quit, true) {
-            self.cx.cx.quit();
+            let context = self.cx.cx.clone();
+            context.quit();
         }
     }
 
