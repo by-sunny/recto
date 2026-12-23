@@ -5,7 +5,7 @@ use gpui::{
     TestAppContext, TouchPhase, point, px, size,
 };
 use recto::chrome::{Mode, Shade, TabId, Tool};
-use recto::{Control, Page, SideView};
+use recto::{Control, Page, Recto, SideView};
 use std::time::Duration;
 use support::frames::every_frame;
 use support::{Sample, Stage, encrypted, file_with};
@@ -43,6 +43,70 @@ fn opens_dropped_files_as_tabs(cx: &mut TestAppContext) {
     stage.cx.simulate_event(FileDropEvent::Submit { position });
     stage.settle();
     assert_eq!(stage.read(|recto| recto.tab_titles()), ["One", "Two"]);
+}
+
+#[gpui::test]
+fn files_can_be_dropped_everywhere_right_after_a_key(cx: &mut TestAppContext) {
+    let mut stage = Stage::open(cx, 1280.0, 800.0);
+    stage.show(&[Sample::of_pages(3).file("First.pdf")]);
+    stage.keys("f9");
+    stage.settle();
+    let on_page = point(px(700.0), px(400.0));
+    let on_side = stage
+        .bounds(Control::Thumbnail(1))
+        .expect("a page")
+        .center();
+    let on_button = stage.bounds(Control::Search).expect("a button").center();
+    for (name, position) in [
+        ("Page.pdf", on_page),
+        ("Side.pdf", on_side),
+        ("Button.pdf", on_button),
+    ] {
+        stage.keys("home");
+        stage.settle();
+        let paths = ExternalPaths(vec![Sample::of_pages(3).file(name)].into());
+        stage
+            .cx
+            .simulate_event(FileDropEvent::Entered { position, paths });
+        stage.cx.simulate_event(FileDropEvent::Pending { position });
+        assert!(stage.read(|recto| recto.awaits_drop()));
+        stage.cx.simulate_event(FileDropEvent::Submit { position });
+        stage.settle();
+        assert!(!stage.read(|recto| recto.awaits_drop()));
+    }
+    assert_eq!(
+        stage.read(|recto| recto.tab_titles()),
+        ["First", "Page", "Side", "Button"]
+    );
+}
+
+#[gpui::test]
+fn the_drop_frame_leaves_with_the_files(cx: &mut TestAppContext) {
+    let mut stage = Stage::open(cx, 1280.0, 800.0);
+    stage.show(&[Sample::of_pages(1).file("Open.pdf")]);
+    let position = point(px(600.0), px(400.0));
+    let paths = || ExternalPaths(vec![Sample::of_pages(1).file("Other.pdf")].into());
+    let enter = |stage: &mut Stage| {
+        let paths = paths();
+        stage
+            .cx
+            .simulate_event(FileDropEvent::Entered { position, paths });
+        stage.cx.simulate_event(FileDropEvent::Pending { position });
+        stage.frame();
+    };
+    enter(&mut stage);
+    assert!(stage.read(|recto| recto.awaits_drop()));
+    stage.cx.simulate_event(FileDropEvent::Exited);
+    stage.frame();
+    assert!(!stage.read(|recto| recto.awaits_drop()));
+    stage.ready_to_edit();
+    stage.keys("s");
+    stage.wait_for("the signature panel", Recto::is_signing);
+    enter(&mut stage);
+    assert!(!stage.read(|recto| recto.awaits_drop()));
+    stage.cx.simulate_event(FileDropEvent::Submit { position });
+    stage.settle();
+    assert_eq!(stage.read(|recto| recto.tab_titles()), ["Open"]);
 }
 
 #[gpui::test]
@@ -490,6 +554,27 @@ fn the_page_number_rests_and_wakes(cx: &mut TestAppContext) {
         .simulate_mouse_move(point(px(500.0), px(300.0)), None, Default::default());
     stage.settle();
     assert_eq!(stage.read(|recto| recto.chrome().foot.value()), 1.0);
+}
+
+#[gpui::test]
+fn the_contents_are_back_after_a_document_without_them(cx: &mut TestAppContext) {
+    let mut stage = Stage::open(cx, 1280.0, 800.0);
+    stage.show(&[
+        Sample::of_pages(3).file("Plain.pdf"),
+        Sample::of_pages(20)
+            .with_sections(&[("Beginning", 0), ("End", 19)])
+            .file("Book.pdf"),
+    ]);
+    stage.keys("f9");
+    stage.settle();
+    stage.click(Control::ShowContents);
+    stage.settle();
+    stage.keys("ctrl-tab");
+    stage.settle();
+    assert_eq!(stage.read(|recto| recto.side_view()), SideView::Pages);
+    stage.keys("ctrl-tab");
+    stage.settle();
+    assert_eq!(stage.read(|recto| recto.side_view()), SideView::Contents);
 }
 
 #[gpui::test]

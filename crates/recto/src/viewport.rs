@@ -702,16 +702,8 @@ impl Viewport {
         self.hold = Some(self.held(view, pages));
     }
 
-    fn release_zoom(&mut self, pages: &Arrangement) {
-        self.hold = None;
-        if self.zoom.is_moving() && self.fit == Fit::Free {
-            self.zoom.jump(self.zoom.value());
-            self.stack_screens(pages);
-        }
-    }
-
     fn finish_zoom(&mut self, pages: &Arrangement) {
-        self.release_zoom(pages);
+        self.hold = None;
         if self.zoom.is_moving() {
             self.zoom.jump(self.zoom.target());
             self.stack_screens(pages);
@@ -755,7 +747,7 @@ impl Viewport {
     }
 
     pub fn drag_by(&mut self, distance: Spot, now: Instant, pages: &Arrangement) {
-        self.release_zoom(pages);
+        self.hold = None;
         self.glide = None;
         self.momentum.touch(distance, now);
         self.grabbed.get_or_insert(self.position.y);
@@ -768,7 +760,7 @@ impl Viewport {
     }
 
     pub fn roll_by(&mut self, distance: Spot, pages: &Arrangement) {
-        self.release_zoom(pages);
+        self.hold = None;
         self.momentum.stop();
         let from = self.goal();
         let goal = Spot::new(from.x + distance.x, from.y + distance.y);
@@ -857,7 +849,7 @@ impl Viewport {
 
     pub fn scroll_on_page(&mut self, page: usize, goal: Spot, pages: &Arrangement) {
         let grown = self.zoom() / self.target_zoom();
-        self.release_zoom(pages);
+        self.hold = None;
         self.momentum.stop();
         let down = self
             .resting_range(page)
@@ -1041,6 +1033,37 @@ mod tests {
         }
         assert!((sheet_spot(&viewport, pointer, &pages).x - before.x).abs() < 0.5);
         assert!((viewport.zoom() - 3.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_zoom_ends_at_its_size_although_the_reader_moves_on() {
+        for layout in [PageLayout::Continuous, PageLayout::Single] {
+            let pages = book_in(9, layout);
+            let moves: [fn(&mut Viewport, &Arrangement); 3] = [
+                |viewport, pages| {
+                    viewport.scroll_on_page(4, viewport.page_position(4, pages), pages);
+                },
+                |viewport, pages| viewport.roll_by(Spot::new(0.0, 100.0), pages),
+                |viewport, pages| {
+                    viewport.drag_by(Spot::new(0.0, 5.0), Instant::now(), pages);
+                },
+            ];
+            for (index, go_on) in moves.iter().enumerate() {
+                let mut viewport = Viewport::new(wide(), &pages);
+                viewport.zoom_to(1.44, None, &pages);
+                play(&mut viewport, &pages, 6);
+                assert!(viewport.is_zooming());
+                go_on(&mut viewport, &pages);
+                settle(&mut viewport, &pages);
+                let zoom = viewport.zoom();
+                assert!((zoom - 1.44).abs() < 1e-3, "{layout:?} {index}: {zoom}");
+                if index == 0 {
+                    assert_eq!(viewport.current_page(&pages), 4);
+                    let goal = viewport.page_position(4, &pages);
+                    assert!((viewport.position().y - goal.y).abs() < 1.0);
+                }
+            }
+        }
     }
 
     #[test]

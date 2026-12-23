@@ -1,6 +1,6 @@
 use super::Recto;
 use super::frame::{Scene, side_top};
-use super::parts::{Touchable, drawing, place};
+use super::parts::{Touchable, drawing, hairline_at_foot, place};
 use crate::chrome::{Rect, SIDE_WIDTH, TAB_HEIGHT, Zone};
 use crate::contents::{Contents, ROW_HEIGHT, item_at};
 use crate::controls::Control;
@@ -99,6 +99,7 @@ impl Marker {
 
 pub(super) struct Side {
     pub view: SideView,
+    chosen: SideView,
     tabs: Vec<SideView>,
     switch: Spring,
     thumbs: Vec<Thumb>,
@@ -116,6 +117,7 @@ impl Default for Side {
     fn default() -> Self {
         Self {
             view: SideView::Pages,
+            chosen: SideView::Pages,
             tabs: vec![SideView::Pages],
             switch: Spring::share(0.0, 0.36),
             thumbs: Vec::new(),
@@ -254,8 +256,9 @@ impl Recto {
         }
     }
 
-    pub(super) fn show_side(&mut self, view: SideView, cx: &mut Context<Self>) {
+    pub(in crate::app) fn show_side(&mut self, view: SideView, cx: &mut Context<Self>) {
         self.side.view = view;
+        self.side.chosen = view;
         cx.notify();
     }
 
@@ -274,9 +277,10 @@ impl Recto {
         self.side.contents = Contents::of(&reader.contents);
         self.side.ring = Marker::default();
         self.side.slab = Marker::default();
-        if !self.side.has_contents() && self.side.view == SideView::Contents {
-            self.side.view = SideView::Pages;
-        }
+        self.side.view = match self.side.chosen {
+            SideView::Contents if !self.side.has_contents() => SideView::Pages,
+            chosen => chosen,
+        };
     }
 
     pub(super) fn refresh_thumbnails(&mut self) {
@@ -480,7 +484,7 @@ impl Recto {
                 .child(drawing(move |bounds, window, _| {
                     let width = px(1.0 / window.scale_factor());
                     let line = Bounds {
-                        origin: point(bounds.right() - width, bounds.top()),
+                        origin: point(window.pixel_snap(bounds.right() - width), bounds.top()),
                         size: size(width, bounds.size.height),
                     };
                     window.paint_quad(fill(line, palette.line));
@@ -561,11 +565,7 @@ impl Recto {
             .occlude()
             .child(drawing(move |bounds, window, _| {
                 window.paint_quad(fill(bounds, palette.side));
-                let hairline = px(1.0 / window.scale_factor());
-                let edge = Bounds {
-                    origin: point(bounds.left(), bounds.bottom() - hairline),
-                    size: size(bounds.size.width, hairline),
-                };
+                let edge = hairline_at_foot(bounds, 0.0, window);
                 window.paint_quad(fill(edge, faded(palette.line, line)));
                 let slab = Bounds {
                     origin: bounds.origin + point(px(SWITCH_MARGIN + half * share), px(switch_top)),

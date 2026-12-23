@@ -372,6 +372,10 @@ fn a_signature_is_drawn_kept_and_placed_again(cx: &mut TestAppContext) {
     assert!(stage.read(|recto| recto.picked_annotation().is_some()));
     stage.click_at(spot(200.0, 600.0));
     stage.settle();
+    assert!(stage.read(|recto| recto.picked_annotation().is_none()));
+    assert_eq!(stage.read(|recto| recto.annotations().len()), 1);
+    stage.click_at(spot(200.0, 600.0));
+    stage.settle();
     assert_eq!(stage.read(|recto| recto.annotations().len()), 2);
     std::thread::sleep(Duration::from_millis(100));
     let files: Vec<_> = std::fs::read_dir(&folder)
@@ -479,6 +483,8 @@ fn saving_writes_the_file_and_clears_the_mark_on_the_tab(cx: &mut TestAppContext
     );
     let saved = std::fs::read(&path).expect("the file");
     assert!(saved.starts_with(&original) && saved.len() > original.len());
+    let shown = stage.read(|recto| recto.file_size());
+    assert_eq!(shown, Some(saved.len() as u64));
     assert_eq!(saved_annotations(&path).len(), 1);
     stage.keys("secondary-z");
     assert!(stage.read(|recto| recto.has_unsaved_changes()));

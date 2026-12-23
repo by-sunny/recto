@@ -322,6 +322,7 @@ impl Recto {
                     && hit.abilities.can_move
                     && !matches!(hit.content, AnnotationContent::Markup { .. })
             });
+        let left_signature = tool == Some(Tool::Signature) && self.desk.picked.is_some();
         self.let_go(cx);
         if let Some(hit) = hit {
             self.pick(hit.id, cx);
@@ -347,6 +348,10 @@ impl Recto {
                     start: event.position,
                 });
             }
+            cx.notify();
+            return true;
+        }
+        if left_signature {
             cx.notify();
             return true;
         }

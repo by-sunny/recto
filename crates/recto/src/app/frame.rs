@@ -19,7 +19,8 @@ use crate::recognition::Recognition;
 use crate::theme::Palette;
 use crate::viewport::Frame;
 use gpui::{
-    App, Context, ExternalPaths, FocusHandle, Focusable, SharedString, Window, fill, prelude::*, px,
+    App, Context, DragMoveEvent, ExternalPaths, FocusHandle, Focusable, SharedString, Window, fill,
+    prelude::*, px,
 };
 use std::path::Path;
 use std::rc::Rc;
@@ -162,6 +163,9 @@ impl Recto {
         self.shown = Some(shown);
         self.casing = Casing::find(window, self.pretended_frame, cx);
         self.still = cx.reduce_motion();
+        if !cx.has_active_drag() || self.focus_of_dialog(cx).is_some() {
+            self.arriving = None;
+        }
         let seconds = self.metronome.beat(now, window.refresh_interval(cx));
         let beat = Beat {
             seconds: if first { 0.0 } else { seconds },
@@ -449,13 +453,7 @@ impl Render for Recto {
                     app.pointer_moved(event.position, window, cx);
                 }),
             )
-            .on_drag_move::<ExternalPaths>(cx.listener(|app, _, _, cx| {
-                app.set_drag_over(true, cx);
-            }))
-            .on_drop(cx.listener(|app, paths: &ExternalPaths, window, cx| {
-                app.set_drag_over(false, cx);
-                app.open_all(paths.paths().to_vec(), window, cx);
-            }))
+            .on_drag_move(cx.listener(Self::see_files_arriving))
             .child(drawing(move |bounds, window, _| {
                 window.paint_quad(fill(bounds, canvas).corner_radii(casing.corner_radii()));
             }))
@@ -499,15 +497,23 @@ impl Recto {
         if self.controls_hidden && (position.y < edge || position.y > px(room.height) - edge) {
             self.hide_controls(false, cx);
         }
-        if self.drag_over && !cx.has_active_drag() {
-            self.set_drag_over(false, cx);
+    }
+
+    fn see_files_arriving(
+        &mut self,
+        event: &DragMoveEvent<ExternalPaths>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.arriving.is_none() {
+            self.arriving = Some(event.drag(cx).clone());
+            cx.notify();
         }
     }
 
-    fn set_drag_over(&mut self, over: bool, cx: &mut Context<Self>) {
-        if self.drag_over != over {
-            self.drag_over = over;
-            cx.notify();
+    pub(super) fn open_arrived(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(files) = self.arriving.take() {
+            self.open_all(files.paths().to_vec(), window, cx);
         }
     }
 }

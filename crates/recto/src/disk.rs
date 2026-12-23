@@ -143,6 +143,10 @@ impl Watch {
         }
     }
 
+    pub fn length(&self) -> Option<u64> {
+        self.known.map(|stamp| stamp.length)
+    }
+
     pub fn is_missing(&self) -> bool {
         self.told_missing
     }

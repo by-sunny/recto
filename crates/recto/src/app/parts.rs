@@ -9,8 +9,8 @@ use crate::motion::unit;
 use crate::theme::{Palette, faded};
 use gpui::{
     AnyElement, AnyView, App, BorderStyle, Bounds, ClickEvent, Context, Corners, Div, FocusHandle,
-    Pixels, Rgba, Role, SharedString, Stateful, Window, canvas, div, fill, prelude::*, px, quad,
-    transparent_black,
+    Pixels, Point, Rgba, Role, SharedString, Stateful, Window, canvas, div, fill, point,
+    prelude::*, px, quad, size, transparent_black,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -28,6 +28,23 @@ pub(super) fn place(rect: Rect) -> Div {
         .top(px(rect.y))
         .w(px(rect.width.max(0.0)))
         .h(px(rect.height.max(0.0)))
+}
+
+pub(super) fn hairline(from: Point<Pixels>, width: Pixels, window: &Window) -> Bounds<Pixels> {
+    Bounds {
+        origin: window.pixel_snap_point(from),
+        size: size(width, px(1.0 / window.scale_factor())),
+    }
+}
+
+pub(super) fn hairline_at_foot(
+    bounds: Bounds<Pixels>,
+    inset: f32,
+    window: &Window,
+) -> Bounds<Pixels> {
+    let height = px(1.0 / window.scale_factor());
+    let from = point(bounds.left() + px(inset), bounds.bottom() - height);
+    hairline(from, bounds.size.width - px(inset * 2.0), window)
 }
 
 pub(super) fn snapped(rect: Rect, window: &Window) -> Rect {

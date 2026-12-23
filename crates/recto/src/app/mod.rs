@@ -43,8 +43,8 @@ use crate::recognition::Recognition;
 use crate::session::{Picture, Stage, Tab};
 use crate::whirl::Landing;
 use gpui::{
-    App, Context, Entity, EntityId, FocusHandle, Focusable, Pixels, SharedString, Size,
-    Subscription, Task, Window, prelude::*,
+    App, Context, Entity, EntityId, ExternalPaths, FocusHandle, Focusable, Pixels, SharedString,
+    Size, Subscription, Task, Window, prelude::*,
 };
 use recto_i18n::Texts;
 use recto_render::Update;
@@ -132,7 +132,7 @@ pub struct Recto {
     resting: bool,
     stirred_at: Instant,
     rest: Option<Task<()>>,
-    drag_over: bool,
+    arriving: Option<ExternalPaths>,
     drag: Option<reading::Drag>,
     under: reading::Under,
     pointer: Option<gpui::Point<Pixels>>,
@@ -238,7 +238,7 @@ impl Recto {
             resting: false,
             stirred_at: cx.background_executor().now(),
             rest: None,
-            drag_over: false,
+            arriving: None,
             drag: None,
             under: reading::Under::default(),
             pointer: None,
@@ -365,6 +365,14 @@ impl Recto {
 
     pub fn depth(&self) -> Option<f64> {
         Some(self.current_tab()?.reader()?.viewport.position().y)
+    }
+
+    pub fn file_size(&self) -> Option<u64> {
+        Some(self.current_tab()?.reader()?.file_size())
+    }
+
+    pub fn awaits_drop(&self) -> bool {
+        self.arriving.is_some()
     }
 
     pub fn is_fully_drawn(&self) -> bool {

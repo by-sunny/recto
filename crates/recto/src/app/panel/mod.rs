@@ -139,6 +139,12 @@ impl Sheet {
         self.height = bottoms.into_iter().fold(0.0, f32::max) + bottom;
     }
 
+    fn stand_in_one_column(&mut self) {
+        for item in &mut self.items {
+            item.column = 0;
+        }
+    }
+
     fn stretch_to(&mut self, width: f32) {
         let columns = self.items.iter().map(|item| item.column).max().unwrap_or(0) + 1;
         let more = (width - self.width) / columns as f32;
@@ -236,6 +242,10 @@ impl Panel {
 impl Recto {
     pub fn panel_page(&self) -> Option<Page> {
         self.panel.page()
+    }
+
+    pub fn panel_goal(&self) -> Rect {
+        self.panel.goal()
     }
 
     pub fn entry_name(&self, index: usize) -> Option<SharedString> {
@@ -391,6 +401,10 @@ impl Recto {
         let (least, most) = width_range(page);
         let widest = room.width - EDGE * 2.0;
         sheet.arrange(least.min(widest), most.min(widest), window);
+        if sheet.width > widest {
+            sheet.stand_in_one_column();
+            sheet.arrange(least.min(widest), most.min(widest), window);
+        }
         let top = button_top + BUTTON + mix(BELOW_BUTTON, BELOW_BUTTON_IN_BAR, narrow);
         let height = sheet.height.min(room.height - top - EDGE).max(BUTTON);
         self.panel

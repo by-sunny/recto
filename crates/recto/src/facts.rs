@@ -13,7 +13,6 @@ const SECONDS_PER_DAY: i64 = 86_400;
 pub struct Facts {
     pub file: String,
     pub folder: PathBuf,
-    pub bytes: u64,
     pub title: Option<String>,
     pub author: Option<String>,
     pub subject: Option<String>,
@@ -91,7 +90,6 @@ impl Facts {
                 .map(|name| harmless(&name.to_string_lossy()))
                 .unwrap_or_default(),
             folder: path.parent().map(Path::to_owned).unwrap_or_default(),
-            bytes: document.pdf().data().as_ref().len() as u64,
             title: clean(metadata.title),
             author: clean(metadata.author),
             subject: clean(metadata.subject),

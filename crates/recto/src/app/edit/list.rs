@@ -22,6 +22,9 @@ const LETTER_SHARE: f32 = 0.42;
 const MARGIN: f32 = 8.0;
 const ICON_LEFT: f32 = 17.0;
 const TEXT_LEFT: f32 = 36.0;
+const NUMBER_RIGHT: f32 = 8.0;
+const BESIDE_NUMBER: f32 = 6.0;
+const FADING_ROOM: f32 = 6.0;
 const NUMBER_ROOM: f32 = 26.0;
 const LINE: f32 = 18.0;
 const RADIUS: f32 = 9.0;
@@ -387,7 +390,10 @@ impl Recto {
             main
         };
         let has_comment = !comment.is_empty() && !is_note;
-        let room = SIDE_WIDTH - MARGIN - TEXT_LEFT - NUMBER_ROOM;
+        let number = row.starts_page.then(|| {
+            Lettering::shape((row.page + 1).to_string(), Face::NUMBER.sized(12.0), window)
+        });
+        let room = room_beside(number.as_ref().map_or(0.0, Lettering::width));
         let most = if has_comment || row.height < TALL_ROW {
             1
         } else {
@@ -407,9 +413,6 @@ impl Recto {
             let text = Lettering::shape(comment.clone(), Face::PLAIN, window);
             lines.push((text, palette.second));
         }
-        let number = row.starts_page.then(|| {
-            Lettering::shape((row.page + 1).to_string(), Face::NUMBER.sized(12.0), window)
-        });
         let ground = palette.side;
         let color = match Inkwell::of_content(&annotation.content) {
             Inkwell::Marker => blend(plain(annotation.color), palette.ink, 0.35),
@@ -459,14 +462,14 @@ impl Recto {
                 .paint(point(bounds.left() + px(ICON_LEFT), middle), window);
                 for (index, (line, color)) in lines.iter().enumerate() {
                     let mut ink = Ink::new(*color);
-                    if line.width() > room + 6.0 {
-                        ink = ink.fading(room + 6.0, 20.0);
+                    if line.width() > room + FADING_ROOM {
+                        ink = ink.fading(room + FADING_ROOM, 20.0);
                     }
                     line.paint(bounds.left() + px(TEXT_LEFT), middle, ink, window);
                     if index == 0
                         && let Some(number) = &number
                     {
-                        let left = bounds.right() - px(8.0 + number.width());
+                        let left = bounds.right() - px(NUMBER_RIGHT + number.width());
                         number.paint(left, middle, Ink::new(palette.second), window);
                     }
                     middle += px(LINE);
@@ -480,9 +483,14 @@ impl Recto {
     }
 
     pub(in crate::app) fn show_annotations(&mut self, cx: &mut Context<Self>) {
-        self.side.view = SideView::Annotations;
-        cx.notify();
+        self.show_side(SideView::Annotations, cx);
     }
+}
+
+fn room_beside(number: f32) -> f32 {
+    let whole = SIDE_WIDTH - MARGIN * 2.0 - TEXT_LEFT - NUMBER_RIGHT;
+    let usual = SIDE_WIDTH - MARGIN - TEXT_LEFT - NUMBER_ROOM;
+    usual.min(whole - number - BESIDE_NUMBER - FADING_ROOM)
 }
 
 fn readable(color: Rgba, ground: Rgba, ink: Rgba) -> Rgba {
@@ -491,5 +499,23 @@ fn readable(color: Rgba, ground: Rgba, ink: Rgba) -> Rgba {
         blend(color, Rgba { a: 1.0, ..ink }, 0.6)
     } else {
         color
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_text_ends_before_the_number_of_the_page() {
+        for number in [0.0, 7.0, 14.0, 21.0, 28.0, 35.0] {
+            let text_ends = TEXT_LEFT + room_beside(number) + FADING_ROOM;
+            let number_begins = SIDE_WIDTH - MARGIN * 2.0 - NUMBER_RIGHT - number;
+            assert!(
+                text_ends + BESIDE_NUMBER <= number_begins + 0.01,
+                "{number}"
+            );
+            assert!(room_beside(number) > 90.0, "{number}");
+        }
     }
 }

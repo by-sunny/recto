@@ -6,7 +6,9 @@ use super::{HEADER, PADDING, Page, Sheet};
 use crate::actions::{FocusNext, FocusPrevious, MENU, MenuDown, MenuLeft, MenuRight, MenuUp};
 use crate::app::Recto;
 use crate::app::frame::Scene;
-use crate::app::parts::{Surface, drawing, glass, paint_ring, place, snapped};
+use crate::app::parts::{
+    Surface, drawing, glass, hairline, hairline_at_foot, paint_ring, place, snapped,
+};
 use crate::chrome::{BUTTON, Rect};
 use crate::controls::Control;
 use crate::glass::{Backdrop, denser};
@@ -47,10 +49,6 @@ struct Easel {
     live: bool,
     is_menu: bool,
     fact_column: f32,
-}
-
-fn hairline(window: &Window) -> Pixels {
-    px(1.0 / window.scale_factor())
 }
 
 fn paint_knob(center: gpui::Point<Pixels>, knob: f32, palette: &Palette, window: &mut Window) {
@@ -338,11 +336,7 @@ impl Recto {
                 }
                 let left = bounds.center().x - px(shown / 2.0);
                 text.paint(left, bounds.center().y, ink, window);
-                let width = hairline(window);
-                let edge = Bounds {
-                    origin: point(bounds.left(), bounds.bottom() - width),
-                    size: size(bounds.size.width, width),
-                };
+                let edge = hairline_at_foot(bounds, 0.0, window);
                 window.paint_quad(fill(edge, faded(palette.line, line)));
             }))
             .children(back)
@@ -396,10 +390,8 @@ impl Recto {
         let element = match &item.kind {
             Kind::Space(_) => element,
             Kind::Rule => element.child(drawing(move |bounds, window, _| {
-                let line = Bounds {
-                    origin: point(bounds.left() + px(INSET), bounds.center().y),
-                    size: size(bounds.size.width - px(INSET * 2.0), hairline(window)),
-                };
+                let from = point(bounds.left() + px(INSET), bounds.center().y);
+                let line = hairline(from, bounds.size.width - px(INSET * 2.0), window);
                 window.paint_quad(fill(line, faded(palette.line, 0.8)));
             })),
             Kind::Row {

@@ -444,7 +444,7 @@ impl Recto {
         let entries = [
             (texts.info_file(), Some(facts.file.clone())),
             (texts.info_folder(), Some(crate::facts::harmless(&folder))),
-            (texts.info_size(), Some(texts.file_size(facts.bytes))),
+            (texts.info_size(), Some(texts.file_size(reader.file_size()))),
             (
                 texts.sidebar_pages(),
                 Some(reader.pages.page_count().to_string()),

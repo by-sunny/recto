@@ -95,7 +95,7 @@ impl Recto {
             .map(|tab| tab.title.clone())
             .unwrap_or_default();
         let (icon, title, text) = match &notice {
-            Notice::Welcome if self.drag_over => (
+            Notice::Welcome if self.arriving.is_some() => (
                 Icon::Leaf,
                 SharedString::from(texts.welcome_drop()),
                 SharedString::from(texts.welcome_hint()),
@@ -479,7 +479,7 @@ impl Recto {
     }
 
     pub(super) fn drop_frame(&self, scene: &Scene) -> Option<AnyElement> {
-        if !self.drag_over {
+        if !self.awaits_drop() {
             return None;
         }
         let palette = scene.palette;
