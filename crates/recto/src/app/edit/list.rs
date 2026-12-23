@@ -480,8 +480,7 @@ impl Recto {
     }
 
     pub(in crate::app) fn show_annotations(&mut self, cx: &mut Context<Self>) {
-        self.side.view = SideView::Annotations;
-        cx.notify();
+        self.show_side(SideView::Annotations, cx);
     }
 }
 

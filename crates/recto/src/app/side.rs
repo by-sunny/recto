@@ -99,6 +99,7 @@ impl Marker {
 
 pub(super) struct Side {
     pub view: SideView,
+    chosen: SideView,
     tabs: Vec<SideView>,
     switch: Spring,
     thumbs: Vec<Thumb>,
@@ -116,6 +117,7 @@ impl Default for Side {
     fn default() -> Self {
         Self {
             view: SideView::Pages,
+            chosen: SideView::Pages,
             tabs: vec![SideView::Pages],
             switch: Spring::share(0.0, 0.36),
             thumbs: Vec::new(),
@@ -254,8 +256,9 @@ impl Recto {
         }
     }
 
-    pub(super) fn show_side(&mut self, view: SideView, cx: &mut Context<Self>) {
+    pub(in crate::app) fn show_side(&mut self, view: SideView, cx: &mut Context<Self>) {
         self.side.view = view;
+        self.side.chosen = view;
         cx.notify();
     }
 
@@ -274,9 +277,10 @@ impl Recto {
         self.side.contents = Contents::of(&reader.contents);
         self.side.ring = Marker::default();
         self.side.slab = Marker::default();
-        if !self.side.has_contents() && self.side.view == SideView::Contents {
-            self.side.view = SideView::Pages;
-        }
+        self.side.view = match self.side.chosen {
+            SideView::Contents if !self.side.has_contents() => SideView::Pages,
+            chosen => chosen,
+        };
     }
 
     pub(super) fn refresh_thumbnails(&mut self) {

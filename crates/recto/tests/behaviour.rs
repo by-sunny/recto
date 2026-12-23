@@ -493,6 +493,27 @@ fn the_page_number_rests_and_wakes(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_contents_are_back_after_a_document_without_them(cx: &mut TestAppContext) {
+    let mut stage = Stage::open(cx, 1280.0, 800.0);
+    stage.show(&[
+        Sample::of_pages(3).file("Plain.pdf"),
+        Sample::of_pages(20)
+            .with_sections(&[("Beginning", 0), ("End", 19)])
+            .file("Book.pdf"),
+    ]);
+    stage.keys("f9");
+    stage.settle();
+    stage.click(Control::ShowContents);
+    stage.settle();
+    stage.keys("ctrl-tab");
+    stage.settle();
+    assert_eq!(stage.read(|recto| recto.side_view()), SideView::Pages);
+    stage.keys("ctrl-tab");
+    stage.settle();
+    assert_eq!(stage.read(|recto| recto.side_view()), SideView::Contents);
+}
+
+#[gpui::test]
 fn the_page_number_stays_while_it_has_the_keyboard(cx: &mut TestAppContext) {
     let mut stage = Stage::open(cx, 1280.0, 800.0);
     stage.show(&[Sample::of_pages(3).file("One.pdf")]);
