@@ -121,6 +121,9 @@ impl Recto {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let foresight = (self.current == Some(id))
+            .then(|| self.foresight(&path, window, cx))
+            .flatten();
         let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) else {
             return;
         };
@@ -129,7 +132,7 @@ impl Recto {
         let opening = cx.background_executor().spawn(async move {
             match rescued {
                 Some(rescued) => open_rescued(&rescued, password.as_deref()),
-                None => open_file(&path, password.as_deref()),
+                None => open_file(&path, password.as_deref(), foresight),
             }
         });
         cx.spawn_in(window, async move |app, cx| {
@@ -171,16 +174,18 @@ impl Recto {
                     Reader::start(opened, &path, frame, reading, &self.preferences);
                 self.listen(id, updates, cx);
                 self.apply_page_colors(&reader);
-                self.read_contents(id, &reader, cx);
+                if !is_current {
+                    reader.step_back();
+                }
                 if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
                     tab.stage = Stage::Open(Box::new(reader));
                 }
+                self.read_contents(id, cx);
                 self.welcome_reader(id, window, cx);
                 if is_current {
                     self.password_field
                         .update(cx, |field, cx| field.set_text("", cx));
                     self.focus.focus(window, cx);
-                self.read_contents(id, cx);
                     self.stir(cx);
                 }
             }
@@ -254,12 +259,12 @@ impl Recto {
                     .iter_mut()
                     .find(|tab| tab.id == id)
                     .and_then(Tab::reader_mut)
+                    .filter(|reader| reader.edition == edition)
                 {
                     reader.contents = contents;
                 }
                 if app.current == Some(id) {
                     app.refresh_contents();
-                    .filter(|reader| reader.edition == edition)
                 }
                 cx.notify();
             });

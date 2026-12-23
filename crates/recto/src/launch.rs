@@ -1,4 +1,5 @@
-use crate::app::{Recto, prepare, texts_of};
+use crate::app::{Recto, prepare, texts_of, usual_frame};
+use crate::foresight::Foresight;
 use crate::history::{History, Session, WindowShape};
 use crate::keeper::Keeper;
 use crate::meeting::{Answer, Meeting, Visit, meet, room_of_this_display};
@@ -16,8 +17,9 @@ use gpui::{
 };
 use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
-use std::sync::mpsc::{Receiver, channel};
-use std::thread::{self, JoinHandle};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::thread;
+use std::time::Duration;
 
 const NAME: &str = "Recto";
 const APP_ID: &str = "recto";
@@ -32,7 +34,9 @@ const OWN_FRAME: &str = "RECTO_OWN_FRAME";
 const CAN_COME_FORWARD: bool = cfg!(any(windows, target_os = "macos"));
 const DRAWS_ITS_TITLEBAR: bool = cfg!(any(windows, target_os = "macos"));
 
-type FirstFile = (PathBuf, Result<Opened, Refusal>);
+const PATIENCE: Duration = Duration::from_millis(400);
+
+type FirstFile = Result<Opened, Refusal>;
 
 struct Shelves {
     settings: Shelf,
@@ -47,8 +51,8 @@ struct Stored {
 }
 
 #[derive(Default)]
-struct Beginning {
-    first: Option<FirstFile>,
+struct Plan {
+    first: Option<PathBuf>,
     asleep: Session,
 }
 
@@ -67,38 +71,28 @@ impl Shelves {
 }
 
 impl Stored {
-    fn read(shelves: Option<&Shelves>) -> (Self, Session) {
+    fn read(shelves: Option<&Shelves>) -> (Self, History, Preferences) {
         let Some(shelves) = shelves else {
             return Default::default();
         };
         let (settings, memory) = (shelves.settings.read(), shelves.memory.read());
-        let History {
-            window, session, ..
-        } = History::read(&memory);
-        let session = if Preferences::read(&settings).reopens {
-            session
-        } else {
-            Session::default()
-        };
+        let history = History::read(&memory);
+        let preferences = Preferences::read(&settings);
         let stored = Self {
             settings,
             memory,
-            window,
+            window: history.window,
         };
-        (stored, session)
+        (stored, history, preferences)
     }
 }
 
-impl Beginning {
-    fn open(path: Option<PathBuf>, mut asleep: Session) -> Self {
+impl Plan {
+    fn new(path: Option<PathBuf>, mut asleep: Session) -> Self {
         asleep.paths.retain(|known| Some(known) != path.as_ref());
-        let path = path.or_else(|| {
+        let first = path.or_else(|| {
             let current = asleep.current.min(asleep.paths.len().saturating_sub(1));
             asleep.paths.get(current).cloned()
-        });
-        let first = path.map(|path| {
-            let result = open_file(&path, None);
-            (path, result)
         });
         Self { first, asleep }
     }
@@ -188,18 +182,29 @@ pub fn launch_in(
         }
         cx.set_global(Homes(folders));
         follow_reduced_motion(cx);
-        let stored = reading.stored();
+        let Reading { stored, first } = reading;
+        let (stored, plan) = stored.recv().unwrap_or_default();
         let options = options(stored.window, cx);
         if let Some(shelves) = shelves {
             shelves.put_to_use(&stored.settings, stored.memory, cx);
         }
         let opened = cx.open_window(options, move |window, cx| {
-            let beginning = reading.beginning();
+            let early = plan
+                .first
+                .as_ref()
+                .map(|path| (path.clone(), first.recv_timeout(PATIENCE)));
             let recto = new_recto(window, cx);
             recto.update(cx, |recto, cx| {
-                recto.lay_asleep(beginning.asleep, cx);
-                if let Some((path, result)) = beginning.first {
-                    recto.open_ready(&path, result, window, cx);
+                recto.lay_asleep(plan.asleep, cx);
+                match early {
+                    Some((path, Ok(result))) => recto.open_ready(&path, result, window, cx),
+                    Some((path, Err(RecvTimeoutError::Timeout))) => {
+                        recto.open_awaited(&path, first, window, cx);
+                    }
+                    Some((path, Err(RecvTimeoutError::Disconnected))) => {
+                        recto.open(path, window, cx);
+                    }
+                    None => {}
                 }
                 for path in rest {
                     recto.open(path, window, cx);
@@ -224,42 +229,38 @@ pub fn launch_in(
 }
 
 struct Reading {
-    stored: Receiver<Stored>,
-    beginning: Option<JoinHandle<Beginning>>,
-    path: Option<PathBuf>,
+    stored: Receiver<(Stored, Plan)>,
+    first: Receiver<FirstFile>,
 }
 
 impl Reading {
-    fn start(shelves: Option<&Shelves>, first: Option<PathBuf>) -> Self {
+    fn start(shelves: Option<&Shelves>, path: Option<PathBuf>) -> Self {
         let own = shelves.map(|shelves| Shelves {
             settings: shelves.settings.clone(),
             memory: shelves.memory.clone(),
         });
-        let (sender, stored) = channel();
-        let path = first.clone();
-        let beginning = thread::Builder::new()
-            .name("recto-open".into())
-            .spawn(move || {
-                let (stored, session) = Stored::read(own.as_ref());
-                let _ = sender.send(stored);
-                Beginning::open(first, session)
-            })
-            .ok();
-        Self {
-            stored,
-            beginning,
-            path,
-        }
-    }
-
-    fn stored(&self) -> Stored {
-        self.stored.recv().unwrap_or_default()
-    }
-
-    fn beginning(self) -> Beginning {
-        self.beginning
-            .and_then(|beginning| beginning.join().ok())
-            .unwrap_or_else(|| Beginning::open(self.path, Session::default()))
+        let (stored_sender, stored) = channel();
+        let (first_sender, first) = channel();
+        let work = move || {
+            let (stored, history, preferences) = Stored::read(own.as_ref());
+            let session = if preferences.reopens {
+                history.session.clone()
+            } else {
+                Session::default()
+            };
+            let plan = Plan::new(path, session);
+            let first = plan.first.clone();
+            let _ = stored_sender.send((stored, plan));
+            if let Some(first) = first {
+                let foresight = history.sight.map(|sight| {
+                    let frame = usual_frame(history.window.unwrap_or(USUAL_SHAPE));
+                    Foresight::of(frame, sight, history.reading_of(&first), &preferences)
+                });
+                let _ = first_sender.send(open_file(&first, None, foresight));
+            }
+        };
+        let _ = thread::Builder::new().name("recto-open".into()).spawn(work);
+        Self { stored, first }
     }
 }
 

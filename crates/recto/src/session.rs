@@ -4,12 +4,13 @@ use crate::arrangement::{Arrangement, PIXELS_PER_POINT, PageLayout};
 use crate::chrome::TabId;
 use crate::disk::{Content, Fingerprint, Stamp, Watch};
 use crate::edits::Edits;
+use crate::foresight::{Foresight, first_viewport};
 use crate::history::Reading;
-use crate::preferences::{OpeningZoom, Preferences};
+use crate::preferences::Preferences;
 use crate::recovery::{Rescued, Shelter};
 use crate::turned::TurnedPictures;
 use crate::turns::Turns;
-use crate::viewport::{Fit, Frame, Spot, Viewport};
+use crate::viewport::{Frame, Spot, Viewport};
 use crate::whirl::Whirl;
 use futures_channel::mpsc::{UnboundedReceiver, unbounded};
 use gpui::{RenderImage, SharedString};
@@ -41,8 +42,8 @@ pub enum Trouble {
     NotPdf,
     Damaged,
     Encryption,
-    Missing,
     TooDemanding,
+    Missing,
     Forbidden,
     Other(String),
 }
@@ -54,8 +55,8 @@ impl Trouble {
             Self::NotPdf => texts.open_failed_not_pdf().into(),
             Self::Damaged => texts.open_failed_damaged().into(),
             Self::Encryption => texts.open_failed_encryption().into(),
-            Self::Missing => texts.open_failed_missing().into(),
             Self::TooDemanding => texts.open_failed_too_demanding().into(),
+            Self::Missing => texts.open_failed_missing().into(),
             Self::Forbidden => texts.open_failed_permission().into(),
             Self::Other(reason) => texts.open_failed_other(reason).into(),
         }
@@ -227,8 +228,8 @@ pub struct Reader {
     pub path: PathBuf,
     pub is_recovered: bool,
     pub(crate) edits: Option<Box<Edits>>,
-    pub(crate) facts: Option<Facts>,
     pub(crate) is_prepared: bool,
+    pub(crate) facts: Option<Facts>,
     pub(crate) hints: Hints,
     pub watch: Watch,
     pub rescued_print: Option<Fingerprint>,
@@ -265,17 +266,7 @@ impl Reader {
             pages = pages.rearranged(layout, turns);
             turned.begin(turns);
         }
-        let viewport = match reading {
-            Some(reading) => Viewport::resuming(frame, reading.place, &pages),
-            None => {
-                let fit = match preferences.opening_zoom {
-                    OpeningZoom::ActualSize => Fit::Automatic,
-                    OpeningZoom::Width => Fit::Width,
-                    OpeningZoom::Page => Fit::Page,
-                };
-                Viewport::fitting(frame, fit, &pages)
-            }
-        };
+        let viewport = first_viewport(frame, reading, preferences.opening_zoom, &pages);
         let reader = Self {
             drawn_zoom: viewport.zoom(),
             texts: text_layers(&document, &renderer),
@@ -292,7 +283,6 @@ impl Reader {
             preparing: HashSet::new(),
             attempted: HashSet::new(),
             prepared: 0..0,
-            is_prepared: false,
             selection: None,
             finding: None,
             zoom_changed_at: None,
@@ -302,6 +292,7 @@ impl Reader {
             path: path.to_owned(),
             is_recovered: false,
             edits: None,
+            is_prepared: false,
             facts: None,
             hints: Hints::default(),
             watch: Watch::new(Content::Opened, stamp),
@@ -393,21 +384,21 @@ impl Reader {
     }
 
     pub fn come_forward(&self) {
-pub fn text_layers(document: &Document, renderer: &Renderer<Picture>) -> TextLayers {
-    match renderer.letters() {
-        Some(letters) => {
-            TextLayers::reading_letters_from(document.clone(), move |page| letters.on(page))
-        }
-        None => TextLayers::new(document.clone()),
-    }
-}
-
         self.renderer.set_memory_budget(FOREGROUND_MEMORY);
     }
 
     pub fn step_back(&self) {
         self.renderer.set_memory_budget(BACKGROUND_MEMORY);
         self.renderer.show(recto_render::View::default());
+    }
+}
+
+pub fn text_layers(document: &Document, renderer: &Renderer<Picture>) -> TextLayers {
+    match renderer.letters() {
+        Some(letters) => {
+            TextLayers::reading_letters_from(document.clone(), move |page| letters.on(page))
+        }
+        None => TextLayers::new(document.clone()),
     }
 }
 

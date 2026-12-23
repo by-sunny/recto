@@ -6,6 +6,7 @@ use super::parts::{drawing, place};
 use crate::arrangement::PIXELS_PER_POINT;
 use crate::chrome::{BAR_HEIGHT, FOOT_HEIGHT, FOOT_MARGIN, PALETTE_WIDTH, Rect};
 use crate::glass::{Backdrop, Sheet, SoftPicture, blur_of};
+use crate::history::Sight;
 use crate::markup::inks::dark_page;
 use crate::markup::spot::PageSpot;
 use crate::patches::Inks;
@@ -281,6 +282,10 @@ impl Recto {
         }
         let now = cx.background_executor().now();
         let placing = self.placing(window);
+        self.sight = Some(Sight {
+            scale: placing.scale,
+            has_dark_pages: placing.dark,
+        });
         let glass_places = self.glass_places(scene, window);
         let casing = self.casing;
         let leaving = self

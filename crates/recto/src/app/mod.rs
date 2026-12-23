@@ -28,7 +28,7 @@ use crate::chrome::{Chrome, Mode, Rect, Shade, TabId, Tool};
 use crate::controls::{Control, Controls};
 use crate::field::{Field, Kind};
 use crate::glass::Pane;
-use crate::history::WindowShape;
+use crate::history::{Sight, WindowShape};
 use crate::keeper::Keeper;
 use crate::lettering::Face;
 use crate::look::Look;
@@ -55,6 +55,7 @@ pub use edit::keys as edit_actions;
 pub(crate) use edit::messages::Hints;
 pub(crate) use edit::recovering::Sheltered;
 pub(crate) use edit::saving::Saves;
+pub(crate) use frame::usual_frame;
 pub use panel::Page;
 pub(crate) use reading::Finding;
 pub use side::SideView;
@@ -107,6 +108,7 @@ pub struct Recto {
     rail: rail::Rail,
     casing: casing::Casing,
     shape: Option<WindowShape>,
+    sight: Option<Sight>,
     pretended_frame: Option<Pretended>,
     moves_window_from: Option<gpui::Point<Pixels>>,
     held_tab: Option<ordering::HeldTab>,
@@ -206,6 +208,7 @@ impl Recto {
             rail: rail::Rail::default(),
             casing: casing::Casing::default(),
             shape: None,
+            sight: None,
             pretended_frame: None,
             moves_window_from: None,
             held_tab: None,
@@ -326,9 +329,6 @@ impl Recto {
         Some((reader.page(), reader.pages.page_count()))
     }
 
-    pub fn zoom(&self) -> Option<f64> {
-        Some(self.current_tab()?.reader()?.viewport.zoom())
-    }
     pub fn shows_failure(&self) -> bool {
         self.current_tab()
             .is_some_and(|tab| matches!(tab.stage, Stage::Failed(_)))
@@ -339,6 +339,9 @@ impl Recto {
         reader.map_or(0, |reader| reader.contents.len())
     }
 
+    pub fn zoom(&self) -> Option<f64> {
+        Some(self.current_tab()?.reader()?.viewport.zoom())
+    }
 
     pub fn depth(&self) -> Option<f64> {
         Some(self.current_tab()?.reader()?.viewport.position().y)
@@ -379,9 +382,6 @@ impl Recto {
     }
 
     fn hear(&mut self, tab: TabId, update: Update, cx: &mut Context<Self>) {
-        if self.current != Some(tab) {
-            return;
-        }
         if update == Update::Examined {
             self.read_contents(tab, cx);
             if self
@@ -393,6 +393,9 @@ impl Recto {
             cx.notify();
             return;
         }
+        if self.current != Some(tab) {
+            return;
+        }
         let Some(reader) = self.current_tab().and_then(Tab::reader) else {
             return;
         };
@@ -402,10 +405,10 @@ impl Recto {
                 visible.contains(&page)
             }
             Update::Thumbnail { page } => visible.contains(&page) || self.side.shows(page),
+            Update::Examined => false,
         };
         if concerns_view {
             cx.notify();
-            Update::Examined => false,
         }
     }
 
