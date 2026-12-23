@@ -74,7 +74,8 @@ class Linux:
             stdout=log,
             stderr=log,
         )
-        wait_for("the virtual display", 20, Path(f"/tmp/.X11-unix/X{number}").exists)
+        needed = [Path(f"/tmp/.X11-unix/X{number}"), self.home / "Xvfb_screen0"]
+        wait_for("the virtual display", 20, lambda: all(path.exists() for path in needed))
         self.environment["DISPLAY"] = f":{number}"
 
     def start(self, document, log):
