@@ -161,7 +161,7 @@ jobs:
       fail-fast: false
       matrix:
         processor: ${{ fromJSON(inputs.macos == 'both' && '["apple-silicon", "intel"]' || format('["{0}"]', inputs.macos)) }}
-    runs-on: macos-15
+    runs-on: ${{ matrix.processor == 'intel' && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 45
     env:
       ARCHITECTURE: ${{ matrix.processor == 'intel' && 'x86_64' || 'arm64' }}
