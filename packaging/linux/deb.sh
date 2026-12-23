@@ -28,13 +28,13 @@ documents=$work/data/usr/share/doc/recto
     echo
     echo "Files: *"
     echo "Copyright: 2026 Sunny"
-    echo "License: Expat or Apache-2.0"
-    echo
-    echo "License: Expat"
-    tail -n +5 "$documents/LICENSE-MIT.txt" | sed 's/^$/./; s/^/ /'
-    echo
-    echo "License: Apache-2.0"
-    echo " The full text is in /usr/share/common-licenses/Apache-2.0."
+    echo "License: GPL-3+"
+    echo " Recto is free software: you can redistribute it and/or modify it under the"
+    echo " terms of the GNU General Public License as published by the Free Software"
+    echo " Foundation, either version 3 of the License, or (at your option) any later"
+    echo " version. It comes without any warranty."
+    echo " ."
+    echo " The full text is in /usr/share/common-licenses/GPL-3."
 } > "$documents/copyright"
 {
     echo "recto ($version) unstable; urgency=medium"
@@ -43,7 +43,7 @@ documents=$work/data/usr/share/doc/recto
     echo
     echo " -- $maintainer  $(LC_ALL=C date --utc --date="@$moment" -R)"
 } | gzip -9 --no-name > "$documents/changelog.gz"
-rm "$documents/LICENSE-APACHE.txt" "$documents/LICENSE-MIT.txt"
+rm "$documents/LICENSE.txt"
 find "$documents" -type f -exec chmod 644 {} +
 
 size=$(du --summarize --apparent-size --block-size=1024 "$work/data" | cut -f1)

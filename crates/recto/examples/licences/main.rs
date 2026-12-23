@@ -203,22 +203,9 @@ fn texts_for(folder: &Path, expression: &str, authors: &str, usual: &Map<String,
 
 fn main() -> Outcome<()> {
     let own = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let apache = fs::read_to_string(own.join("../../LICENSE-APACHE"))?;
-    let mit = fs::read_to_string(own.join("../../LICENSE-MIT"))?;
-    let mit: String = mit
-        .lines()
-        .map(|line| {
-            if line.starts_with("Copyright") {
-                "Copyright (c) {authors}"
-            } else {
-                line
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
     let mut usual = Map::new();
-    usual.insert("Apache-2.0".into(), apache.into());
-    usual.insert("MIT".into(), mit.into());
+    usual.insert("Apache-2.0".into(), include_str!("Apache-2.0.txt").into());
+    usual.insert("MIT".into(), include_str!("MIT.txt").trim_end().into());
     usual.insert("BSD-3-Clause".into(), BSD.into());
     let mut collection = Collection::default();
     let mut packages = BTreeMap::new();
