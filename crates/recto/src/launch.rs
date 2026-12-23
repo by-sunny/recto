@@ -4,6 +4,7 @@ use crate::keeper::Keeper;
 use crate::meeting::{Answer, Meeting, Visit, meet, room_of_this_display};
 use crate::memory::Memory;
 use crate::preferences::Preferences;
+use crate::recognition::recognize_with;
 use crate::session::{Opened, Refusal, open_file};
 use crate::storage::{Entries, Folders, Shelf};
 use crate::system::follow_reduced_motion;
@@ -14,6 +15,7 @@ use gpui::{
     TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowHandle, WindowOptions, point,
     px, size,
 };
+use recto_ocr::Setup;
 use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 use std::sync::mpsc::{Receiver, channel};
@@ -186,6 +188,13 @@ pub fn launch_in(
         if let Err(error) = prepare(cx) {
             eprintln!("recto: {error}");
         }
+        recognize_with(
+            Setup {
+                store: folders.as_ref().and_then(|own| own.recognized.clone()),
+                ..Setup::default()
+            },
+            cx,
+        );
         cx.set_global(Homes(folders));
         follow_reduced_motion(cx);
         let stored = reading.stored();

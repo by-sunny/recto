@@ -16,7 +16,9 @@ mod parts;
 mod present;
 mod rail;
 mod reading;
+mod recognizing;
 mod recollection;
+mod searching;
 mod shortcuts;
 mod side;
 mod start;
@@ -36,6 +38,7 @@ use crate::memory::Memory;
 use crate::motion::Metronome;
 use crate::patches::Patches;
 use crate::preferences::Preferences;
+use crate::recognition::Recognition;
 use crate::session::{Picture, Stage, Tab};
 use crate::whirl::Landing;
 use gpui::{
@@ -56,7 +59,7 @@ pub(crate) use edit::messages::Hints;
 pub(crate) use edit::recovering::Sheltered;
 pub(crate) use edit::saving::Saves;
 pub use panel::Page;
-pub(crate) use reading::Finding;
+pub(crate) use searching::Finding;
 pub use side::SideView;
 
 const REST_AFTER: Duration = Duration::from_millis(1700);
@@ -82,6 +85,7 @@ pub struct Recto {
     id: EntityId,
     texts: Texts,
     preferences: Preferences,
+    reads_pictures: bool,
     tabs: Vec<Tab>,
     current: Option<TabId>,
     next_tab: u64,
@@ -127,6 +131,8 @@ pub struct Recto {
     drag_over: bool,
     drag: Option<reading::Drag>,
     under: reading::Under,
+    pointer: Option<gpui::Point<Pixels>>,
+    aside: SharedString,
     quick: Option<Rect>,
     quick_open: bool,
     link: Option<links::LinkCard>,
@@ -177,10 +183,12 @@ impl Recto {
         ];
         focus.focus(window, cx);
         edit::guard_window(window, cx);
+        let reads_pictures = preferences.recognizes && Recognition::room(cx).is_some();
         let app = Self {
             id: cx.entity_id(),
             texts,
             preferences,
+            reads_pictures,
             tabs: Vec::new(),
             current: None,
             next_tab: 0,
@@ -226,6 +234,8 @@ impl Recto {
             drag_over: false,
             drag: None,
             under: reading::Under::default(),
+            pointer: None,
+            aside: SharedString::default(),
             quick: None,
             quick_open: false,
             link: None,
@@ -287,7 +297,11 @@ impl Recto {
                 reader.sign_as(&now.author);
             }
         }
+        let is_switched = now.recognizes != self.preferences.recognizes;
         self.preferences = now;
+        if is_switched {
+            self.follow_recognition_setting(cx);
+        }
         cx.notify();
     }
 
@@ -388,6 +402,11 @@ impl Recto {
     }
 
     fn stir(&mut self, cx: &mut Context<Self>) {
+        Recognition::note_activity(cx);
+        self.keep_awake(cx);
+    }
+
+    fn keep_awake(&mut self, cx: &mut Context<Self>) {
         self.stirred_at = cx.background_executor().now();
         if self.resting {
             self.resting = false;
@@ -440,6 +459,7 @@ pub fn prepare(cx: &mut App) -> gpui::Result<()> {
     Look::install(cx);
     Keeper::install(cx);
     Memory::install(cx);
+    Recognition::install(cx);
     actions::bind_keys(cx);
     crate::field::bind_keys(cx);
     crate::writer::bind_keys(cx);

@@ -803,6 +803,7 @@ pub struct Chrome {
     pub card: Spring,
     pub notice: Spring,
     pub arrival: Spring,
+    pub aside: Spring,
 }
 
 impl Default for Chrome {
@@ -828,6 +829,7 @@ impl Default for Chrome {
             card: Spring::share(0.0, 0.26),
             notice: Spring::share(0.0, 0.7),
             arrival: Spring::share(1.0, 0.3),
+            aside: Spring::share(0.0, 0.3),
         }
     }
 }
@@ -841,6 +843,7 @@ impl Chrome {
             &mut self.empty,
             &mut self.pen,
             &mut self.halo,
+            &mut self.aside,
         ];
         let fading = [
             &mut self.dark,

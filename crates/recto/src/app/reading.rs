@@ -1,87 +1,27 @@
 use super::Recto;
-use super::foot::around_number;
 use crate::arrangement::PIXELS_PER_POINT;
-use crate::chrome::{Mode, Rect};
-use crate::field::{Field, FieldEvent};
+use crate::chrome::Rect;
 use crate::markup::spot::PageSpot;
 use crate::session::Reader;
 use crate::viewport::Spot;
-use futures_channel::mpsc::unbounded;
-use futures_util::StreamExt;
 use gpui::{
-    ClipboardItem, Context, CursorStyle, Entity, MouseDownEvent, Pixels, Point, SharedString, Task,
-    Window, point, px,
+    ClipboardItem, Context, CursorStyle, MouseDownEvent, Pixels, Point, Task, Window, point, px,
 };
 use recto_document::{Link, PagePoint, PageRect, PageSize};
-use recto_text::{
-    LineBreaks, Search, SearchMatch, SearchOptions, SearchPattern, SearchState, SearchUpdate,
-    Selection, SelectionUnit,
-};
+use recto_text::{LineBreaks, Selection, SelectionUnit};
 use std::ops::Range;
 
-const HIT_TOP: f64 = 90.0;
-const HIT_BOTTOM: f64 = 130.0;
-const HIT_PLACE: f64 = 0.38;
 const EDGE: f64 = 36.0;
 const EDGE_SPEED: f64 = 22.0;
 const WIDEST_ANCHOR: f32 = 300.0;
 const FASTEST_CLICK_TRAVEL: f32 = 4.0;
-
-pub(crate) struct Finding {
-    pub matches: Vec<SearchMatch>,
-    wrapped: usize,
-    pub current: Option<usize>,
-    state: SearchState,
-    _search: Search,
-    _listening: Task<()>,
-}
-
-impl Finding {
-    fn into_current(mut self) -> Option<SearchMatch> {
-        let current = self.current.filter(|index| *index < self.matches.len())?;
-        Some(self.matches.swap_remove(current))
-    }
-
-    pub fn on_page(&self, page: usize) -> Range<usize> {
-        let from = self.matches.partition_point(|found| found.page < page);
-        let to = self.matches.partition_point(|found| found.page <= page);
-        from..to
-    }
-
-    fn receive(&mut self, update: SearchUpdate, first_page: usize) {
-        self.state = update.state;
-        let mut rest = update.matches.into_iter().peekable();
-        while let Some(first) = rest.next() {
-            let page = first.page;
-            let mut own = vec![first];
-            while let Some(next) = rest.next_if(|found| found.page == page) {
-                own.push(next);
-            }
-            self.insert(own, first_page);
-        }
-    }
-
-    fn insert(&mut self, own: Vec<SearchMatch>, first_page: usize) {
-        let Some(page) = own.first().map(|found| found.page) else {
-            return;
-        };
-        let at = self.matches.partition_point(|found| found.page < page);
-        let count = own.len();
-        self.matches.splice(at..at, own);
-        if page < first_page {
-            self.wrapped += count;
-        }
-        if let Some(current) = self.current.as_mut().filter(|current| **current >= at) {
-            *current += count;
-        }
-    }
-}
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Drag {
     pub from: Point<Pixels>,
     pub at: Point<Pixels>,
     unit: SelectionUnit,
+    anchor: Option<(usize, PagePoint)>,
     started: bool,
     travelled: bool,
 }
@@ -242,6 +182,7 @@ impl Recto {
     }
 
     pub(super) fn look_under(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        self.pointer = Some(position);
         self.look_under_tool(position, cx);
         let view = self.view_spot(position);
         let Some(reader) = self.current_tab().and_then(super::Tab::reader) else {
@@ -296,10 +237,18 @@ impl Recto {
                 .current_tab()
                 .and_then(super::Tab::reader)
                 .is_some_and(|reader| reader.selection.is_some());
+        let pressed = self.view_spot(event.position);
+        let anchor = self
+            .with_reader(|reader| {
+                reader.keep_from_the_search();
+                reader.place_at(pressed)
+            })
+            .filter(|_| !extends);
         self.drag = Some(Drag {
             from: event.position,
             at: event.position,
             unit,
+            anchor,
             started: extends,
             travelled: extends || event.click_count > 1,
         });
@@ -333,28 +282,42 @@ impl Recto {
         let Some(drag) = self.drag else {
             return;
         };
-        let (from, at) = (self.view_spot(drag.from), self.view_spot(drag.at));
+        let at = self.view_spot(drag.at);
         let started = self.with_reader(|reader| {
             let mut started = drag.started;
-            if !started {
-                let (page, point) = reader.place_at(from);
-                if let Some(layer) = reader.texts.get_if_ready(page) {
-                    reader.selection = Some(Selection::begin(&layer, page, point, drag.unit));
-                    started = true;
-                }
+            if let Some((page, point)) = drag.anchor.filter(|_| !started)
+                && let Some(layer) = reader.texts.get_if_ready(page)
+            {
+                reader.select(Selection::begin(&layer, page, point, drag.unit));
+                started = true;
             }
+            reader.follow_layers();
             let (page, point) = reader.place_at(at);
             if let (Some(selection), Some(layer)) =
                 (&mut reader.selection, reader.texts.get_if_ready(page))
             {
                 selection.extend_to(&layer, page, point);
             }
+            reader.follow_layers();
             started
         });
         if let (Some(started), Some(drag)) = (started, &mut self.drag) {
             drag.started = started;
         }
         self.follow_marking();
+    }
+
+    pub(super) fn is_dragging_from(&self, page: usize) -> bool {
+        self.drag
+            .and_then(|drag| drag.anchor)
+            .is_some_and(|(anchor, _)| anchor == page)
+    }
+
+    pub(super) fn begin_selection_again(&mut self) {
+        if let Some(drag) = self.drag.as_mut().filter(|drag| drag.travelled) {
+            drag.started = false;
+            self.extend_selection();
+        }
     }
 
     pub(super) fn scroll_while_selecting(&mut self, seconds: f32) -> bool {
@@ -483,7 +446,7 @@ impl Recto {
     pub(super) fn select_all_text(&mut self, cx: &mut Context<Self>) {
         self.hide_selection_bar(cx);
         self.with_reader(|reader| {
-            reader.selection = Some(Selection::whole_document(reader.pages.page_count()));
+            reader.select(Selection::whole_document(reader.pages.page_count()));
         });
         cx.notify();
     }
@@ -526,185 +489,4 @@ impl Recto {
 
     #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
     fn offer_primary_selection(&self, _: &mut Context<Self>) {}
-
-    pub(super) fn search_changed(
-        &mut self,
-        field: &Entity<Field>,
-        event: &FieldEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match event {
-            FieldEvent::Changed => {
-                let query = field.read(cx).text().to_owned();
-                self.find(&query, cx);
-            }
-            FieldEvent::Submitted { backwards } => {
-                self.step_hit(if *backwards { -1 } else { 1 }, window, cx);
-            }
-            FieldEvent::Left => self.set_mode(Mode::Read, window, cx),
-        }
-    }
-
-    pub(super) fn find(&mut self, query: &str, cx: &mut Context<Self>) {
-        cx.notify();
-        let Some(id) = self.current else {
-            return;
-        };
-        let pattern = SearchPattern::new(query, SearchOptions::default());
-        self.with_reader(|reader| reader.finding = None);
-        if pattern.is_empty() {
-            return;
-        }
-        let Some(reader) = self.current_tab().and_then(super::Tab::reader) else {
-            return;
-        };
-        let first_page = reader.page();
-        let own = self.matches_in_edits(query);
-        let (results, mut inbox) = unbounded();
-        let search = reader.texts.search(pattern, first_page, move |update| {
-            let _ = results.unbounded_send(update);
-        });
-        let listening = cx.spawn(async move |app, cx| {
-            while let Some(update) = inbox.next().await {
-                let heard = app.update(cx, |app: &mut Self, cx| {
-                    app.hear_matches(id, update, first_page, cx);
-                });
-                if heard.is_err() {
-                    break;
-                }
-            }
-        });
-        self.with_reader(|reader| {
-            let wrapped = own.partition_point(|found| found.page < first_page);
-            reader.finding = Some(Finding {
-                matches: own,
-                wrapped,
-                current: None,
-                state: SearchState::Running,
-                _search: search,
-                _listening: listening,
-            });
-        });
-    }
-
-    fn hear_matches(
-        &mut self,
-        id: super::TabId,
-        update: SearchUpdate,
-        first_page: usize,
-        cx: &mut Context<Self>,
-    ) {
-        if self.current != Some(id) {
-            return;
-        }
-        let is_over = update.state == SearchState::Finished;
-        let shows_first = self.with_reader(|reader| {
-            let finding = reader.finding.as_mut()?;
-            finding.receive(update, first_page);
-            let has_later = finding.matches.len() > finding.wrapped;
-            let is_over = finding.state != SearchState::Running;
-            if finding.current.is_none() && (has_later || is_over) && !finding.matches.is_empty() {
-                let first = if has_later { finding.wrapped } else { 0 };
-                finding.current = Some(first);
-                return Some(());
-            }
-            None
-        });
-        if shows_first.flatten().is_some() {
-            self.show_hit();
-        }
-        if is_over
-            && self
-                .finding()
-                .is_some_and(|finding| finding.matches.is_empty())
-        {
-            self.explain_missing_text(cx);
-        }
-        cx.notify();
-    }
-
-    fn show_hit(&mut self) {
-        self.with_reader(|reader| {
-            let Some(found) = reader
-                .finding
-                .as_ref()
-                .and_then(|finding| finding.matches.get(finding.current?))
-            else {
-                return;
-            };
-            let Some(area) = found
-                .areas
-                .iter()
-                .map(recto_text::TextQuad::bounds)
-                .reduce(|sum, area| sum.union(&area))
-            else {
-                return;
-            };
-            reader.reveal(found.page, area, (HIT_TOP, HIT_BOTTOM), HIT_PLACE);
-        });
-    }
-
-    pub(super) fn step_hit(&mut self, step: isize, _: &mut Window, cx: &mut Context<Self>) {
-        self.with_reader(|reader| {
-            if let Some(finding) = &mut reader.finding
-                && let Some(current) = finding.current
-            {
-                let count = finding.matches.len() as isize;
-                let next = (current as isize + step).rem_euclid(count.max(1));
-                finding.current = Some(next as usize);
-            }
-        });
-        self.show_hit();
-        cx.notify();
-    }
-
-    pub(super) fn finish_search(&mut self, cx: &mut Context<Self>) {
-        self.with_reader(|reader| {
-            let found = reader.finding.take().and_then(Finding::into_current);
-            if let Some(found) = found.filter(|found| !found.range.is_empty()) {
-                reader.selection = Some(Selection::of_range(found.page, found.range));
-            }
-        });
-        cx.notify();
-    }
-
-    fn finding(&self) -> Option<&Finding> {
-        self.current_tab()?.reader()?.finding.as_ref()
-    }
-
-    pub fn hit_position(&self) -> Option<(usize, usize)> {
-        let finding = self.finding()?;
-        Some((finding.current?, finding.matches.len()))
-    }
-
-    pub(super) fn hits_text(&self) -> (SharedString, SharedString) {
-        let Some(finding) = self.finding() else {
-            return Default::default();
-        };
-        if let Some(current) = finding.current {
-            let text = self
-                .texts
-                .search_position(current + 1, finding.matches.len());
-            let [before, number, after] = around_number(&text, current + 1);
-            return (format!("{before}{number}").into(), after.into());
-        }
-        if finding.state == SearchState::Running {
-            return Default::default();
-        }
-        (SharedString::default(), self.texts.search_none().into())
-    }
-
-    pub(super) fn hits_spoken(&self) -> String {
-        let Some(finding) = self.finding() else {
-            return String::new();
-        };
-        match (finding.current, finding.state) {
-            (Some(current), _) => self
-                .texts
-                .search_position(current + 1, finding.matches.len()),
-            (None, SearchState::Running) => self.texts.search_running().to_owned(),
-            (None, _) => self.texts.search_none().to_owned(),
-        }
-    }
 }

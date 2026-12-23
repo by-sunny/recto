@@ -562,6 +562,7 @@ impl Recto {
             && sheets.iter().all(is_settled)
         {
             self.prepare_edits(id, cx);
+            self.begin_recognizing(id, cx);
         }
         let is_drawn = |page: usize| {
             sheets

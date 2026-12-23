@@ -5,6 +5,7 @@ use crate::actions::POINTER_KEY;
 use crate::arrangement::PageLayout;
 use crate::chrome::{Mode, Rect};
 use crate::history::Reading;
+use crate::recognition::Recognition;
 use crate::theme::faded;
 use crate::viewport::{Frame, Spot};
 use gpui::{
@@ -117,6 +118,7 @@ impl Recto {
         }
         self.focus.focus(window, cx);
         self.let_pointer_rest(window, cx);
+        Recognition::note_activity(cx);
         cx.notify();
     }
 
@@ -179,6 +181,7 @@ impl Recto {
         let Some(presentation) = &mut self.presentation else {
             return;
         };
+        Recognition::note_activity(cx);
         if std::mem::take(&mut presentation.is_black) {
             cx.notify();
             return;
