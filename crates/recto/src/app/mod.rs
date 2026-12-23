@@ -367,6 +367,10 @@ impl Recto {
         Some(self.current_tab()?.reader()?.viewport.position().y)
     }
 
+    pub fn file_size(&self) -> Option<u64> {
+        Some(self.current_tab()?.reader()?.file_size())
+    }
+
     pub fn is_fully_drawn(&self) -> bool {
         self.fully_drawn
     }

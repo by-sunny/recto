@@ -327,6 +327,11 @@ impl Reader {
         self.is_recovered || self.edits.as_ref().is_some_and(|edits| edits.is_changed())
     }
 
+    pub fn file_size(&self) -> u64 {
+        let opened = || self.document.pdf().data().as_ref().len() as u64;
+        self.watch.length().unwrap_or_else(opened)
+    }
+
     pub fn page(&self) -> usize {
         self.viewport.current_page(&self.pages)
     }

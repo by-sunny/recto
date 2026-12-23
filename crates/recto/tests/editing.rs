@@ -483,6 +483,8 @@ fn saving_writes_the_file_and_clears_the_mark_on_the_tab(cx: &mut TestAppContext
     );
     let saved = std::fs::read(&path).expect("the file");
     assert!(saved.starts_with(&original) && saved.len() > original.len());
+    let shown = stage.read(|recto| recto.file_size());
+    assert_eq!(shown, Some(saved.len() as u64));
     assert_eq!(saved_annotations(&path).len(), 1);
     stage.keys("secondary-z");
     assert!(stage.read(|recto| recto.has_unsaved_changes()));
