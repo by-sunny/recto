@@ -8,6 +8,7 @@ use gpui::{
     TextRun, Window, font, point, px,
 };
 use kurbo::{Affine, BezPath};
+use recto_edit::FontFamily;
 use std::borrow::Cow;
 use std::sync::{Arc, LazyLock};
 
@@ -32,11 +33,13 @@ pub fn load_fonts(cx: &App) -> Result<()> {
     text_system.add_fonts([REGULAR, MEDIUM, SEMIBOLD].map(Cow::Borrowed).to_vec())?;
     cx.background_executor()
         .spawn(async move {
-            let on_pages = PAGE_FONTS
-                .into_iter()
-                .chain([crate::signatures::HANDWRITING])
-                .map(Cow::Borrowed)
-                .collect();
+            let on_pages = [
+                FontFamily::Sans.font_file(),
+                FontFamily::Serif.font_file(),
+                FontFamily::Monospace.font_file(),
+                crate::signatures::HANDWRITING,
+            ];
+            let on_pages = on_pages.map(Cow::Borrowed).to_vec();
             if let Err(error) = text_system.add_fonts(on_pages) {
                 eprintln!("recto: {error}");
             }
@@ -227,21 +230,14 @@ static PLAIN_LETTERS: LazyLock<FontFeatures> = LazyLock::new(|| {
     ))
 });
 
-static PAGE_FONTS: [&[u8]; 3] = [
-    include_bytes!("../../recto-edit/assets/fonts/LiberationSans-Regular.ttf"),
-    include_bytes!("../../recto-edit/assets/fonts/LiberationSerif-Regular.ttf"),
-    include_bytes!("../../recto-edit/assets/fonts/LiberationMono-Regular.ttf"),
-];
-
 impl Script {
     pub fn bytes(self) -> &'static [u8] {
-        let [sans, serif, monospace] = PAGE_FONTS;
         match self {
             Self::Interface => REGULAR,
             Self::Handwriting => crate::signatures::HANDWRITING,
-            Self::Sans => sans,
-            Self::Serif => serif,
-            Self::Monospace => monospace,
+            Self::Sans => FontFamily::Sans.font_file(),
+            Self::Serif => FontFamily::Serif.font_file(),
+            Self::Monospace => FontFamily::Monospace.font_file(),
         }
     }
 

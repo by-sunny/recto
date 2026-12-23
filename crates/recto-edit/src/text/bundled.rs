@@ -22,6 +22,21 @@ pub enum FontFamily {
     Monospace,
 }
 
+static SANS_FILE: &[u8] = include_bytes!("../../assets/fonts/LiberationSans-Regular.ttf");
+static SERIF_FILE: &[u8] = include_bytes!("../../assets/fonts/LiberationSerif-Regular.ttf");
+static MONOSPACE_FILE: &[u8] = include_bytes!("../../assets/fonts/LiberationMono-Regular.ttf");
+
+impl FontFamily {
+    #[inline(never)]
+    pub fn font_file(self) -> &'static [u8] {
+        match self {
+            Self::Sans => SANS_FILE,
+            Self::Serif => SERIF_FILE,
+            Self::Monospace => MONOSPACE_FILE,
+        }
+    }
+}
+
 pub(crate) struct Face {
     data: &'static [u8],
     name: &'static str,
@@ -31,24 +46,12 @@ pub(crate) struct Face {
     units_per_em: f64,
 }
 
-static SANS: LazyLock<Face> = LazyLock::new(|| {
-    Face::load(
-        "LiberationSans",
-        include_bytes!("../../assets/fonts/LiberationSans-Regular.ttf"),
-    )
-});
-static SERIF: LazyLock<Face> = LazyLock::new(|| {
-    Face::load(
-        "LiberationSerif",
-        include_bytes!("../../assets/fonts/LiberationSerif-Regular.ttf"),
-    )
-});
-static MONOSPACE: LazyLock<Face> = LazyLock::new(|| {
-    Face::load(
-        "LiberationMono",
-        include_bytes!("../../assets/fonts/LiberationMono-Regular.ttf"),
-    )
-});
+static SANS: LazyLock<Face> =
+    LazyLock::new(|| Face::load("LiberationSans", FontFamily::Sans.font_file()));
+static SERIF: LazyLock<Face> =
+    LazyLock::new(|| Face::load("LiberationSerif", FontFamily::Serif.font_file()));
+static MONOSPACE: LazyLock<Face> =
+    LazyLock::new(|| Face::load("LiberationMono", FontFamily::Monospace.font_file()));
 
 pub(crate) fn face(family: FontFamily) -> &'static Face {
     match family {
