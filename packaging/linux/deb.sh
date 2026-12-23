@@ -54,8 +54,8 @@ Version: $version
 Architecture: amd64
 Maintainer: $maintainer
 Installed-Size: $size
-Depends: libc6 (>= $glibc), libgcc-s1, libxcb1, libxkbcommon0, libxkbcommon-x11-0, libvulkan1 | libegl1
-Recommends: mesa-vulkan-drivers | vulkan-icd, libvulkan1, libegl1, libwayland-client0, libwayland-egl1, xdg-desktop-portal, xdg-utils
+Depends: libc6 (>= $glibc), libgcc-s1, libxcb1, libxkbcommon0, libxkbcommon-x11-0, libegl1
+Recommends: libvulkan1, mesa-vulkan-drivers | vulkan-icd, libwayland-client0, libwayland-egl1, xdg-desktop-portal, xdg-utils
 Suggests: cups
 Section: text
 Priority: optional
