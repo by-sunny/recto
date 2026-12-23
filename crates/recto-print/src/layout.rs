@@ -73,7 +73,7 @@ impl Size {
         self.width > self.height
     }
 
-    fn turned(self) -> Self {
+    pub fn turned(self) -> Self {
         Self {
             width: self.height,
             height: self.width,

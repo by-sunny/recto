@@ -408,6 +408,37 @@ print-annotations = Print annotations
 print-progress = Printing page { $number } of { $count }
 print-done = Sent to printer
 print-failed = Printing failed: { $reason }
+print-automatic = Automatic
+print-pages-all = All
+print-pages-current = Current
+print-pages-range = Range
+print-borderless = Borderless
+print-searching = Looking for printers…
+print-connecting = Connecting…
+print-waiting = Waiting for the print dialog
+print-restricted-hint = The author did not intend this document to be printed. Printing is possible anyway.
+print-unprotected-hint = The password does not protect the printed pages or the copy that the print service keeps for a while.
+print-saved-unprotected = The password does not protect this file.
+print-range-beyond =
+    { $count ->
+        [one] The document has only { $count } page.
+       *[other] The document has only { $count } pages.
+    }
+print-sheet = Sheet { $number } of { $count }
+print-previous-sheet = Previous sheet
+print-next-sheet = Next sheet
+print-fewer-copies = Fewer copies
+print-more-copies = More copies
+print-smaller = Smaller
+print-larger = Larger
+print-printer-paused = The printer is paused. It prints as soon as it is resumed.
+print-problem-no-service = The print service of this computer is not running.
+print-problem-gone = The printer is no longer available.
+print-problem-refuses = The printer does not accept documents at the moment.
+print-problem-sign-in = The printer asks for a user name and password.
+print-problem-format = The printer cannot print this kind of document.
+print-problem-connection = The connection to the print service was lost.
+print-problem-page = Page { $number } cannot be drawn.
 
 settings-title = Settings
 settings-open = Settings…

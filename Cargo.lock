@@ -4776,6 +4776,7 @@ dependencies = [
  "recto-document",
  "recto-edit",
  "recto-i18n",
+ "recto-print",
  "recto-render",
  "recto-text",
  "serde_json",

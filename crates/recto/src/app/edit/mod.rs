@@ -593,6 +593,7 @@ impl Recto {
         moving |= self.settle_form(beat, now);
         moving |= self.settle_messages(beat);
         moving |= self.settle_signing(beat);
+        moving |= self.settle_printing(beat, window, cx);
         moving |= self.desk.undo_flow.advance(beat);
         moving |= self.settle_unsaved(beat);
         let panel_is_gone = self.desk.signing.as_ref().is_none_or(Signing::is_gone);
@@ -617,6 +618,7 @@ impl Recto {
         places.extend(self.glass_of_choices(scene, window));
         places.extend(self.glass_of_messages(scene));
         places.extend(self.glass_of_signing(scene));
+        places.extend(self.glass_of_printing(scene));
         places
     }
 
@@ -629,6 +631,7 @@ impl Recto {
     ) -> Vec<AnyElement> {
         [
             self.signing_panel(scene, backdrop, window, cx),
+            self.print_card(scene, backdrop, window, cx),
             self.question_element(scene, backdrop, window, cx),
         ]
         .into_iter()
@@ -649,6 +652,7 @@ impl Recto {
             self.choices(scene, backdrop, window, cx),
             self.tray(scene, backdrop, window, cx),
             self.message_element(scene, backdrop, window, cx),
+            self.print_strip(scene, backdrop, window, cx),
         ]
         .into_iter()
         .flatten()

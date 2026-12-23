@@ -98,6 +98,7 @@ impl Order {
             composition: Composition {
                 pages,
                 layout,
+                quarter_turns: job.quarter_turns,
                 annotations: job.annotations,
             },
             outcome: target.map_or_else(|| Outcome::Sent(SentJob::default()), Outcome::Saved),

@@ -404,6 +404,37 @@ print-annotations = Imprimir anotaciones
 print-progress = Imprimiendo la página { $number } de { $count }
 print-done = Enviado a la impresora
 print-failed = No se ha podido imprimir: { $reason }
+print-automatic = Automática
+print-pages-all = Todas
+print-pages-current = Actual
+print-pages-range = Intervalo
+print-borderless = Sin bordes
+print-searching = Buscando impresoras…
+print-connecting = Conectando…
+print-waiting = Esperando el cuadro de impresión
+print-restricted-hint = El autor no ha previsto que se imprima este documento. Aun así, es posible.
+print-unprotected-hint = La contraseña no protege las páginas impresas ni la copia que el servicio de impresión conserva durante un tiempo.
+print-saved-unprotected = La contraseña no protege este archivo.
+print-range-beyond =
+    { $count ->
+        [one] El documento solo tiene { $count } página.
+       *[other] El documento solo tiene { $count } páginas.
+    }
+print-sheet = Hoja { $number } de { $count }
+print-previous-sheet = Hoja anterior
+print-next-sheet = Hoja siguiente
+print-fewer-copies = Menos copias
+print-more-copies = Más copias
+print-smaller = Reducir
+print-larger = Ampliar
+print-printer-paused = La impresora está en pausa. Imprimirá cuando se reanude.
+print-problem-no-service = El servicio de impresión de este equipo no está en marcha.
+print-problem-gone = La impresora ya no está disponible.
+print-problem-refuses = La impresora no acepta documentos en este momento.
+print-problem-sign-in = La impresora pide un nombre de usuario y una contraseña.
+print-problem-format = La impresora no puede imprimir este tipo de documento.
+print-problem-connection = Se ha perdido la conexión con el servicio de impresión.
+print-problem-page = La página { $number } no se puede dibujar.
 
 settings-title = Ajustes
 settings-open = Ajustes…

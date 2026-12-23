@@ -34,7 +34,10 @@ impl Control {
         self.cancelled.load(Ordering::Relaxed)
     }
 
-    #[cfg(any(test, all(windows, feature = "system-dialogs")))]
+    #[cfg(any(
+        test,
+        all(any(windows, target_os = "macos"), feature = "system-dialogs")
+    ))]
     pub(crate) fn silent(&self) -> Self {
         Self {
             cancelled: self.cancelled.clone(),

@@ -14,6 +14,7 @@ mod pages;
 mod panel;
 mod parts;
 mod present;
+mod print;
 mod rail;
 mod reading;
 mod recollection;
@@ -139,6 +140,7 @@ pub struct Recto {
     fully_drawn: bool,
     window_title: SharedString,
     desk: edit::Desk,
+    printing: print::Printing,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -239,6 +241,7 @@ impl Recto {
             fully_drawn: false,
             window_title: SharedString::default(),
             desk: edit::Desk::default(),
+            printing: print::Printing::default(),
             focus,
             _subscriptions: subscriptions,
         };

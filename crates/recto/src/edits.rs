@@ -166,6 +166,18 @@ pub struct WorkInProgress {
 }
 
 impl WorkInProgress {
+    pub fn document(self, password: Option<&str>) -> Result<Document, SaveError> {
+        let document = self.snapshot.document()?;
+        let Some(draft) = self.draft else {
+            return Ok(document);
+        };
+        let mut session = EditSession::unlocked_with(document.clone(), password);
+        match draft.apply(&mut session) {
+            Ok(_) => session.snapshot().document(),
+            Err(_) => Ok(document),
+        }
+    }
+
     pub fn to_bytes(&self, password: Option<&str>) -> Result<Vec<u8>, SaveError> {
         let Some(draft) = self.draft.clone() else {
             return self.snapshot.to_bytes();

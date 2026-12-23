@@ -341,6 +341,11 @@ impl Recto {
                 return;
             }
         };
+        if focused == self.focus && focused != owner && self.focus_of_dialog(cx).is_some() {
+            self.unseen_focus = None;
+            owner.focus(window, cx);
+            return;
+        }
         if focused.is_rendered(window) {
             self.unseen_focus = None;
         } else if self.unseen_focus.as_ref() != Some(&focused) {
