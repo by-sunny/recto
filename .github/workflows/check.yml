@@ -59,3 +59,18 @@ jobs:
       - name: Show how the printing test went on Windows
         if: ${{ runner.os == 'Windows' && !cancelled() }}
         run: cargo test --workspace --locked --lib chosen_pages_arrive_in_a_file -- --nocapture
+      - name: Show where a program crashed on macOS
+        if: ${{ failure() && runner.os == 'macOS' }}
+        shell: python3 {0}
+        run: |
+          import json, pathlib, time
+          time.sleep(20)
+          for report in pathlib.Path.home().glob("Library/Logs/DiagnosticReports/*.ips"):
+              body = json.loads(report.read_text().split("\n", 1)[1])
+              images = body["usedImages"]
+              print(report.name, body.get("exception"), body.get("termination"), body.get("asi"))
+              for thread in body["threads"]:
+                  if thread.get("triggered"):
+                      print("thread", thread.get("name"), thread.get("queue"))
+                      for frame in thread["frames"][:80]:
+                          print("  ", images[frame["imageIndex"]].get("name"), frame.get("symbol", hex(frame["imageOffset"])))
