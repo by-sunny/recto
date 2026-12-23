@@ -48,5 +48,8 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 [target.'cfg(not(windows))'.dev-dependencies]
 gpui_renderer_wgpu = { workspace = true, features = ["test-support"] }
 
+[build-dependencies]
+embed-resource = "3.0"
+
 [lints]
 workspace = true

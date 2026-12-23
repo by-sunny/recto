@@ -1,0 +1,22 @@
+Recto, a viewer for PDF documents
+
+To install it for the current user, open a terminal in this folder and run:
+
+    ./install.sh
+
+The program goes to ~/.local/bin, its menu entry and its icons go to
+~/.local/share. Administrator rights are not needed. The program that opens PDF
+documents by default stays the same.
+
+To remove it later:
+
+    ~/.local/share/doc/recto/uninstall.sh
+
+Recto also runs without being installed: bin/recto
+
+It needs glibc 2.34 or newer (for example Ubuntu 22.04, Debian 12 or Fedora 35),
+the libraries libxcb, libxkbcommon and libxkbcommon-x11, and a graphics driver
+for Vulkan or OpenGL. The dialogs for opening, saving and printing come from the
+desktop portal (xdg-desktop-portal).
+
+The licences are in share/doc/recto.

@@ -20,7 +20,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread::{self, JoinHandle};
 
 const NAME: &str = "Recto";
-const APP_ID: &str = "recto";
+const APP_ID: &str = "io.github.by_sunny.recto";
 const LEAST: Size<Pixels> = size(px(480.0), px(360.0));
 const LARGEST: Size<Pixels> = size(px(8000.0), px(8000.0));
 const USUAL_SHAPE: WindowShape = WindowShape {

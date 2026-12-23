@@ -1,0 +1,47 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Recto
+GenericName=PDF Viewer
+GenericName[de]=PDF-Betrachter
+GenericName[es]=Visor de PDF
+GenericName[fr]=Lecteur PDF
+GenericName[it]=Lettore PDF
+GenericName[pl]=Przeglądarka PDF
+GenericName[pt_BR]=Leitor de PDF
+GenericName[tr]=PDF Görüntüleyici
+Comment=View, annotate and fill in PDF documents
+Comment[de]=PDF-Dokumente ansehen, mit Anmerkungen versehen und ausfüllen
+Comment[es]=Ver, anotar y rellenar documentos PDF
+Comment[fr]=Lire, annoter et remplir des documents PDF
+Comment[it]=Leggi, annota e compila documenti PDF
+Comment[pl]=Przeglądanie i wypełnianie dokumentów PDF oraz dodawanie adnotacji
+Comment[pt_BR]=Leia, anote e preencha documentos PDF
+Comment[tr]=PDF belgelerini görüntüleyin, doldurun ve açıklama ekleyin
+Exec=recto %F
+Icon=io.github.by_sunny.recto
+Terminal=false
+StartupNotify=false
+StartupWMClass=io.github.by_sunny.recto
+Categories=Office;Viewer;
+MimeType=application/pdf;
+Keywords=pdf;viewer;reader;document;annotate;highlight;form;signature;
+Keywords[de]=pdf;betrachter;leser;dokument;anmerkung;hervorheben;formular;unterschrift;
+Keywords[es]=pdf;visor;lector;documento;anotar;resaltar;formulario;firma;
+Keywords[fr]=pdf;lecteur;visionneuse;document;annoter;surligner;formulaire;signature;
+Keywords[it]=pdf;lettore;visualizzatore;documento;annotare;evidenziare;modulo;firma;
+Keywords[pl]=pdf;przeglądarka;czytnik;dokument;adnotacja;wyróżnianie;formularz;podpis;
+Keywords[pt_BR]=pdf;leitor;visualizador;documento;anotar;destacar;formulário;assinatura;
+Keywords[tr]=pdf;görüntüleyici;okuyucu;belge;açıklama;vurgulama;form;imza;
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=New Window
+Name[de]=Neues Fenster
+Name[es]=Nueva ventana
+Name[fr]=Nouvelle fenêtre
+Name[it]=Nuova finestra
+Name[pl]=Nowe okno
+Name[pt_BR]=Nova janela
+Name[tr]=Yeni Pencere
+Exec=recto --new-window
