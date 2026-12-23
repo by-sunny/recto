@@ -1,6 +1,7 @@
 mod address;
 mod album;
 mod app;
+pub mod complaints;
 mod contents;
 mod controls;
 mod disk;

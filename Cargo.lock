@@ -4772,6 +4772,7 @@ dependencies = [
  "gpui_renderer_wgpu",
  "image",
  "kurbo",
+ "log",
  "memory-stats",
  "miniz_oxide 0.8.9",
  "objc2-app-kit 0.3.2",
