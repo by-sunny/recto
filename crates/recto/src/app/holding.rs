@@ -56,9 +56,12 @@ pub(super) fn hear_release(app: &Entity<Recto>, window: &mut Window) {
         }
     });
     let app = app.clone();
-    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
         if phase.capture() && event.button == MouseButton::Left {
-            app.update(cx, |app, cx| app.notice_release(cx));
+            app.update(cx, |app, cx| {
+                app.notice_release(cx);
+                app.open_arrived(window, cx);
+            });
         }
     });
 }
