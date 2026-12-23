@@ -7,7 +7,7 @@ use super::rows::{
 use super::text_of;
 use crate::app::Recto;
 use crate::app::frame::Scene;
-use crate::app::parts::{Pill, Surface, drawing, glass, place, snapped};
+use crate::app::parts::{Pill, Surface, drawing, glass, hairline, place, snapped};
 use crate::chrome::Rect;
 use crate::controls::Control;
 use crate::glass::{Backdrop, denser};
@@ -648,11 +648,8 @@ impl Recto {
             }
             Row::FirstRule | Row::SecondRule => {
                 let line = drawing(move |bounds, window, _| {
-                    let hairline = px(1.0 / window.scale_factor());
-                    let line = Bounds {
-                        origin: point(bounds.left() + px(INSET), bounds.center().y),
-                        size: size(bounds.size.width - px(INSET * 2.0), hairline),
-                    };
+                    let from = point(bounds.left() + px(INSET), bounds.center().y);
+                    let line = hairline(from, bounds.size.width - px(INSET * 2.0), window);
                     window.paint_quad(fill(line, faded(palette.line, 0.8)));
                 });
                 vec![line.into_any_element()]

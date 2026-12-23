@@ -2,7 +2,7 @@ use super::card::List;
 use super::rows::{Easel, INSET, LISTED, Listed, ROW};
 use super::view::{RULE, paint_thumb, roll};
 use crate::app::Recto;
-use crate::app::parts::{Touchable, drawing, place};
+use crate::app::parts::{Touchable, drawing, hairline, hairline_at_foot, place};
 use crate::chrome::Rect;
 use crate::controls::Control;
 use crate::icons::Icon;
@@ -10,9 +10,7 @@ use crate::lettering::{Face, Ink, Lettering};
 use crate::motion::{Spring, unit};
 use crate::printing::PrintControl;
 use crate::theme::{faded, laid_over};
-use gpui::{
-    AnyElement, Bounds, Context, Role, SharedString, Window, fill, point, prelude::*, px, size,
-};
+use gpui::{AnyElement, Context, Role, SharedString, Window, fill, point, prelude::*, px};
 use recto_i18n::Texts;
 use recto_print::{Paper, Printer};
 
@@ -160,12 +158,9 @@ impl Recto {
             .children(rows)
             .child(drawing(move |bounds, window, _| {
                 if loaded > 0 {
-                    let hairline = px(1.0 / window.scale_factor());
                     let y = loaded as f32 * LISTED + RULE / 2.0 - scrolled;
-                    let line = Bounds {
-                        origin: bounds.origin + point(px(INSET), px(y)),
-                        size: size(bounds.size.width - px(INSET * 2.0), hairline),
-                    };
+                    let from = bounds.origin + point(px(INSET), px(y));
+                    let line = hairline(from, bounds.size.width - px(INSET * 2.0), window);
                     window.paint_quad(fill(line, faded(palette.line, 0.8)));
                 }
                 paint_thumb(bounds, (content, scrolled), &palette, window);
@@ -215,11 +210,7 @@ impl Recto {
             .child(drawing(move |bounds, window, _| {
                 let left = bounds.center().x - px(text.width() / 2.0);
                 text.paint(left, bounds.center().y, Ink::new(palette.ink), window);
-                let hairline = px(1.0 / window.scale_factor());
-                let edge = Bounds {
-                    origin: point(bounds.left() + px(INSET), bounds.bottom() - hairline),
-                    size: size(bounds.size.width - px(INSET * 2.0), hairline),
-                };
+                let edge = hairline_at_foot(bounds, INSET, window);
                 window.paint_quad(fill(edge, faded(palette.line, line)));
             }))
             .child(back)

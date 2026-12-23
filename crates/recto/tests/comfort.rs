@@ -665,6 +665,33 @@ fn every_page_of_the_panel_opens_everywhere(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn no_line_is_lost_on_a_screen_with_a_broken_scale(cx: &mut TestAppContext) {
+    let mut stage = Stage::open(cx, 1280.0, 900.0);
+    stage.show(&[Sample::of_pages(3).file("One.pdf")]);
+    let handle = stage.cx.update(|window, _| window.window_handle());
+    for page in [Page::Menu, Page::View, Page::Settings, Page::Info] {
+        let lines = [2.0, 1.0, 1.25, 1.5, 1.75].map(|scale| {
+            stage.cx.simulate_window_scale_factor_change(handle, scale);
+            stage.settle();
+            open_page(&mut stage, page);
+            let quads = stage.cx.update(|window, _| window.painted_quads());
+            let count = quads
+                .iter()
+                .map(|quad| quad.bounds.size)
+                .filter(|size| {
+                    (size.height.as_f32() - 1.0).abs() < 0.01 && size.width.as_f32() > 100.0
+                })
+                .count();
+            stage.keys("escape");
+            stage.settle();
+            count
+        });
+        assert!(lines[0] > 0, "{page:?}");
+        assert_eq!(lines, [lines[0]; 5], "{page:?}");
+    }
+}
+
+#[gpui::test]
 fn random_comfort_never_breaks_anything(cx: &mut TestAppContext) {
     const KEYS: [&str; 34] = [
         "f5",
