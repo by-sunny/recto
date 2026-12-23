@@ -12,6 +12,7 @@ use recto_document::{PageGeometry, PagePoint, PageRect};
 const PRINT: i64 = 1 << 2;
 const NO_ZOOM: i64 = 1 << 3;
 const NO_ROTATE: i64 = 1 << 4;
+pub(super) const SIGNATURE_MARK: &str = "XXRectoSignature";
 
 pub(crate) struct Rewritten {
     pub dictionary: Dictionary,
@@ -47,6 +48,9 @@ pub(crate) fn write_added(
         dictionary.set("IT", Value::name("FreeTextTypewriter"));
     } else if !annotation.comment.is_empty() {
         dictionary.set("Contents", Value::text(&annotation.comment));
+    }
+    if annotation.is_signature {
+        dictionary.set(SIGNATURE_MARK, Value::Boolean(true));
     }
     write_date(&mut dictionary, annotation);
     redraw(

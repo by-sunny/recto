@@ -103,6 +103,15 @@ fn first_letters(text: &str) -> String {
 }
 
 impl Recto {
+    pub fn names_of_annotations(&self) -> Vec<&'static str> {
+        let edits = self.edits();
+        edits
+            .into_iter()
+            .flat_map(|edits| edits.catalogue.all())
+            .map(|annotation| self.name_of_annotation(annotation))
+            .collect()
+    }
+
     pub fn listed_annotations(&self) -> usize {
         self.desk.list.rows.len()
     }
@@ -114,6 +123,7 @@ impl Recto {
 
     pub(super) fn icon_of_annotation(&self, annotation: &Annotation) -> Icon {
         match &annotation.content {
+            _ if annotation.is_signature => Icon::Signature,
             AnnotationContent::Markup { style, .. } => icon_of_line(*style),
             AnnotationContent::Note { .. } => Icon::Note,
             AnnotationContent::Ink { .. } => Icon::Draw,
@@ -127,6 +137,7 @@ impl Recto {
         use recto_edit::MarkupStyle;
         let texts = self.texts;
         match &annotation.content {
+            _ if annotation.is_signature => texts.list_signature(),
             AnnotationContent::Markup { style, .. } => match style {
                 MarkupStyle::Highlight => texts.list_highlight(),
                 MarkupStyle::Underline => texts.list_underline(),

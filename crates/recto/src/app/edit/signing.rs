@@ -470,7 +470,9 @@ impl Recto {
             return false;
         };
         let content = kept.shape.placed_around(at);
-        let new = NewAnnotation::new(page, content).with_color(self.desk.color_of(Tool::Signature));
+        let new = NewAnnotation::new(page, content)
+            .with_color(self.desk.color_of(Tool::Signature))
+            .as_signature();
         let Some(id) = self.change(|changes| changes.add(new), cx) else {
             return false;
         };

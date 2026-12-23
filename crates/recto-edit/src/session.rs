@@ -264,6 +264,7 @@ impl EditSession {
             author: self.author.clone(),
             modified: Some(now),
             reply_to: None,
+            is_signature: new.is_signature,
         };
         let moment = now
             .duration_since(UNIX_EPOCH)
@@ -462,6 +463,7 @@ fn check_change(current: &Annotation, changed: &Annotation) -> Result<(), EditEr
     require(
         changed.author == current.author
             && changed.reply_to == current.reply_to
+            && changed.is_signature == current.is_signature
             && changed.abilities == current.abilities,
     )?;
     check_opacity(changed.opacity)?;
