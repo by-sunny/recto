@@ -1,7 +1,7 @@
 use gpui::{App, GpuSpecs, Window};
 
 const SOFTWARE_VULKAN: &str = "llvmpipe";
-const FIRST_MESA_THAT_SHOWS_IT: u32 = 24;
+const FIRST_MESA_THAT_SHOWS_IT: [u32; 3] = [24, 0, 2];
 
 pub fn avoid_an_invisible_window(window: &Window, cx: &App) {
     let is_invisible = cx.compositor_name() == "X11"
@@ -19,9 +19,16 @@ fn draws_in_vain(specs: &GpuSpecs) -> bool {
             .is_some_and(|version| version < FIRST_MESA_THAT_SHOWS_IT)
 }
 
-fn mesa_version(information: &str) -> Option<u32> {
+fn mesa_version(information: &str) -> Option<[u32; 3]> {
     let (_, version) = information.split_once("Mesa ")?;
-    version.split('.').next()?.parse().ok()
+    let mut numbers = version
+        .split(|letter: char| !letter.is_ascii_digit())
+        .map_while(|number| number.parse().ok());
+    Some([
+        numbers.next()?,
+        numbers.next()?,
+        numbers.next().unwrap_or(0),
+    ])
 }
 
 #[cfg(target_os = "linux")]
@@ -72,6 +79,7 @@ mod tests {
         for old in [
             "Mesa 22.3.6 (LLVM 15.0.6)",
             "Mesa 23.2.1-1ubuntu3.1~22.04.4 (LLVM 15.0.7)",
+            "Mesa 24.0.1 (LLVM 17.0.6)",
         ] {
             assert!(draws_in_vain(&specs("llvmpipe", old)), "{old}");
         }
@@ -80,7 +88,8 @@ mod tests {
     #[test]
     fn every_other_driver_is_kept() {
         for (driver, information) in [
-            ("llvmpipe", "Mesa 24.0.9 (LLVM 17.0.6)"),
+            ("llvmpipe", "Mesa 24.0.2 (LLVM 17.0.6)"),
+            ("llvmpipe", "Mesa 24.1 (LLVM 17.0.6)"),
             ("llvmpipe", "Mesa 25.2.8-0ubuntu0.24.04.5 (LLVM 20.1.2)"),
             ("llvmpipe", ""),
             ("radv", "Mesa 22.3.6"),
