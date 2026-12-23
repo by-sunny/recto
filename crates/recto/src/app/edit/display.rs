@@ -154,7 +154,12 @@ impl Recto {
     }
 
     pub(in crate::app) fn prepare_edits(&mut self, id: TabId, cx: &mut Context<Self>) {
-        self.prepare_edits_after(id, AFTER_FIRST_PAGE, cx);
+        let rest = if self.has_early_steps() {
+            Duration::ZERO
+        } else {
+            AFTER_FIRST_PAGE
+        };
+        self.prepare_edits_after(id, rest, cx);
     }
 
     pub(super) fn prepare_edits_after(
