@@ -2,12 +2,14 @@ use crate::text::bundled::{FontFamily, face};
 use crate::text::encoding::{CharacterTable, character_table, windows_character};
 use crate::text::standard_widths::{SANS_BOLD, SERIF_BOLD, SERIF_BOLD_ITALIC, SERIF_ITALIC};
 use recto_document::hayro_syntax::object::{Array, Dict, Name, Number, Stream};
+use recto_document::unpack_within;
 use skrifa::{FontRef, GlyphId, MetadataProvider};
 use std::collections::HashMap;
 
 const FIXED_PITCH: u32 = 1;
 const SERIF: u32 = 1 << 1;
 const SYMBOL_OFFSET: u32 = 0xF000;
+const LARGEST_FONT: usize = 64 << 20;
 
 #[derive(Debug, Clone)]
 pub(crate) struct DocumentFont {
@@ -47,7 +49,7 @@ impl DocumentFont {
             return None;
         }
         let program = match descriptor.get::<Stream<'_>>("FontFile2") {
-            Some(program) => Some(program.decoded_data().ok()?),
+            Some(program) => Some(unpack_within(&program, LARGEST_FONT)?),
             None => None,
         };
         let program = match &program {

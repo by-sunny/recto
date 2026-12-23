@@ -12,6 +12,10 @@ publish.workspace = true
 hayro-syntax.workspace = true
 kurbo.workspace = true
 thiserror.workspace = true
+zlib-rs = { version = "0.6.10", default-features = false, features = ["rust-allocator"] }
+
+[dev-dependencies]
+miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
 
 [lints]
 workspace = true

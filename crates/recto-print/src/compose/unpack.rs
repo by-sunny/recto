@@ -2,9 +2,9 @@ use super::copy::stream_data;
 use miniz_oxide::deflate::compress_to_vec_zlib;
 use miniz_oxide::inflate::{TINFLStatus, decompress_to_vec_zlib_with_limit};
 use recto_document::hayro_syntax::object::{Name, Object, Stream};
+use std::borrow::Cow;
 
 const CONTENT_LIMIT: usize = 256 * 1024 * 1024;
-const PACKED_CONTENT_LIMIT: usize = 16 * 1024 * 1024;
 const COMPRESSION_LEVEL: u8 = 1;
 
 pub(super) fn pack(content: &[u8], entries: &mut Vec<u8>) -> Vec<u8> {
@@ -45,10 +45,5 @@ fn unpack_within(stream: &Stream<'_>, limit: usize) -> Option<Vec<u8>> {
             Err(_) => {}
         }
     }
-    let packed = stream_data(stream);
-    if packed.len() > PACKED_CONTENT_LIMIT {
-        return None;
-    }
-    let data = stream.decoded_data().ok()?;
-    (data.len() <= limit).then(|| data.into_owned())
+    recto_document::unpack_within(stream, limit).map(Cow::into_owned)
 }
