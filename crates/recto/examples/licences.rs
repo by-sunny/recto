@@ -271,6 +271,11 @@ fn main() -> Outcome<()> {
     collection.add("Caveat", "2.000", "OFL-1.1", &caveat);
     let liberation = fs::read_to_string(own.join("../recto-edit/assets/fonts/LICENSE"))?;
     collection.add("Liberation Fonts", "2.1.5", "OFL-1.1", &liberation);
+    let models = own.join("../recto-ocr/models");
+    let [origin, licence] =
+        ["ORIGIN.txt", "LICENSE.txt"].map(|name| fs::read_to_string(models.join(name)));
+    let text = format!("{}\n\n\n{}", origin?.trim(), licence?.trim());
+    collection.add("PP-OCRv6 (modified)", "", "Apache-2.0", &text);
     let target = own.join("assets/licences.json");
     let written = serde_json::to_string(&collection.to_json())?;
     if std::env::args().any(|argument| argument == "--check") {
