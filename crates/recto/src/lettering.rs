@@ -51,6 +51,21 @@ pub fn load_fonts(cx: &App) -> Result<()> {
     Ok(())
 }
 
+pub fn warm_up(scripts: impl IntoIterator<Item = Script>, cx: &App) {
+    let fonts: Vec<Font> = scripts.into_iter().map(Script::font).collect();
+    if fonts.is_empty() {
+        return;
+    }
+    let text_system = cx.text_system().clone();
+    cx.background_executor()
+        .spawn(async move {
+            for font in fonts {
+                text_system.prewarm_fonts(&[font]);
+            }
+        })
+        .detach();
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Face {
     pub size: f32,

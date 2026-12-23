@@ -1,5 +1,7 @@
+use super::writing::script_of;
 use crate::app::{Recto, TabId};
 use crate::edits::{Catalogue, Changes, Edits, Overview};
+use crate::lettering::warm_up;
 use crate::motion::Beat;
 use crate::session::{Reader, Tab};
 use gpui::{Context, Window};
@@ -211,6 +213,7 @@ impl Recto {
         };
         let is_untouched = edits.is_untouched();
         edits.become_ready(prepared.overview);
+        warm_up(edits.families_to_write_in().into_iter().map(script_of), cx);
         if let Some((document, pages)) = prepared.display {
             if is_untouched {
                 reader.renderer.replace_document(document, &pages);

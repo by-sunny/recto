@@ -3,8 +3,8 @@ use crate::motion::{Beat, Spring};
 use recto_document::{Document, PagePoint, PageRect};
 use recto_edit::{
     Annotation, AnnotationContent, AnnotationId, Color, Drawing, EditError, EditSession, FieldId,
-    FieldKind, FieldPreview, FieldValue, FormField, MarkupStyle, NewAnnotation, Quad, SaveError,
-    Snapshot,
+    FieldKind, FieldPreview, FieldValue, FontFamily, FormField, MarkupStyle, NewAnnotation, Quad,
+    SaveError, Snapshot,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
@@ -518,6 +518,10 @@ impl Edits {
         &self.fields
     }
 
+    pub fn families_to_write_in(&self) -> Vec<FontFamily> {
+        families_to_write_in(&self.fields)
+    }
+
     pub fn field(&self, id: FieldId) -> Option<&FormField> {
         self.fields.get(*self.places.get(&id)?)
     }
@@ -864,9 +868,51 @@ impl Overlap {
     }
 }
 
+fn families_to_write_in(fields: &[FormField]) -> Vec<FontFamily> {
+    let takes_letters = |field: &&FormField| {
+        matches!(field.kind, FieldKind::Text(_) | FieldKind::DropDown { .. }) && field.is_fillable()
+    };
+    let mut families = Vec::new();
+    for field in fields.iter().filter(takes_letters) {
+        if !families.contains(&field.style.font) {
+            families.push(field.style.font);
+        }
+    }
+    families
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_fonts_of_fields_that_take_letters_are_warmed_up() {
+        let field = |number: usize, entries: &str| {
+            format!(
+                "{number} 0 obj\n<</Type/Annot/Subtype/Widget/T(f{number})/Rect[0 0 90 20]{entries}>>\nendobj\n"
+            )
+        };
+        let file = [
+            "%PDF-1.7\n1 0 obj\n<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[4 0 R 5 0 R 6 0 R 7 0 R]\
+             /DA(/Helv 10 Tf 0 g)/DR<</Font<</Helv<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>\
+             /Cour<</Type/Font/Subtype/Type1/BaseFont/Courier>>\
+             /Time<</Type/Font/Subtype/Type1/BaseFont/Times-Roman>>>>>>>>>>\nendobj\n\
+             2 0 obj\n<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 595 842]>>\nendobj\n\
+             3 0 obj\n<</Type/Page/Parent 2 0 R/Annots[4 0 R 5 0 R 6 0 R 7 0 R]>>\nendobj\n"
+                .to_owned(),
+            field(4, "/FT/Tx/DA(/Cour 10 Tf 0 g)"),
+            field(5, "/FT/Tx/DA(/Cour 10 Tf 0 g)"),
+            field(6, "/FT/Tx/Ff 1/DA(/Time 10 Tf 0 g)"),
+            field(7, "/FT/Btn/DA(/Helv 10 Tf 0 g)"),
+            "trailer\n<</Root 1 0 R/Size 8>>\n%%EOF\n".to_owned(),
+        ]
+        .concat();
+        let document = Document::from_bytes(file.into_bytes(), None).expect("the form opens");
+        let fields = EditSession::new(document).fields();
+        assert_eq!(fields.len(), 4);
+        assert_eq!(families_to_write_in(&fields), [FontFamily::Monospace]);
+        assert!(families_to_write_in(&fields[2..]).is_empty());
+    }
 
     fn area(left: f32, right: f32) -> Quad {
         Quad::from(PageRect {
