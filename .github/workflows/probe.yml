@@ -1,0 +1,39 @@
+name: Probe
+
+on:
+  push:
+    branches: [debian]
+    paths:
+      - ".github/probe/**"
+      - ".github/workflows/probe.yml"
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  DEBIAN_12: debian:12@sha256:b67460dbc208490b4a9bc304fbf64bdbba683ac535343686e2fe5639eeffd9e6
+  UBUNTU_22: ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 51269130083 --name recto-linux-x86_64 --dir dist
+      - run: |
+          run() {
+            docker run --rm --cap-add SYS_PTRACE --volume "$PWD:$PWD" --workdir "$PWD" "$1" \
+              .github/probe/inside.sh "probe/$2" "$(cat .github/probe/script)" > "$2.txt" 2>&1
+          }
+          run "$DEBIAN_12" debian & run "$UBUNTU_22" ubuntu & wait
+          cat debian.txt; echo ======; cat ubuntu.txt
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: probe
+          path: probe/
+          retention-days: 1
