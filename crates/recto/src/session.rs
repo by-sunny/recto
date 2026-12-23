@@ -1,3 +1,4 @@
+use crate::album::Album;
 use crate::app::Finding;
 use crate::app::{Facts, Hints, Saves, Sheltered};
 use crate::arrangement::{Arrangement, PIXELS_PER_POINT, PageLayout};
@@ -71,6 +72,7 @@ pub struct Opened {
     pages: Arrangement,
     renderer: Renderer<Picture>,
     turned: TurnedPictures,
+    album: Album,
     updates: UnboundedReceiver<Update>,
     password: Option<String>,
     stamp: Option<Stamp>,
@@ -85,8 +87,11 @@ impl Opened {
         };
         let turned = TurnedPictures::default();
         let turning = turned.clone();
+        let album = Album::default();
+        let collected = album.clone();
         let into_picture = move |pixels| {
             let picture = into_picture(pixels);
+            collected.add(&picture);
             turning.turn(&picture);
             picture
         };
@@ -98,6 +103,7 @@ impl Opened {
             document,
             renderer,
             turned,
+            album,
             updates,
             password: password.map(str::to_owned),
             stamp,
@@ -184,6 +190,7 @@ pub struct Reader {
     pub viewport: Viewport,
     pub renderer: Renderer<Picture>,
     pub turned: TurnedPictures,
+    album: Album,
     pub unturned: RefCell<Vec<Picture>>,
     pub whirl: Option<Whirl>,
     pub contents: Vec<OutlineItem>,
@@ -233,6 +240,7 @@ impl Reader {
             mut pages,
             renderer,
             turned,
+            album,
             updates,
             password,
             stamp,
@@ -264,6 +272,7 @@ impl Reader {
             viewport,
             renderer,
             turned,
+            album,
             unturned: RefCell::default(),
             whirl: None,
             contents: Vec::new(),
@@ -373,6 +382,12 @@ impl Reader {
         if !links.is_empty() {
             self.links.insert(page, links);
         }
+    }
+
+    pub fn all_pictures(&self) -> Vec<Picture> {
+        let mut pictures = self.album.pictures();
+        pictures.extend(self.turned.begin(self.pages.turns()));
+        pictures
     }
 
     pub fn come_forward(&self) {

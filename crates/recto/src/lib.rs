@@ -1,4 +1,5 @@
 mod address;
+mod album;
 mod app;
 mod contents;
 mod controls;

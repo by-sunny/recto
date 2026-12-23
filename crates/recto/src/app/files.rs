@@ -305,6 +305,9 @@ impl Recto {
             }
         }
         let tab = self.tabs.remove(position);
+        if let Some(reader) = tab.reader() {
+            self.unneeded.extend(reader.all_pictures());
+        }
         self.note_session(cx);
         self.controls
             .forget(|control| control == Control::Tab(id) || control == Control::CloseTab(id));
