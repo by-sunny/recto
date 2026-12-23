@@ -4764,6 +4764,7 @@ name = "recto"
 version = "0.1.0"
 dependencies = [
  "ashpd 0.13.13",
+ "embed-resource",
  "futures-channel",
  "futures-util",
  "gpui",
@@ -4771,6 +4772,7 @@ dependencies = [
  "gpui_renderer_wgpu",
  "image",
  "kurbo",
+ "objc2-app-kit 0.3.2",
  "recto-document",
  "recto-edit",
  "recto-i18n",
@@ -4783,6 +4785,7 @@ dependencies = [
  "unicode-normalization",
  "unicode-segmentation",
  "url",
+ "windows 0.62.2",
 ]
 
 [[package]]

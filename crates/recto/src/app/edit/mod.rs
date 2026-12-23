@@ -1,5 +1,6 @@
 pub(super) mod bar;
 pub(super) mod display;
+pub(super) mod early;
 pub(super) mod finding;
 pub(super) mod forms;
 pub mod keys;
@@ -28,6 +29,7 @@ use crate::motion::{Beat, Spring};
 use crate::recovery::Rescued;
 use crate::signatures::Kept;
 use bar::{Bar, Tray, beads_of_tool};
+use early::Early;
 use forms::FormDesk;
 use gpui::{AnyElement, Context, CursorStyle, MouseDownEvent, Pixels, Point, Task, Window};
 use list::ListView;
@@ -94,6 +96,7 @@ pub(super) struct Desk {
     pub letters: Letters,
     pub inkwell: Spring,
     pub act: Option<Act>,
+    early: Option<Early>,
     pub marking: Option<Sweep>,
     pub ink_run: Option<InkRun>,
     pub picked: Option<Picked>,
@@ -135,6 +138,7 @@ impl Default for Desk {
             },
             inkwell: Spring::share(0.0, 0.26),
             act: None,
+            early: None,
             marking: None,
             ink_run: None,
             picked: None,
@@ -582,6 +586,7 @@ impl Recto {
         cx: &mut Context<Self>,
     ) -> bool {
         let now = cx.background_executor().now();
+        self.answer_early(window, cx);
         let mut moving = self.settle_edits(beat);
         moving |= self.settle_rows(beat, window);
         moving |= self.settle_card(beat);
@@ -656,6 +661,7 @@ impl Recto {
 
     pub(super) fn drop_everything_picked(&mut self) {
         self.desk.act = None;
+        self.desk.early = None;
         self.desk.marking = None;
         self.desk.ink_run = None;
         self.desk.picked = None;

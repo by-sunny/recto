@@ -407,14 +407,9 @@ impl Recto {
             .is_some_and(|pictures| pictures.pages().next().is_some())
     }
 
-    pub(in crate::app) fn focus_own_print_dialog(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(card) = self.printing.card.as_ref().filter(|card| card.is_open) {
-            card.focus.focus(window, cx);
-        }
+    pub(in crate::app) fn focus_of_print_card(&self) -> Option<FocusHandle> {
+        let card = self.printing.card.as_ref().filter(|card| card.is_open)?;
+        Some(card.focus.clone())
     }
 
     pub(super) fn prepare_card(

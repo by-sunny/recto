@@ -1,0 +1,35 @@
+pkgname=recto
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc="Viewer for PDF documents with annotations and forms"
+arch=(x86_64)
+url="https://github.com/by-sunny/recto"
+license=("MIT OR Apache-2.0")
+depends=(glibc hicolor-icon-theme libgcc libxcb libxkbcommon libxkbcommon-x11 vulkan-icd-loader)
+makedepends=(cargo python)
+optdepends=(
+    "vulkan-driver: drawing with the graphics card"
+    "xdg-desktop-portal: dialogs for opening, saving and printing"
+    "cups: printing"
+    "xdg-utils: opening web links"
+)
+options=(!debug !lto)
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=(@DIGEST@)
+
+prepare() {
+    cd "$pkgname-$pkgver"
+    cargo fetch --locked --target "$CARCH-unknown-linux-gnu"
+}
+
+build() {
+    cd "$pkgname-$pkgver"
+    export CARGO_TARGET_DIR="${RECTO_TARGET_FOLDER:-target}"
+    cargo build --frozen --release --package recto
+}
+
+package() {
+    cd "$pkgname-$pkgver"
+    packaging/linux/stage.sh "${RECTO_TARGET_FOLDER:-target}/release/recto" \
+        "$pkgdir/usr" "share/licenses/$pkgname"
+}

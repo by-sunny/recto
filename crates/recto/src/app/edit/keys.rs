@@ -5,7 +5,7 @@ use crate::controls::Control;
 use crate::keys::main_key;
 use crate::markup::beads::EditControl;
 use crate::printing::PrintControl;
-use gpui::{App, Context, Div, KeyBinding, Window, actions, prelude::*};
+use gpui::{App, Context, Div, FocusHandle, KeyBinding, Window, actions, prelude::*};
 use recto_edit::MarkupStyle;
 use recto_text::{Selection, TextLayer};
 
@@ -50,12 +50,13 @@ actions!(
 );
 
 const DIALOG: &str = "RectoDialog";
+const OUTSIDE_FIELDS: &str = "Pages && !FormButton && !LockedField";
 const NUDGE: f32 = 1.0;
 const FAR_NUDGE: f32 = 10.0;
 
 pub(crate) fn bind_keys(cx: &mut App) {
     let window = Some(crate::actions::WINDOW);
-    let pages = Some(crate::actions::PAGES);
+    let letters = Some(OUTSIDE_FIELDS);
     let picked = Some("Picked");
     let button = Some("FormButton");
     let selection = Some("TextSelection");
@@ -70,14 +71,14 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new(main_key!("y"), Redo, window),
         KeyBinding::new(main_key!("s"), Save, window),
         KeyBinding::new(main_key!("shift-s"), SaveAs, window),
-        KeyBinding::new("h", Highlight, pages),
-        KeyBinding::new("u", Underline, pages),
-        KeyBinding::new("k", StrikeOut, pages),
-        KeyBinding::new("w", Squiggle, pages),
-        KeyBinding::new("d", DrawFreely, pages),
-        KeyBinding::new("t", WriteText, pages),
-        KeyBinding::new("n", AddNote, pages),
-        KeyBinding::new("s", Sign, pages),
+        KeyBinding::new("h", Highlight, letters),
+        KeyBinding::new("u", Underline, letters),
+        KeyBinding::new("k", StrikeOut, letters),
+        KeyBinding::new("w", Squiggle, letters),
+        KeyBinding::new("d", DrawFreely, letters),
+        KeyBinding::new("t", WriteText, letters),
+        KeyBinding::new("n", AddNote, letters),
+        KeyBinding::new("s", Sign, letters),
         KeyBinding::new("enter", PlaceHere, placing),
         KeyBinding::new("shift-right", LongerRight, selection),
         KeyBinding::new("shift-left", LongerLeft, selection),
@@ -122,6 +123,8 @@ impl Recto {
             "Pages Picked"
         } else if self.desk.form.active.is_some() {
             "Pages FormButton"
+        } else if self.desk.form.has_refused {
+            "Pages LockedField"
         } else if self.has_selection() {
             "Pages TextSelection"
         } else if self.mode == Mode::Markup
@@ -163,6 +166,12 @@ impl Recto {
         } else {
             true
         }
+    }
+
+    pub(in crate::app) fn focus_of_dialog(&self, cx: &App) -> Option<FocusHandle> {
+        self.focus_of_question()
+            .or_else(|| self.focus_of_signing(cx))
+            .or_else(|| self.focus_of_print_card())
     }
 
     fn has_selection(&self) -> bool {

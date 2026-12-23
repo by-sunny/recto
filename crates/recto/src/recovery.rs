@@ -97,11 +97,7 @@ impl Shelter {
             self.base_length = Some(base.len());
         }
         let head = format!("{VERSION}\n{} {:x}\n", on_disk.length, on_disk.sum);
-        write_safely(
-            &self.folder,
-            ABOUT,
-            &[head.as_bytes(), path.as_os_str().as_encoded_bytes()],
-        )?;
+        write_safely(&self.folder, ABOUT, &[head.as_bytes(), &bytes_of(path)])?;
         write_safely(&self.folder, CHANGES, &[changes])
     }
 
@@ -198,14 +194,30 @@ fn read_about(folder: &Path, claim: Claim) -> Option<Rescued> {
 }
 
 #[cfg(unix)]
+fn bytes_of(path: &Path) -> Vec<u8> {
+    use std::os::unix::ffi::OsStrExt;
+    path.as_os_str().as_bytes().to_owned()
+}
+
+#[cfg(windows)]
+fn bytes_of(path: &Path) -> Vec<u8> {
+    use std::os::windows::ffi::OsStrExt;
+    let units = path.as_os_str().encode_wide();
+    units.flat_map(u16::to_le_bytes).collect()
+}
+
+#[cfg(unix)]
 fn path_from(bytes: &[u8]) -> PathBuf {
     use std::os::unix::ffi::OsStrExt;
     PathBuf::from(std::ffi::OsStr::from_bytes(bytes))
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
 fn path_from(bytes: &[u8]) -> PathBuf {
-    PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
+    use std::os::windows::ffi::OsStringExt;
+    let (units, _) = bytes.as_chunks::<2>();
+    let units: Vec<u16> = units.iter().copied().map(u16::from_le_bytes).collect();
+    PathBuf::from(std::ffi::OsString::from_wide(&units))
 }
 
 impl Rescued {
@@ -225,6 +237,7 @@ impl Rescued {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::storage::name_that_is_no_text;
 
     fn parent(name: &str) -> PathBuf {
         let folder =
@@ -260,6 +273,19 @@ mod tests {
         assert_eq!(abandoned(&parent).len(), 1);
         remove(&folder);
         assert!(abandoned(&parent).is_empty());
+        let _ = fs::remove_dir_all(parent);
+    }
+
+    #[test]
+    fn a_name_that_is_no_text_leads_back_to_the_same_file() {
+        let parent = parent("no-text");
+        let path = PathBuf::from(name_that_is_no_text());
+        let mut shelter = Shelter::build(&parent).expect("a shelter");
+        shelter
+            .keep(&path, Fingerprint::of(b"a"), b"a", b"ab")
+            .expect("kept");
+        drop(shelter);
+        assert_eq!(abandoned(&parent)[0].path, path);
         let _ = fs::remove_dir_all(parent);
     }
 

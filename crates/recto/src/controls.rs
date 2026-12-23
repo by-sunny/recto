@@ -57,7 +57,10 @@ impl Controls {
     pub fn focus(&mut self, control: Control, cx: &App) -> FocusHandle {
         self.focus
             .entry(control)
-            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .or_insert_with(|| {
+                let is_reached_by_tab = !matches!(control, Control::Window(_));
+                cx.focus_handle().tab_stop(is_reached_by_tab)
+            })
             .clone()
     }
 

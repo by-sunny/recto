@@ -332,6 +332,10 @@ impl Recto {
         cx.notify();
     }
 
+    pub(super) fn focus_of_panel(&self) -> Option<FocusHandle> {
+        self.panel.focus.clone().filter(|_| self.panel.is_open())
+    }
+
     fn focus_panel(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(focus) = &self.panel.focus {
             focus.focus(window, cx);

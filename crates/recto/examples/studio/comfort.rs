@@ -208,7 +208,7 @@ pub fn busy(set: &Set, name: &str, target: &Path) -> Outcome<()> {
     Ok(())
 }
 
-fn frame_of_ones_own() -> recto::Pretended {
+fn frame_of_ones_own() -> recto::WindowFrame {
     let tiling = gpui::Tiling::default();
     let layout = gpui::WindowButtonLayout {
         left: [None; 3],
@@ -218,7 +218,7 @@ fn frame_of_ones_own() -> recto::Pretended {
             Some(gpui::WindowButton::Close),
         ],
     };
-    (gpui::Decorations::Client { tiling }, Some(layout))
+    recto::WindowFrame::Desktop(gpui::Decorations::Client { tiling }, Some(layout))
 }
 
 pub fn casing(set: &Set, name: &str, target: &Path) -> Outcome<()> {

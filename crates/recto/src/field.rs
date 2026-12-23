@@ -413,6 +413,12 @@ impl Field {
         }
     }
 
+    fn shape(&mut self, window: &Window) -> Lettering {
+        let lettering = Lettering::shape(self.shown_text(), self.face, window);
+        self.lettering = Some(lettering.clone());
+        lettering
+    }
+
     fn shown_offset(&self, offset: usize) -> usize {
         match self.kind {
             Kind::Secret => self.content[..offset].chars().count() * VEIL.len(),
@@ -450,6 +456,7 @@ impl Field {
 
     fn pressed(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
+        self.shape(window);
         self.dragging = true;
         let offset = self.offset_at(event.position);
         match event.click_count {
@@ -471,6 +478,7 @@ impl Field {
 
     fn dragged(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.dragging {
+            self.shape(window);
             self.select_to(self.offset_at(event.position), window, cx);
         }
     }
@@ -529,7 +537,7 @@ impl Field {
         if focused && !self.is_blinking {
             self.start_blinking(cx);
         }
-        let lettering = Lettering::shape(self.shown_text(), self.face, window);
+        let lettering = self.shape(window);
         let caret_x = lettering.x_of(self.shown_offset(self.caret()));
         let selection = (
             lettering.x_of(self.shown_offset(self.selected.start)),
@@ -540,7 +548,6 @@ impl Field {
             .scrolled
             .clamp((caret_x - room).max(0.0), caret_x.max(0.0))
             .min((lettering.width() - room).max(0.0));
-        self.lettering = Some(lettering.clone());
         self.bounds = Some(bounds);
         let left = bounds.left() + px(self.inset(bounds) - self.scrolled);
         let middle = bounds.center().y;

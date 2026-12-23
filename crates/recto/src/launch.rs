@@ -21,7 +21,7 @@ use std::sync::{Arc, LazyLock};
 use std::thread::{self, JoinHandle};
 
 const NAME: &str = "Recto";
-const APP_ID: &str = "recto";
+const APP_ID: &str = "io.github.by_sunny.recto";
 const LEAST: Size<Pixels> = size(px(480.0), px(360.0));
 const LARGEST: Size<Pixels> = size(px(8000.0), px(8000.0));
 const USUAL_SHAPE: WindowShape = WindowShape {
@@ -395,13 +395,27 @@ mod tests {
 
     #[test]
     fn a_way_back_in_a_path_is_taken_out() {
-        let folder = std::env::temp_dir().canonicalize().expect("a folder");
+        let folder = std::env::temp_dir();
+        let folder = if cfg!(windows) {
+            folder
+        } else {
+            folder.canonicalize().expect("a folder")
+        };
         let around = folder
             .join("..")
             .join(folder.file_name().unwrap_or_default());
         let visit = visit_from([around.join("a.pdf")]);
         assert_eq!(visit.paths, [folder.join("a.pdf")]);
-        let missing = PathBuf::from("/nowhere/at/../all.pdf");
-        assert_eq!(visit_from([missing.clone()]).paths, [missing]);
+    }
+
+    #[test]
+    fn a_way_back_through_a_missing_folder_is_left_to_the_system() {
+        let (missing, wanted) = if cfg!(windows) {
+            (r"C:\nowhere\at\..\all.pdf", r"C:\nowhere\all.pdf")
+        } else {
+            ("/nowhere/at/../all.pdf", "/nowhere/at/../all.pdf")
+        };
+        let visit = visit_from([PathBuf::from(missing)]);
+        assert_eq!(visit.paths, [PathBuf::from(wanted)]);
     }
 }

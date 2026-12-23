@@ -7,6 +7,7 @@ use gpui::{
 use recto::chrome::{Mode, Shade, TabId, Tool};
 use recto::{Control, Page, SideView};
 use std::time::Duration;
+use support::frames::every_frame;
 use support::{Sample, Stage, encrypted, file_with};
 
 #[gpui::test]
@@ -279,31 +280,36 @@ fn a_typed_page_number_leads_to_the_page(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_tab_key_visits_the_controls_in_reading_order(cx: &mut TestAppContext) {
-    let mut stage = Stage::open(cx, 1280.0, 800.0);
-    stage.show(&[
-        Sample::of_pages(3).file("One.pdf"),
-        Sample::of_pages(3).file("Two.pdf"),
-    ]);
-    let mut visited = Vec::new();
-    for _ in 0..12 {
-        stage.keys("tab");
-        visited.extend(stage.focused());
+    for frame in every_frame() {
+        let mut app = cx.new_app();
+        let mut stage = Stage::open(&mut app, 1280.0, 800.0);
+        stage.put_into(frame);
+        stage.show(&[
+            Sample::of_pages(3).file("One.pdf"),
+            Sample::of_pages(3).file("Two.pdf"),
+        ]);
+        let mut visited = Vec::new();
+        for _ in 0..12 {
+            stage.keys("tab");
+            visited.extend(stage.focused());
+        }
+        assert_eq!(
+            visited[..10],
+            [
+                Control::Sidebar,
+                Control::Tab(TabId(1)),
+                Control::CloseTab(TabId(1)),
+                Control::Tab(TabId(2)),
+                Control::CloseTab(TabId(2)),
+                Control::Search,
+                Control::Pen,
+                Control::More,
+                Control::PageNumber,
+                Control::ZoomOut,
+            ],
+            "{frame:?}"
+        );
     }
-    assert_eq!(
-        visited[..10],
-        [
-            Control::Sidebar,
-            Control::Tab(TabId(1)),
-            Control::CloseTab(TabId(1)),
-            Control::Tab(TabId(2)),
-            Control::CloseTab(TabId(2)),
-            Control::Search,
-            Control::Pen,
-            Control::More,
-            Control::PageNumber,
-            Control::ZoomOut,
-        ]
-    );
 }
 
 #[gpui::test]
@@ -674,6 +680,7 @@ fn random_use_never_breaks_anything(cx: &mut TestAppContext) {
         "o",
     ];
     let mut stage = Stage::open(cx, 1280.0, 800.0);
+    stage.stay_in_place();
     let files = [
         Sample::of_pages(1)
             .linking_to("https://example.com/")

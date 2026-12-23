@@ -3,7 +3,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, SystemTime};
-use tempfile::Builder;
+use tempfile::{Builder, NamedTempFile};
 
 const COMPARE_BUFFER: usize = 1 << 16;
 const COARSEST_CLOCK_TICK: Duration = Duration::from_secs(3);
@@ -208,10 +208,19 @@ pub(crate) fn replace_file(
             .map_err(describe_write_failure)?;
     }
     file.as_file().sync_all().map_err(describe_write_failure)?;
-    file.persist(&target)
-        .map_err(|error| describe_write_failure(error.error))?;
+    put_in_place(file, &target).map_err(describe_write_failure)?;
     sync_folder(&folder);
     Ok(())
+}
+
+fn put_in_place(file: NamedTempFile, target: &Path) -> std::io::Result<()> {
+    let (file, finished) = file.keep()?;
+    drop(file);
+    let moved = std::fs::rename(&finished, target);
+    if moved.is_err() {
+        let _ = std::fs::remove_file(&finished);
+    }
+    moved
 }
 
 fn ensure_writable(target: &Path) -> Result<(), StorageError> {

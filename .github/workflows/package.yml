@@ -1,0 +1,202 @@
+name: Package
+
+on:
+  workflow_dispatch:
+    inputs:
+      linux:
+        description: Linux (archive, .deb, .rpm, AppImage)
+        type: boolean
+        default: true
+      windows:
+        description: Windows (installer and .zip)
+        type: boolean
+        default: true
+      macos:
+        description: macOS (disk image), costs ten times as much per minute as Linux
+        type: choice
+        options:
+          - none
+          - apple-silicon
+          - intel
+          - both
+        default: none
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  PYTHONUTF8: 1
+  PYTHONDONTWRITEBYTECODE: 1
+
+jobs:
+  linux:
+    name: Linux
+    if: ${{ inputs.linux }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      DEBIAN_12: debian:12@sha256:b67460dbc208490b4a9bc304fbf64bdbba683ac535343686e2fe5639eeffd9e6
+      UBUNTU_22: ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
+      FEDORA_44: fedora:44@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e
+      ALMALINUX_9: almalinux:9@sha256:02df05719ef287ebd0df0a1eedb9172a00bd70703aed7b25660e426b8e0d6047
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Install the packaging tools
+        run: >
+          sudo apt-get update && sudo apt-get install --yes appstream
+          desktop-file-utils fuse3 libxkbcommon-x11-0 mesa-vulkan-drivers
+          patchelf squashfs-tools xdg-utils xvfb
+      - name: Check the menu entry and the description
+        run: |
+          desktop-file-validate packaging/linux/io.github.by_sunny.recto.desktop
+          sed "s/@VERSION@/$(packaging/version.sh)/; s/@DATE@/2026-01-01/" \
+            packaging/linux/io.github.by_sunny.recto.metainfo.xml > "$RUNNER_TEMP/recto.metainfo.xml"
+          appstreamcli validate --no-net --override=url-homepage-missing=info "$RUNNER_TEMP/recto.metainfo.xml"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          prefix-key: package-linux-glibc-2.34
+          cache-on-failure: true
+      - name: Build on the oldest supported system
+        run: packaging/linux/build.sh build
+      - name: Make the packages
+        id: packages
+        env:
+          RPM_IMAGE: recto-linux-build
+        run: |
+          packaging/linux/tar.sh build/recto dist
+          packaging/linux/deb.sh build/recto dist
+          packaging/linux/rpm.sh build/recto dist
+          packaging/linux/appimage.sh build/recto build/libraries dist
+          python3 packaging/checksums.py dist
+          packaging/linux/arch.sh dist/arch
+      - name: Keep the packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: recto-linux-x86_64
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - name: Check the archive
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        run: packaging/linux/check-tar.sh dist/*.tar.gz reports/archive
+      - name: Check the AppImage
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        run: python3 packaging/check/start.py dist/*.AppImage reports/appimage
+      - name: Check the .deb on Debian 12
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        run: >
+          docker run --rm --volume "$PWD:$PWD" --workdir "$PWD" "$DEBIAN_12"
+          packaging/linux/check-package.sh dist/*.deb reports/debian-12
+      - name: Check the .deb on Ubuntu 22.04
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        run: >
+          docker run --rm --volume "$PWD:$PWD" --workdir "$PWD" "$UBUNTU_22"
+          packaging/linux/check-package.sh dist/*.deb reports/ubuntu-22.04
+      - name: Check the .rpm on Fedora 44
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        run: >
+          docker run --rm --volume "$PWD:$PWD" --workdir "$PWD" "$FEDORA_44"
+          packaging/linux/check-package.sh dist/*.rpm reports/fedora-44
+      - name: Check the .rpm on AlmaLinux 9
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        run: >
+          docker run --rm --volume "$PWD:$PWD" --workdir "$PWD" "$ALMALINUX_9"
+          packaging/linux/check-package.sh dist/*.rpm reports/almalinux-9
+      - name: Keep the pictures and logs of the checks
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: report-linux
+          path: reports/
+          retention-days: 7
+
+  windows:
+    name: Windows
+    if: ${{ inputs.windows }}
+    runs-on: windows-2025
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          prefix-key: package-windows
+          cache-on-failure: true
+      - name: Build
+        run: cargo build --release --locked --package recto
+      - name: Make the packages
+        id: packages
+        run: |
+          python packaging/windows/package.py target/release/recto.exe dist
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python packaging/checksums.py dist
+      - name: Keep the packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: recto-windows-x86_64
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - name: Check the .zip and the installer
+        timeout-minutes: 20
+        run: python packaging/windows/check.py dist reports
+      - name: Keep the pictures and logs of the checks
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: report-windows
+          path: reports/
+          retention-days: 7
+
+  macos:
+    name: macOS, ${{ matrix.processor }}
+    if: ${{ inputs.macos != 'none' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        processor: ${{ fromJSON(inputs.macos == 'both' && '["apple-silicon", "intel"]' || format('["{0}"]', inputs.macos)) }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      ARCHITECTURE: ${{ matrix.processor == 'intel' && 'x86_64' || 'arm64' }}
+      TARGET: ${{ matrix.processor == 'intel' && 'x86_64-apple-darwin' || 'aarch64-apple-darwin' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Prepare Rust for the processor
+        run: |
+          rustup target add "$TARGET"
+          echo "MACOSX_DEPLOYMENT_TARGET=$(cat packaging/macos/oldest-system.txt)" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          prefix-key: package-macos-${{ matrix.processor }}
+          cache-on-failure: true
+      - name: Build
+        run: cargo build --release --locked --package recto --target "$TARGET"
+      - name: Make the disk image
+        run: |
+          packaging/macos/package.sh "target/$TARGET/release/recto" "$ARCHITECTURE" dist
+          python3 packaging/checksums.py dist
+      - name: Keep the disk image
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: recto-macos-${{ matrix.processor }}
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - name: Check the disk image
+        timeout-minutes: 10
+        run: packaging/macos/check.sh dist/*.dmg reports
+      - name: Keep the pictures and logs of the check
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: report-macos-${{ matrix.processor }}
+          path: reports/
+          retention-days: 7

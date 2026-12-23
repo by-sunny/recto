@@ -1,18 +1,18 @@
 mod support;
 
 use gpui::{
-    AppContext, Context, Decorations, Modifiers, MouseButton, MouseExitEvent, MouseMoveEvent,
-    ScrollDelta, ScrollEvent, TestAppContext, Tiling, Window, WindowButton, WindowButtonLayout,
-    WindowOptions, point, px, size,
+    AppContext, Context, Modifiers, MouseButton, MouseExitEvent, MouseMoveEvent, ScrollDelta,
+    ScrollEvent, TestAppContext, Tiling, Window, WindowButton, WindowOptions, point, px, size,
 };
 use recto::arrangement::PageLayout;
 use recto::chrome::TabId;
 use recto::preferences::{Appearance, Preferences};
-use recto::{Control, Page, Recto, SideView, remember_in, remembered_session};
+use recto::{Control, Page, Recto, SideView, WindowFrame, remember_in, remembered_session};
 use recto_i18n::{Language, Texts};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use support::frames::{FRAME_OF_THE_DESKTOP, LeftToTheSystem, every_frame, frame_with};
 use support::{Sample, Stage, encrypted, file_with};
 
 fn own_folder() -> PathBuf {
@@ -543,25 +543,17 @@ fn tabs_are_moved_by_hand_and_by_keys(cx: &mut TestAppContext) {
 fn window_buttons_exist_only_without_a_title_bar(cx: &mut TestAppContext) {
     let mut stage = Stage::open(cx, 1280.0, 800.0);
     let close = Control::Window(WindowButton::Close);
+    assert_eq!(stage.bounds(close).is_some(), cfg!(windows));
+    let buttons = [
+        Some(WindowButton::Minimize),
+        Some(WindowButton::Close),
+        None,
+    ];
+    stage.put_into(WindowFrame::Mac);
     assert!(stage.bounds(close).is_none());
-    let pretend = |stage: &mut Stage, tiling: Tiling| {
-        let layout = WindowButtonLayout {
-            left: [None; 3],
-            right: [
-                Some(WindowButton::Minimize),
-                Some(WindowButton::Close),
-                None,
-            ],
-        };
-        let app = stage.app.clone();
-        stage.cx.update(|_, cx| {
-            app.update(cx, |recto, cx| {
-                recto.pretend_decorations((Decorations::Client { tiling }, Some(layout)), cx);
-            });
-        });
-        stage.settle();
-    };
-    pretend(&mut stage, Tiling::default());
+    stage.put_into(FRAME_OF_THE_DESKTOP);
+    assert!(stage.bounds(close).is_none());
+    stage.put_into(frame_with(buttons, Tiling::default()));
     let button = stage.bounds(close).expect("a close button");
     assert!(button.right().as_f32() < 1280.0 - 16.0);
     stage.show(&[Sample::of_pages(9).file("Nine.pdf")]);
@@ -578,8 +570,38 @@ fn window_buttons_exist_only_without_a_title_bar(cx: &mut TestAppContext) {
         .and_then(|item| item.text())
         .unwrap_or_default();
     assert_eq!(copied.trim(), "The quick brown fox");
-    pretend(&mut stage, Tiling::tiled());
+    stage.put_into(frame_with(buttons, Tiling::tiled()));
     assert!(stage.bounds(close).is_none());
+}
+
+#[gpui::test]
+fn windows_itself_presses_the_buttons_and_moves_the_window(cx: &mut TestAppContext) {
+    let mut stage = Stage::open(cx, 1280.0, 800.0);
+    stage.put_into(WindowFrame::Windows);
+    stage.show(&[Sample::of_pages(3).file("One.pdf")]);
+    let mut right = 0.0;
+    for button in [
+        WindowButton::Minimize,
+        WindowButton::Maximize,
+        WindowButton::Close,
+    ] {
+        let bounds = stage.bounds(Control::Window(button)).expect("a button");
+        assert!(bounds.left().as_f32() >= right, "{button:?}");
+        right = bounds.right().as_f32();
+        let left = stage.click_and_see_what_is_left(bounds.center());
+        assert_eq!(left, LeftToTheSystem::WHOLE_CLICK, "{button:?}");
+        assert!(!stage.cx.update(|window, _| window.is_maximized()));
+    }
+    assert!((1240.0..1280.0).contains(&right), "{right}");
+    let beside_the_controls = point(px(640.0), px(30.0));
+    let left = stage.click_and_see_what_is_left(beside_the_controls);
+    assert_eq!(left, LeftToTheSystem::WHOLE_CLICK);
+    let tab = stage.bounds(Control::Tab(TabId(1))).expect("a tab");
+    assert!(stage.click_and_see_what_is_left(tab.center()).press);
+    let more = stage.bounds(Control::More).expect("a button");
+    assert!(!stage.click_and_see_what_is_left(more.center()).release);
+    stage.settle();
+    assert_eq!(stage.read(|recto| recto.panel_page()), Some(Page::Menu));
 }
 
 #[gpui::test]
@@ -1050,35 +1072,23 @@ fn one_swipe_turns_one_slide(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_sidebar_switch_works_below_the_own_frame(cx: &mut TestAppContext) {
+fn the_sidebar_switch_works_below_every_frame(cx: &mut TestAppContext) {
     let mut stage = Stage::open(cx, 1600.0, 900.0);
     let sections = [("A", 0), ("B", 20)];
     stage.show(&[Sample::of_pages(30)
         .with_sections(&sections)
         .file("Sections.pdf")]);
-    let buttons = WindowButtonLayout {
-        left: [None; 3],
-        right: [
-            Some(WindowButton::Minimize),
-            Some(WindowButton::Close),
-            None,
-        ],
-    };
-    let frame = Decorations::Client {
-        tiling: Tiling::default(),
-    };
-    act(&mut stage, |recto, _, cx| {
-        recto.pretend_decorations((frame, Some(buttons)), cx);
-    });
     stage.keys("f9");
-    stage.settle();
-    for (control, view) in [
-        (Control::ShowContents, SideView::Contents),
-        (Control::ShowPages, SideView::Pages),
-    ] {
-        stage.click(control);
-        stage.settle();
-        assert_eq!(stage.read(|recto| recto.side_view()), view);
+    for frame in every_frame() {
+        stage.put_into(frame);
+        for (control, view) in [
+            (Control::ShowContents, SideView::Contents),
+            (Control::ShowPages, SideView::Pages),
+        ] {
+            stage.click(control);
+            stage.settle();
+            assert_eq!(stage.read(|recto| recto.side_view()), view, "{frame:?}");
+        }
     }
 }
 

@@ -331,7 +331,6 @@ impl Recto {
         self.controls
             .forget(|control| matches!(control, Control::Edit(EditControl::Answer(_))));
         self.focus.focus(window, cx);
-        self.focus_own_print_dialog(window, cx);
         self.follow_answer(answer, tab, after, window, cx);
         cx.notify();
     }
@@ -353,6 +352,11 @@ impl Recto {
             .question
             .as_ref()
             .is_some_and(|question| question.is_open)
+    }
+
+    pub(super) fn focus_of_question(&self) -> Option<FocusHandle> {
+        let question = self.desk.question.as_ref()?;
+        question.is_open.then(|| question.focus.clone())
     }
 
     pub(super) fn settle_messages(&mut self, beat: Beat) -> bool {
