@@ -24,11 +24,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run download 51274291808 --name recto-linux-x86_64 --dir dist
-      - run: .github/probe/both.sh third
+        run: gh run download 51275898526 --name recto-linux-x86_64 --dir dist
+      - run: .github/probe/both.sh wayland
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: probe-before
+          name: probe-wayland
           path: probe/
           retention-days: 1
