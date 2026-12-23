@@ -15,6 +15,7 @@ use recto_document::{Document, PageRect};
 use scans::pictures::Raster;
 use scans::{A4, BLACK, Book, Font, Hand, Sheet, render};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use support::{FRAME, Sample, Stage, encrypted, file_with};
 
@@ -40,6 +41,11 @@ impl Drop for Folder {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+fn wait_for_turn() -> MutexGuard<'static, ()> {
+    static TURN: Mutex<()> = Mutex::new(());
+    TURN.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn setup(store: Option<&Folder>) -> Setup {
@@ -175,6 +181,7 @@ fn roll(stage: &mut Stage, distance: f32) {
 
 #[gpui::test]
 fn a_scan_is_searched_while_it_is_read(cx: &mut TestAppContext) {
+    let _turn = wait_for_turn();
     let mut stage = reading_stage(cx, setup(None));
     let file = scan(&[
         &["Der erste Abend"],
@@ -218,6 +225,7 @@ fn a_scan_is_searched_while_it_is_read(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_current_hit_stays_while_others_arrive(cx: &mut TestAppContext) {
+    let _turn = wait_for_turn();
     let mut stage = reading_stage(cx, setup(None));
     let line: &[&str] = &["Der Garten am Fluss", "und noch ein Garten"];
     stage.show(&[file_with("Scan.pdf", &scan(&[line; 5]))]);
@@ -241,6 +249,7 @@ fn the_current_hit_stays_while_others_arrive(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_late_hit_does_not_pull_the_view_away_from_the_reader(cx: &mut TestAppContext) {
+    let _turn = wait_for_turn();
     let mut stage = reading_stage(cx, setup(None));
     let file = scan(&[
         &["Der erste Abend"],
@@ -265,6 +274,7 @@ fn a_late_hit_does_not_pull_the_view_away_from_the_reader(cx: &mut TestAppContex
 
 #[gpui::test]
 fn recognized_text_is_selected_copied_and_marked(cx: &mut TestAppContext) {
+    let _turn = wait_for_turn();
     let mut wanted = None;
     for (key, layout, turns) in [
         ("secondary-4", PageLayout::Continuous, [0, 1]),
@@ -324,6 +334,7 @@ fn recognized_text_is_selected_copied_and_marked(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_selection_stays_on_its_words_when_the_page_is_read(cx: &mut TestAppContext) {
+    let _turn = wait_for_turn();
     let mut stage = reading_stage(cx, setup(None));
     let file = file_with("Both.pdf", &picture_below_text());
     stage.show(&[file]);
@@ -347,6 +358,7 @@ fn a_selection_stays_on_its_words_when_the_page_is_read(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn words_that_were_misread_are_found_as_similar(cx: &mut TestAppContext) {
+    let _turn = wait_for_turn();
     let mut stage = reading_stage(cx, setup(None));
     let lines: &[&str] = &["Der Sinussatz gilt immer", "Die Hypotenuse ist lang"];
     let notes = photographed("Drawn", &[lines]).remove(0);
@@ -370,6 +382,7 @@ fn words_that_were_misread_are_found_as_similar(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_hint_about_missing_text_needs_a_program_that_cannot_read(cx: &mut TestAppContext) {
+    let _turn = wait_for_turn();
     let file = file_with("Scan.pdf", &scan(&[&["Ein Stein"]]));
     let explains = |recto: &Recto| {
         recto
@@ -426,6 +439,7 @@ fn turn_recognition(stage: &mut Stage) {
 
 #[gpui::test]
 fn the_switch_in_the_settings_stops_and_starts_the_reading(cx: &mut TestAppContext) {
+    let _turn = wait_for_turn();
     let mut stage = reading_stage(cx, setup(None));
     assert!(stage.read(|recto| recto.preferences().recognizes));
     turn_recognition(&mut stage);
@@ -442,6 +456,7 @@ fn the_switch_in_the_settings_stops_and_starts_the_reading(cx: &mut TestAppConte
 
 #[gpui::test]
 fn stored_text_is_deleted_and_stays_deleted(cx: &mut TestAppContext) {
+    let _turn = wait_for_turn();
     let folder = Folder::new("deleted");
     let mut stage = reading_stage(cx, setup(Some(&folder)));
     let first = file_with("First.pdf", &scan(&[&["Der Garten"], &["Ein Stein"]]));
@@ -476,6 +491,7 @@ fn stored_text_is_deleted_and_stays_deleted(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn nothing_is_stored_for_a_document_with_a_password(cx: &mut TestAppContext) {
+    let _turn = wait_for_turn();
     let folder = Folder::new("password");
     let mut stage = reading_stage(cx, setup(Some(&folder)));
     stage.show(&[encrypted()]);
@@ -488,6 +504,7 @@ fn nothing_is_stored_for_a_document_with_a_password(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_document_that_changed_on_disk_is_read_and_searched_again(cx: &mut TestAppContext) {
+    let _turn = wait_for_turn();
     let mut stage = reading_stage(cx, setup(None));
     let path = file_with("Scan.pdf", &scan(&[&["Der Garten"], &["Ein Stein"]]));
     stage.show(std::slice::from_ref(&path));
@@ -508,6 +525,7 @@ fn a_document_that_changed_on_disk_is_read_and_searched_again(cx: &mut TestAppCo
 
 #[gpui::test]
 fn tabs_close_and_presentations_run_while_pages_are_read(cx: &mut TestAppContext) {
+    let _turn = wait_for_turn();
     let mut stage = reading_stage(cx, setup(None));
     let line: &[&str] = &["Der Garten am Fluss"];
     let first = file_with("First.pdf", &scan(&[line; 4]));
@@ -535,6 +553,7 @@ fn tabs_close_and_presentations_run_while_pages_are_read(cx: &mut TestAppContext
 
 #[gpui::test]
 fn pages_out_of_sight_are_read_without_drawing_a_frame(cx: &mut TestAppContext) {
+    let _turn = wait_for_turn();
     let mut stage = reading_stage(cx, setup(None));
     let line: &[&str] = &["Der Garten am Fluss"];
     stage.show(&[file_with("Scan.pdf", &scan(&[line; 6]))]);
@@ -572,6 +591,7 @@ fn release_and_copy(stage: &mut Stage, at: (f32, f32)) -> String {
 
 #[gpui::test]
 fn a_drag_over_a_page_goes_on_when_the_page_is_read(cx: &mut TestAppContext) {
+    let _turn = wait_for_turn();
     let mut stage = reading_stage(cx, setup(None));
     recognize(&mut stage, false);
     let lines: &[&str] = &["Die Maschine im Keller", "Zwei Boote"];
@@ -586,6 +606,7 @@ fn a_drag_over_a_page_goes_on_when_the_page_is_read(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_drag_keeps_its_beginning_when_another_page_is_read(cx: &mut TestAppContext) {
+    let _turn = wait_for_turn();
     let mut stage = reading_stage(cx, setup(None));
     recognize(&mut stage, false);
     let mut book = fonts();
@@ -614,6 +635,7 @@ fn a_drag_keeps_its_beginning_when_another_page_is_read(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn words_selected_during_a_search_stay_selected_after_it(cx: &mut TestAppContext) {
+    let _turn = wait_for_turn();
     let mut stage = reading_stage(cx, setup(None));
     let lines: &[&str] = &["Der Garten am Fluss", "Zwei Boote im Hafen"];
     stage.show(&[file_with("Scan.pdf", &scan(&[lines]))]);

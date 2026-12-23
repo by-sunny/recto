@@ -244,6 +244,15 @@ fn after_consequences(links: usize, inputs: VecDeque<Quick>, window: &Window, cx
 pub struct Stage<'a> {
     pub app: Entity<Recto>,
     pub cx: &'a mut VisualTestContext,
+    has_quit: bool,
+}
+
+impl Drop for Stage<'_> {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            self.quit();
+        }
+    }
 }
 
 impl<'a> Stage<'a> {
@@ -263,9 +272,19 @@ impl<'a> Stage<'a> {
         cx.update(prepare_more);
         let (app, cx) = cx.add_window_view(|window, cx| Recto::new(texts, window, cx));
         cx.simulate_resize(size(px(width), px(height)));
-        let mut stage = Self { app, cx };
+        let mut stage = Self {
+            app,
+            cx,
+            has_quit: false,
+        };
         stage.play(Duration::from_millis(900));
         stage
+    }
+
+    pub fn quit(&mut self) {
+        if !std::mem::replace(&mut self.has_quit, true) {
+            self.cx.cx.quit();
+        }
     }
 
     pub fn show(&mut self, files: &[PathBuf]) {
