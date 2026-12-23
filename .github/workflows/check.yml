@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       macos:
-        description: Also check on macOS
+        description: Check on macOS instead of Linux and Windows
         type: boolean
         default: false
 
@@ -34,7 +34,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        system: ${{ fromJSON(inputs.macos && '["ubuntu-24.04", "windows-2025", "macos-15"]' || '["ubuntu-24.04", "windows-2025"]') }}
+        system: ${{ fromJSON(inputs.macos && '["macos-15"]' || '["ubuntu-24.04", "windows-2025"]') }}
     runs-on: ${{ matrix.system }}
     timeout-minutes: 60
     steps:
