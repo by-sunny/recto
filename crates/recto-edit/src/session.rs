@@ -75,12 +75,8 @@ pub struct Saved {
 
 impl EditSession {
     pub fn new(document: Document) -> Self {
-        Self::unlocked_with(document, None)
-    }
-
-    pub fn unlocked_with(document: Document, password: Option<&str>) -> Self {
         Self {
-            base: Arc::new(Base::new(document, password.map(str::to_owned))),
+            base: Arc::new(Base::new(document)),
             steps: Vec::new(),
             position: 0,
             saved_revision: 0,

@@ -35,7 +35,6 @@ pub(crate) struct Sheltered {
 struct Storing {
     folder: PathBuf,
     path: PathBuf,
-    password: Option<String>,
     on_disk: Option<Fingerprint>,
     document: Document,
     work: WorkInProgress,
@@ -51,7 +50,7 @@ impl Storing {
     fn store_in(&self, shelter: &mut Option<Shelter>) -> Option<()> {
         let base = self.document.pdf().data();
         let base = base.as_ref();
-        let whole = self.work.to_bytes(self.password.as_deref()).ok()?;
+        let whole = self.work.to_bytes().ok()?;
         let on_disk = self.on_disk.unwrap_or_else(|| Fingerprint::of(base));
         let shelter = match shelter {
             Some(shelter) => shelter,
@@ -71,7 +70,6 @@ impl Reader {
         Some(Storing {
             folder,
             path: self.path.clone(),
-            password: self.password.clone(),
             on_disk,
             document: self.document.clone(),
             work,

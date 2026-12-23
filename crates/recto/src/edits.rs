@@ -166,12 +166,12 @@ pub struct WorkInProgress {
 }
 
 impl WorkInProgress {
-    pub fn to_bytes(&self, password: Option<&str>) -> Result<Vec<u8>, SaveError> {
+    pub fn to_bytes(&self) -> Result<Vec<u8>, SaveError> {
         let Some(draft) = self.draft.clone() else {
             return self.snapshot.to_bytes();
         };
         let document = self.snapshot.document()?;
-        let mut session = EditSession::unlocked_with(document, password);
+        let mut session = EditSession::new(document);
         match draft.apply(&mut session) {
             Ok(_) => session.snapshot().to_bytes(),
             Err(_) => self.snapshot.to_bytes(),
@@ -383,14 +383,9 @@ impl Edits {
         self.session = session.written_by(author);
     }
 
-    pub fn new(
-        document: Document,
-        password: Option<&str>,
-        stored_at: Option<&Path>,
-        author: &str,
-    ) -> Self {
+    pub fn new(document: Document, stored_at: Option<&Path>, author: &str) -> Self {
         let page_count = document.page_count();
-        let session = EditSession::unlocked_with(document, password).written_by(author);
+        let session = EditSession::new(document).written_by(author);
         let session = match stored_at {
             Some(path) => session.stored_at(path),
             None => session,

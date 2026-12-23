@@ -118,8 +118,7 @@ pub(crate) fn build(base: &Base, state: &State, purpose: Purpose<'_>) -> Result<
         return Ok(Built::unchanged(base));
     }
     let update = objects.render(structure, base.bytes())?;
-    let document =
-        Document::from_bytes([base.bytes(), &update].concat(), base.password.as_deref())?;
+    let document = base.document.revised([base.bytes(), &update].concat())?;
     let is_intact =
         document.page_count() == base.document.page_count() && objects.are_stored_in(&document);
     if is_intact {

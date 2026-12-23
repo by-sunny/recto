@@ -13,7 +13,6 @@ const ANNOTATION_CONTENT_LIMIT: usize = 64 << 20;
 
 pub(crate) struct Base {
     pub document: Document,
-    pub password: Option<String>,
     annotations: Vec<OnceLock<Vec<StoredAnnotation>>>,
     annotation_budget: AtomicUsize,
     objects_on_several_pages: OnceLock<HashSet<ObjectIdentifier>>,
@@ -23,13 +22,12 @@ pub(crate) struct Base {
 }
 
 impl Base {
-    pub fn new(document: Document, password: Option<String>) -> Self {
+    pub fn new(document: Document) -> Self {
         Self {
             annotations: (0..document.page_count())
                 .map(|_| OnceLock::new())
                 .collect(),
             document,
-            password,
             annotation_budget: AtomicUsize::new(ANNOTATION_CONTENT_LIMIT),
             objects_on_several_pages: OnceLock::new(),
             form: OnceLock::new(),
@@ -52,7 +50,7 @@ impl Base {
     pub fn structure(&self) -> Result<&FileStructure, SaveError> {
         self.structure
             .get_or_init(|| {
-                let password = self.password.as_deref().unwrap_or_default();
+                let password = self.document.password().unwrap_or_default();
                 FileStructure::inspect(self.document.pdf(), password)
             })
             .as_ref()

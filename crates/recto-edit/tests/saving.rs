@@ -9,8 +9,7 @@ use common::{area, document, field, field_id, fixture, open, saved};
 use recto_edit::recto_document::Document;
 use recto_edit::recto_document::hayro_syntax::object::{Dict, ObjectIdentifier};
 use recto_edit::{
-    AnnotationContent, EditSession, EncryptionError, FieldValue, FileState, NewAnnotation,
-    SaveError, StorageError,
+    AnnotationContent, EditSession, FieldValue, FileState, NewAnnotation, SaveError, StorageError,
 };
 use std::fs::File;
 use std::io::ErrorKind;
@@ -206,7 +205,7 @@ fn encrypted_files_stay_encrypted_and_readable() {
         let source = fixture(name);
         for password in [password, "owner"] {
             let opened = Document::from_bytes(source.clone(), Some(password)).unwrap();
-            let mut session = EditSession::unlocked_with(opened, Some(password));
+            let mut session = EditSession::new(opened);
             fill_name(&mut session, "Vertraulich");
             session.add_annotation(highlight(0)).unwrap();
             let updated = saved(&session);
@@ -214,7 +213,7 @@ fn encrypted_files_stay_encrypted_and_readable() {
             passes_qpdf(&updated, password);
             assert!(!updated.windows(11).any(|part| part == b"Vertraulich"));
             let reopened = Document::from_bytes(updated, Some(password)).unwrap();
-            let reopened = EditSession::unlocked_with(reopened, Some(password));
+            let reopened = EditSession::new(reopened);
             assert_eq!(
                 field(&reopened, "person.name").value,
                 FieldValue::Text("Vertraulich".to_owned()),
@@ -230,24 +229,25 @@ fn encrypted_files_stay_encrypted_and_readable() {
 }
 
 #[test]
-fn refuses_to_write_without_the_key() {
+fn writes_with_the_key_that_the_document_brings_along() {
     let source = fixture("encrypted-aes-256.pdf");
     let opened = Document::from_bytes(source, Some("secret")).unwrap();
     let mut session = EditSession::new(opened);
+    session.check_writable().unwrap();
     session.add_annotation(highlight(0)).unwrap();
-    assert!(matches!(
-        session.snapshot().to_bytes(),
-        Err(SaveError::Encryption(EncryptionError::WrongPassword))
-    ));
+    let shown = session.snapshot().document().unwrap();
+    assert_eq!(shown.password(), Some("secret"));
+    let written = session.snapshot().to_bytes().unwrap();
+    assert!(Document::from_bytes(written.clone(), None).is_err());
+    let reopened = Document::from_bytes(written, Some("secret")).unwrap();
+    assert_eq!(EditSession::new(reopened).annotations(0).len(), 1);
 }
 
 #[test]
 fn reads_what_the_author_permits() {
     let permissions = |name: &str, password: &str| {
         let opened = Document::from_bytes(fixture(name), Some(password)).unwrap();
-        EditSession::unlocked_with(opened, Some(password))
-            .permissions()
-            .unwrap()
+        EditSession::new(opened).permissions().unwrap()
     };
     let user = permissions("encrypted-aes-256.pdf", "secret");
     assert!(!user.annotate && !user.fill_forms && user.print && !user.opened_as_owner);
@@ -579,7 +579,7 @@ fn repairs_damaged_encrypted_files() {
             .unwrap();
         damaged.truncate(start);
         let opened = Document::from_bytes(damaged.clone(), Some(password)).unwrap();
-        let mut session = EditSession::unlocked_with(opened, Some(password));
+        let mut session = EditSession::new(opened);
         fill_name(&mut session, "Ada");
         let updated = saved(&session);
         assert_eq!(&updated[..damaged.len()], damaged, "{name}");

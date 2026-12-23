@@ -5,7 +5,7 @@ use crate::outline::{OutlineItem, outline_of};
 use crate::target::{NamedDestinations, PageIndices, collect_named_destinations};
 use crate::text_string::decode_text_start;
 use hayro_syntax::object::{Dict, ObjectIdentifier};
-use hayro_syntax::{DecryptionError, LoadPdfError, Pdf};
+use hayro_syntax::{DecryptionError, LoadPdfError, Pdf, PdfData};
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
@@ -19,6 +19,8 @@ pub enum OpenError {
     UnsupportedEncryption,
     #[error("the document is damaged or not a PDF")]
     Damaged,
+    #[error("the document needs too much memory or time")]
+    TooDemanding,
     #[error("the file could not be read")]
     Unreadable(#[from] std::io::Error),
 }
@@ -40,9 +42,11 @@ pub struct Document {
 
 struct Shared {
     pdf: Pdf,
+    password: Option<Box<str>>,
     geometries: Vec<PageGeometry>,
     page_indices: OnceLock<PageIndices>,
     named_destinations: OnceLock<NamedDestinations>,
+    is_settled: OnceLock<()>,
 }
 
 impl Document {
@@ -51,7 +55,11 @@ impl Document {
     }
 
     pub fn from_bytes(bytes: Vec<u8>, password: Option<&str>) -> Result<Self, OpenError> {
-        let pdf = Pdf::new_with_password(bytes, password.unwrap_or_default())
+        Self::from_data(bytes.into(), password)
+    }
+
+    pub fn from_data(data: PdfData, password: Option<&str>) -> Result<Self, OpenError> {
+        let pdf = Pdf::new_with_password(data, password.unwrap_or_default())
             .map_err(|error| describe_failure(error, password.is_some()))?;
         let geometries: Vec<_> = pdf.pages().iter().map(PageGeometry::of).collect();
         if geometries.is_empty() {
@@ -60,11 +68,31 @@ impl Document {
         Ok(Self {
             shared: Arc::new(Shared {
                 pdf,
+                password: password.map(Box::from),
                 geometries,
                 page_indices: OnceLock::new(),
                 named_destinations: OnceLock::new(),
+                is_settled: OnceLock::new(),
             }),
         })
+    }
+
+    pub fn revised(&self, bytes: Vec<u8>) -> Result<Self, OpenError> {
+        Self::from_bytes(bytes, self.password())
+    }
+
+    pub fn reopened(&self) -> Result<Self, OpenError> {
+        Self::from_data(self.pdf().data().clone(), self.password())
+    }
+
+    pub fn settle(&self) {
+        self.shared
+            .is_settled
+            .get_or_init(|| self.pdf().objects().into_iter().for_each(drop));
+    }
+
+    pub fn password(&self) -> Option<&str> {
+        self.shared.password.as_deref()
     }
 
     pub fn pdf(&self) -> &Pdf {
