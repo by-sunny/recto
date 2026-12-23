@@ -353,7 +353,10 @@ mod tests {
             .xref()
             .get::<Stream<'_>>(ObjectIdentifier::new(4, 0))
             .expect("the stream is there");
-        unpack_within(&stream, limit).map(Cow::into_owned)
+        let unpacked = unpack_within(&stream, limit).map(Cow::into_owned);
+        let is_allowed = stays_within(stream.raw_data(), &layers_of(&stream), limit);
+        assert_eq!(is_allowed, unpacked.is_some(), "counted before unpacking");
+        unpacked
     }
 
     fn pack_lzw(data: &[u8]) -> Vec<u8> {
