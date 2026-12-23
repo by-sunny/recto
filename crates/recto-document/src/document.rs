@@ -1,8 +1,9 @@
 use crate::geometry::{PageGeometry, PageSize};
+use crate::limits::LONGEST_METADATA;
 use crate::link::{Link, links_on};
 use crate::outline::{OutlineItem, outline_of};
 use crate::target::{NamedDestinations, PageIndices, collect_named_destinations};
-use crate::text_string::decode_text_string;
+use crate::text_string::decode_text_start;
 use hayro_syntax::object::{Dict, ObjectIdentifier};
 use hayro_syntax::{DecryptionError, LoadPdfError, Pdf};
 use std::path::Path;
@@ -95,7 +96,7 @@ impl Document {
         let text = |value: &Option<Box<[u8]>>| {
             value
                 .as_deref()
-                .map(decode_text_string)
+                .map(|value| decode_text_start(value, LONGEST_METADATA))
                 .map(|text| text.trim().to_owned())
                 .filter(|text| !text.is_empty())
         };

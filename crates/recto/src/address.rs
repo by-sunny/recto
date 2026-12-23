@@ -5,7 +5,7 @@ use url::Url;
 const LONGEST_SHOWN: usize = 240;
 const LONGEST_USER: usize = 16;
 const LONGEST_HOST: usize = 255;
-const LONGEST_OPENED: usize = 8192;
+const LONGEST_OPENED: usize = recto_document::LONGEST_ADDRESS;
 const MAIL_FIELDS: [&str; 5] = ["to", "cc", "bcc", "subject", "body"];
 const CUT: char = '…';
 
