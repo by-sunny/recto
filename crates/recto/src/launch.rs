@@ -1,4 +1,5 @@
 use crate::app::{Recto, prepare, texts_of, usual_frame};
+use crate::drivers::avoid_an_invisible_window;
 use crate::foresight::Foresight;
 use crate::history::{History, Session, WindowShape};
 use crate::keeper::Keeper;
@@ -206,6 +207,7 @@ pub fn launch_in(
             shelves.put_to_use(&stored.settings, stored.memory, cx);
         }
         let opened = cx.open_window(options, move |window, cx| {
+            avoid_an_invisible_window(window, cx);
             let early = plan
                 .first
                 .as_ref()
