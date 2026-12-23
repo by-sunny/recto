@@ -2,9 +2,9 @@ use crate::markup::sweep::Sweep;
 use crate::motion::{Beat, Spring};
 use recto_document::{Document, PagePoint, PageRect};
 use recto_edit::{
-    Annotation, AnnotationContent, AnnotationId, Color, Drawing, EditError, EditKind, EditSession,
-    FieldId, FieldKind, FieldPreview, FieldValue, FormField, MarkupStyle, NewAnnotation, Quad,
-    SaveError, Snapshot,
+    Annotation, AnnotationContent, AnnotationId, Color, Drawing, EditError, EditSession, FieldId,
+    FieldKind, FieldPreview, FieldValue, FormField, MarkupStyle, NewAnnotation, Quad, SaveError,
+    Snapshot,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
@@ -121,7 +121,7 @@ pub struct Changes<'a> {
     session: &'a mut EditSession,
     steps: usize,
     pages: BTreeSet<usize>,
-    fills: bool,
+    fields: BTreeSet<FieldId>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -185,7 +185,7 @@ impl<'a> Changes<'a> {
             session,
             steps: 0,
             pages: BTreeSet::new(),
-            fills: false,
+            fields: BTreeSet::new(),
         }
     }
 
@@ -270,7 +270,7 @@ impl<'a> Changes<'a> {
         let after = self.session.field(id).ok_or(EditError::UnknownField)?;
         if before.value != after.value {
             self.steps += 1;
-            self.fills = true;
+            self.fields.insert(id);
             self.pages
                 .extend(after.widgets.iter().map(|widget| widget.page));
         }
@@ -519,10 +519,10 @@ impl Edits {
         let Changes {
             steps,
             pages,
-            fills,
+            fields,
             ..
         } = changes;
-        self.has_filled_fields |= fills;
+        self.has_filled_fields |= !fields.is_empty();
         if result.is_err() {
             for _ in 0..steps {
                 self.session.undo();
@@ -535,7 +535,7 @@ impl Edits {
         if steps > 0 {
             self.done.push(steps);
             self.undone.clear();
-            self.note_change(pages, fills);
+            self.note_change(pages, fields);
         }
         result
     }
@@ -550,7 +550,7 @@ impl Edits {
         }
     }
 
-    fn note_change(&mut self, pages: BTreeSet<usize>, fills: bool) {
+    fn note_change(&mut self, pages: BTreeSet<usize>, fields: BTreeSet<FieldId>) {
         self.revision += 1;
         self.version += 1;
         self.touched.extend(&pages);
@@ -558,8 +558,14 @@ impl Edits {
             self.catalogue.set(page, self.session.annotations(page));
             self.stale.mark(page, self.revision);
         }
-        if fills {
-            self.fields = self.session.fields();
+        for id in fields {
+            let known = self
+                .places
+                .get(&id)
+                .and_then(|place| self.fields.get_mut(*place));
+            if let (Some(known), Some(field)) = (known, self.session.field(id)) {
+                *known = field;
+            }
         }
         self.held
             .retain(|held| self.session.annotation(held.id).is_some());
@@ -597,14 +603,14 @@ impl Edits {
         step: impl Fn(&mut EditSession) -> Option<recto_edit::Edit>,
     ) -> Vec<usize> {
         let mut pages = BTreeSet::new();
-        let mut fills = false;
+        let mut fields = BTreeSet::new();
         for _ in 0..steps {
             if let Some(edit) = step(&mut self.session) {
-                fills |= edit.kind == EditKind::FillForm;
+                fields.extend(edit.fields);
                 pages.extend(edit.pages);
             }
         }
-        self.note_change(pages.clone(), fills);
+        self.note_change(pages.clone(), fields);
         pages.into_iter().collect()
     }
 
