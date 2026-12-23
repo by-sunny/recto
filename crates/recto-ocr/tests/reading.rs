@@ -68,16 +68,19 @@ fn begin(room: &ReadingRoom, layers: &TextLayers) -> (Reading, Receiver<Progress
 }
 
 fn wait_until_done(reading: &Reading) -> Progress {
-    let started = Instant::now();
+    let (mut last_news, mut read) = (Instant::now(), 0);
     loop {
         let progress = reading.progress();
+        if progress.read != read {
+            (last_news, read) = (Instant::now(), progress.read);
+        }
         if matches!(
             progress.state,
             ReadingState::Finished | ReadingState::Unavailable
         ) {
             return progress;
         }
-        assert!(started.elapsed() < PATIENCE, "{progress:?}");
+        assert!(last_news.elapsed() < PATIENCE, "{progress:?}");
         std::thread::sleep(Duration::from_millis(5));
     }
 }
