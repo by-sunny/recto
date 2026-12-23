@@ -33,66 +33,178 @@ impl ReadingColors {
         ink: Rgb::new(79, 50, 28),
     };
 
+    pub fn recolored(&self, color: Rgb) -> Rgb {
+        if color.red == color.green && color.green == color.blue {
+            let [red, green, blue] = self.gray(f32::from(color.red) / 255.0).map(to_level);
+            return Rgb { red, green, blue };
+        }
+        let source = color.channels().map(|channel| f32::from(channel) / 255.0);
+        let [red, green, blue] = Palette::new(*self).recolor(source).map(to_level);
+        Rgb { red, green, blue }
+    }
+
     pub(crate) fn darkens(&self) -> bool {
         lightness(self.paper) < lightness(self.ink)
     }
+
+    fn gray(&self, share: f32) -> [f32; 3] {
+        let (paper, ink) = (self.paper.channels(), self.ink.channels());
+        std::array::from_fn(|channel| {
+            let (paper, ink) = (f32::from(paper[channel]), f32::from(ink[channel]));
+            (ink + (paper - ink) * share) / 255.0
+        })
+    }
+}
+
+fn to_level(value: f32) -> u8 {
+    (value * 255.0).round() as u8
 }
 
 const VIVID_CHROMA: f32 = 0.2;
 const VIVID_LIGHTNESS: f32 = 0.62;
 const VIVID_SHARE: f32 = 0.55;
+const COLORED_CHROMA: f32 = 0.05;
+const CONTRAST_OF_AREAS: f32 = 1.7;
+const CONTRAST_OF_TEXT: f32 = 3.0;
+const READABLE_CONTRAST: f32 = 4.6;
+const FLARE: f32 = 0.05;
+const SEARCH_STEPS: usize = 12;
 const LEVELS: usize = 33;
 const STEP: usize = 256 / (LEVELS - 1);
+const FRACTION: f32 = 16.0;
+
+struct Palette {
+    colors: ReadingColors,
+    darkens: bool,
+    paper_luminance: f32,
+}
+
+impl Palette {
+    fn new(colors: ReadingColors) -> Self {
+        Self {
+            colors,
+            darkens: colors.darkens(),
+            paper_luminance: luminance(colors.gray(1.0).map(to_linear)),
+        }
+    }
+
+    fn recolor(&self, source: [f32; 3]) -> [f32; 3] {
+        let source = source.map(to_linear);
+        let [source_lightness, green_red, blue_yellow] = linear_to_oklab(source);
+        let gray_level = to_gamma(source_lightness.powi(3)).clamp(0.0, 1.0);
+        let [mut lightness, base_green_red, base_blue_yellow] =
+            to_oklab(self.colors.gray(gray_level));
+        let chroma = green_red.hypot(blue_yellow);
+        let shade = |lightness: f32| {
+            most_vivid(|share| {
+                oklab_to_linear([
+                    lightness,
+                    base_green_red + green_red * share,
+                    base_blue_yellow + blue_yellow * share,
+                ])
+            })
+        };
+        if !self.darkens {
+            return finished(shade(lightness));
+        }
+        let vividness = (chroma / VIVID_CHROMA).min(1.0);
+        lightness += (VIVID_LIGHTNESS - lightness).max(0.0) * vividness * VIVID_SHARE;
+        let color = shade(lightness);
+        let wanted = self.paper_luminance * wanted_contrast(luminance(source), chroma);
+        if luminance(color) >= wanted {
+            return finished(color);
+        }
+        let (mut too_dark, mut readable) = (lightness, 1.0);
+        for _ in 0..SEARCH_STEPS {
+            let middle = (too_dark + readable) / 2.0;
+            if luminance(shade(middle)) < wanted {
+                too_dark = middle;
+            } else {
+                readable = middle;
+            }
+        }
+        finished(shade(readable))
+    }
+}
+
+fn wanted_contrast(luminance_on_white: f32, chroma: f32) -> f32 {
+    let on_white = (1.0 + FLARE) / luminance_on_white;
+    let likeness_to_text =
+        ((on_white - CONTRAST_OF_AREAS) / (CONTRAST_OF_TEXT - CONTRAST_OF_AREAS)).clamp(0.0, 1.0);
+    let likeness_to_text = likeness_to_text * likeness_to_text * (3.0 - 2.0 * likeness_to_text);
+    let colorfulness = (chroma / COLORED_CHROMA).min(1.0);
+    1.0 + (READABLE_CONTRAST - 1.0) * likeness_to_text * colorfulness
+}
+
+fn most_vivid(with_chroma: impl Fn(f32) -> [f32; 3]) -> [f32; 3] {
+    let full = with_chroma(1.0);
+    if is_displayable(&full) {
+        return full;
+    }
+    let (mut inside, mut outside) = (0.0, 1.0);
+    for _ in 0..SEARCH_STEPS {
+        let middle = (inside + outside) / 2.0;
+        if is_displayable(&with_chroma(middle)) {
+            inside = middle;
+        } else {
+            outside = middle;
+        }
+    }
+    with_chroma(inside)
+}
+
+fn is_displayable(linear: &[f32; 3]) -> bool {
+    linear
+        .iter()
+        .all(|channel| (-0.000_04..=1.001_1).contains(channel))
+}
+
+fn finished(linear: [f32; 3]) -> [f32; 3] {
+    linear.map(|channel| to_gamma(channel).clamp(0.0, 1.0))
+}
+
+fn luminance([red, green, blue]: [f32; 3]) -> f32 {
+    0.2126 * red + 0.7152 * green + 0.0722 * blue + FLARE
+}
+
+type Node = [u16; 3];
+
+const UNKNOWN: Node = [0; 3];
 
 pub(crate) struct Recoloring {
-    colors: ReadingColors,
+    palette: Palette,
     grays: [[u8; 3]; 256],
-    lattice: Vec<[i32; 3]>,
+    lattice: Vec<Node>,
 }
 
 impl Recoloring {
     pub fn new(colors: ReadingColors) -> Self {
-        let paper = colors.paper.channels().map(f32::from);
-        let ink = colors.ink.channels().map(f32::from);
-        let blend = |share: f32| {
-            let mut mixed = [0.0; 3];
-            for channel in 0..3 {
-                mixed[channel] = ink[channel] + (paper[channel] - ink[channel]) * share;
-            }
-            mixed
-        };
-        let grays = std::array::from_fn(|level| {
-            blend(level as f32 / 255.0).map(|value| value.round() as u8)
-        });
-        let mut lattice = Vec::with_capacity(LEVELS * LEVELS * LEVELS);
-        for red in 0..LEVELS {
-            for green in 0..LEVELS {
-                for blue in 0..LEVELS {
-                    let source =
-                        [red, green, blue].map(|index| (index * STEP).min(255) as f32 / 255.0);
-                    let target = recolor(source, colors.darkens(), |share| {
-                        blend(share).map(|value| value / 255.0)
-                    });
-                    lattice.push(target.map(|value| (value * 255.0 * 16.0).round() as i32));
-                }
-            }
-        }
         Self {
-            colors,
-            grays,
-            lattice,
+            palette: Palette::new(colors),
+            grays: std::array::from_fn(|level| colors.gray(level as f32 / 255.0).map(to_level)),
+            lattice: vec![UNKNOWN; LEVELS * LEVELS * LEVELS],
         }
     }
 
     pub fn colors(&self) -> ReadingColors {
-        self.colors
+        self.palette.colors
     }
 
     pub fn paper(&self) -> [u8; 3] {
         self.grays[255]
     }
 
-    pub fn map(&self, [red, green, blue]: [u8; 3]) -> [u8; 3] {
+    fn node(&mut self, [red, green, blue]: [usize; 3]) -> [i32; 3] {
+        let place = (red * LEVELS + green) * LEVELS + blue;
+        if self.lattice[place] == UNKNOWN {
+            let source = [red, green, blue].map(|index| (index * STEP).min(255) as f32 / 255.0);
+            let target = self.palette.recolor(source);
+            self.lattice[place] = target.map(|value| (value * 255.0 * FRACTION).round() as u16 + 1);
+        }
+        self.lattice[place].map(|value| i32::from(value) - 1)
+    }
+
+    pub fn map(&mut self, [red, green, blue]: [u8; 3]) -> [u8; 3] {
         if red == green && green == blue {
             return self.grays[usize::from(red)];
         }
@@ -104,24 +216,25 @@ impl Recoloring {
         let (r, r_rest) = cell(red);
         let (g, g_rest) = cell(green);
         let (b, b_rest) = cell(blue);
-        let corner = |dr: usize, dg: usize, db: usize| {
-            &self.lattice[((r + dr) * LEVELS + g + dg) * LEVELS + b + db]
-        };
         let step = STEP as i32;
-        let mut mapped = [0; 3];
-        for (channel, target) in mapped.iter_mut().enumerate() {
-            let along_blue = |dr: usize, dg: usize| {
-                corner(dr, dg, 0)[channel] * (step - b_rest) + corner(dr, dg, 1)[channel] * b_rest
-            };
-            let along_green =
-                |dr: usize| along_blue(dr, 0) * (step - g_rest) + along_blue(dr, 1) * g_rest;
-            let sum = along_green(0) * (step - r_rest) + along_green(1) * r_rest;
-            *target = ((sum / (step * step * step) + 8) >> 4).clamp(0, 255) as u8;
+        let mut sums = [0; 3];
+        for (dr, r_share) in [step - r_rest, r_rest].into_iter().enumerate() {
+            for (dg, g_share) in [step - g_rest, g_rest].into_iter().enumerate() {
+                for (db, b_share) in [step - b_rest, b_rest].into_iter().enumerate() {
+                    let share = r_share * g_share * b_share;
+                    if share > 0 {
+                        let node = self.node([r + dr, g + dg, b + db]);
+                        for (sum, value) in sums.iter_mut().zip(node) {
+                            *sum += value * share;
+                        }
+                    }
+                }
+            }
         }
-        mapped
+        sums.map(|sum| ((sum / (step * step * step) + 8) >> 4).clamp(0, 255) as u8)
     }
 
-    pub fn apply(&self, rgba: &mut [u8]) {
+    pub fn apply(&mut self, rgba: &mut [u8]) {
         let mut last_source = [255; 3];
         let mut last_target = self.paper();
         for pixel in rgba.as_chunks_mut::<BYTES_PER_PIXEL>().0 {
@@ -134,7 +247,7 @@ impl Recoloring {
         }
     }
 
-    pub fn apply_except(&self, rgba: &mut [u8], kept: &[u8]) {
+    pub fn apply_except(&mut self, rgba: &mut [u8], kept: &[u8]) {
         let paper = self.paper().map(i32::from);
         let pixels = rgba.as_chunks_mut::<BYTES_PER_PIXEL>().0;
         for (pixel, kept) in pixels.iter_mut().zip(kept.as_chunks::<BYTES_PER_PIXEL>().0) {
@@ -155,52 +268,15 @@ impl Recoloring {
     }
 }
 
-fn recolor(
-    source: [f32; 3],
-    lift_vivid_colors: bool,
-    gray_at: impl Fn(f32) -> [f32; 3],
-) -> [f32; 3] {
-    let [source_lightness, green_red, blue_yellow] = to_oklab(source);
-    let gray_level = to_gamma(source_lightness.powi(3)).clamp(0.0, 1.0);
-    let [mut lightness, base_green_red, base_blue_yellow] = to_oklab(gray_at(gray_level));
-    if lift_vivid_colors {
-        let vividness = (green_red.hypot(blue_yellow) / VIVID_CHROMA).min(1.0);
-        lightness += (VIVID_LIGHTNESS - lightness).max(0.0) * vividness * VIVID_SHARE;
-    }
-    let with_chroma = |share: f32| {
-        from_oklab([
-            lightness,
-            base_green_red + green_red * share,
-            base_blue_yellow + blue_yellow * share,
-        ])
-    };
-    let fits = |color: &[f32; 3]| {
-        color
-            .iter()
-            .all(|channel| (-0.0005..=1.0005).contains(channel))
-    };
-    let full = with_chroma(1.0);
-    if fits(&full) {
-        return full.map(|channel| channel.clamp(0.0, 1.0));
-    }
-    let (mut inside, mut outside) = (0.0, 1.0);
-    for _ in 0..12 {
-        let middle = (inside + outside) / 2.0;
-        if fits(&with_chroma(middle)) {
-            inside = middle;
-        } else {
-            outside = middle;
-        }
-    }
-    with_chroma(inside).map(|channel| channel.clamp(0.0, 1.0))
-}
-
 pub(crate) fn lightness(color: Rgb) -> f32 {
     to_oklab(color.channels().map(|channel| f32::from(channel) / 255.0))[0]
 }
 
 pub(crate) fn to_oklab(color: [f32; 3]) -> [f32; 3] {
-    let [red, green, blue] = color.map(to_linear);
+    linear_to_oklab(color.map(to_linear))
+}
+
+fn linear_to_oklab([red, green, blue]: [f32; 3]) -> [f32; 3] {
     let long = (0.412_221_46 * red + 0.536_332_55 * green + 0.051_445_995 * blue).cbrt();
     let medium = (0.211_903_5 * red + 0.680_699_5 * green + 0.107_396_96 * blue).cbrt();
     let short = (0.088_302_46 * red + 0.281_718_85 * green + 0.629_978_7 * blue).cbrt();
@@ -211,7 +287,7 @@ pub(crate) fn to_oklab(color: [f32; 3]) -> [f32; 3] {
     ]
 }
 
-fn from_oklab([lightness, green_red, blue_yellow]: [f32; 3]) -> [f32; 3] {
+fn oklab_to_linear([lightness, green_red, blue_yellow]: [f32; 3]) -> [f32; 3] {
     let long = (lightness + 0.396_337_78 * green_red + 0.215_803_76 * blue_yellow).powi(3);
     let medium = (lightness - 0.105_561_346 * green_red - 0.063_854_17 * blue_yellow).powi(3);
     let short = (lightness - 0.089_484_18 * green_red - 1.291_485_5 * blue_yellow).powi(3);
@@ -220,7 +296,6 @@ fn from_oklab([lightness, green_red, blue_yellow]: [f32; 3]) -> [f32; 3] {
         -1.268_438 * long + 2.609_757_4 * medium - 0.341_319_4 * short,
         -0.004_196_086_3 * long - 0.703_418_6 * medium + 1.707_614_7 * short,
     ]
-    .map(to_gamma)
 }
 
 fn to_linear(value: f32) -> f32 {
@@ -248,18 +323,82 @@ mod tests {
         blue_yellow.atan2(green_red).to_degrees()
     }
 
+    fn luminance_of(color: [u8; 3]) -> f32 {
+        luminance(color.map(|value| to_linear(f32::from(value) / 255.0)))
+    }
+
     fn contrast_with_paper(recoloring: &Recoloring, color: [u8; 3]) -> f32 {
-        let luminance = |color: [u8; 3]| {
-            let [red, green, blue] = color.map(|value| to_linear(f32::from(value) / 255.0));
-            0.2126 * red + 0.7152 * green + 0.0722 * blue + 0.05
+        luminance_of(color) / luminance_of(recoloring.paper())
+    }
+
+    fn text_colors() -> impl Iterator<Item = [u8; 3]> {
+        let levels = || (0..=255u8).step_by(15);
+        levels()
+            .flat_map(move |red| {
+                levels().flat_map(move |green| levels().map(move |blue| [red, green, blue]))
+            })
+            .filter(|color| 1.05 / luminance_of(*color) >= CONTRAST_OF_TEXT)
+            .filter(|color| {
+                let [_, green_red, blue_yellow] =
+                    to_oklab(color.map(|value| f32::from(value) / 255.0));
+                green_red.hypot(blue_yellow) >= COLORED_CHROMA
+            })
+    }
+
+    #[test]
+    fn text_of_every_hue_is_readable_on_dark_paper() {
+        let mut recoloring = Recoloring::new(ReadingColors::DARK);
+        let mut count = 0;
+        for color in text_colors() {
+            let mapped = recoloring.map(color);
+            let contrast = contrast_with_paper(&recoloring, mapped);
+            assert!(contrast >= 4.5, "{color:?} {mapped:?} {contrast}");
+            count += 1;
+        }
+        assert!(count > 1_500, "{count}");
+    }
+
+    #[test]
+    fn single_colors_and_pages_are_recolored_alike() {
+        for colors in [ReadingColors::DARK, ReadingColors::SEPIA] {
+            let mut recoloring = Recoloring::new(colors);
+            for color in text_colors().chain([[255; 3], [0; 3], [120; 3], [255, 226, 122]]) {
+                let Rgb { red, green, blue } =
+                    colors.recolored(Rgb::new(color[0], color[1], color[2]));
+                let on_page = recoloring.map(color);
+                for (single, on_page) in [red, green, blue].into_iter().zip(on_page) {
+                    assert!(
+                        single.abs_diff(on_page) <= 12,
+                        "{color:?} {single} {on_page}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_page_in_black_and_white_prepares_no_colors() {
+        let mut recoloring = Recoloring::new(ReadingColors::DARK);
+        let mut page: Vec<u8> = (0..=255)
+            .flat_map(|level| [level, level, level, 255])
+            .collect();
+        recoloring.apply(&mut page);
+        let known = |recoloring: &Recoloring| {
+            recoloring
+                .lattice
+                .iter()
+                .filter(|node| **node != UNKNOWN)
+                .count()
         };
-        luminance(color) / luminance(recoloring.paper())
+        assert_eq!(known(&recoloring), 0);
+        recoloring.apply(&mut [200, 10, 20, 255]);
+        assert!((1..=8).contains(&known(&recoloring)));
     }
 
     #[test]
     fn paper_and_ink_are_exact() {
         for colors in [ReadingColors::DARK, ReadingColors::SEPIA] {
-            let recoloring = Recoloring::new(colors);
+            let mut recoloring = Recoloring::new(colors);
             assert_eq!(recoloring.map([255; 3]), colors.paper.channels());
             assert_eq!(recoloring.map([0; 3]), colors.ink.channels());
         }
@@ -267,7 +406,7 @@ mod tests {
 
     #[test]
     fn dark_mode_keeps_hues_and_makes_them_readable() {
-        let recoloring = Recoloring::new(ReadingColors::DARK);
+        let mut recoloring = Recoloring::new(ReadingColors::DARK);
         for color in [
             [0, 0, 255],
             [200, 0, 0],
@@ -287,10 +426,12 @@ mod tests {
 
     #[test]
     fn highlights_stay_visible_and_carry_light_text() {
-        let recoloring = Recoloring::new(ReadingColors::DARK);
-        let ink = contrast_with_paper(&recoloring, recoloring.map([0; 3]));
+        let mut recoloring = Recoloring::new(ReadingColors::DARK);
+        let black = recoloring.map([0; 3]);
+        let ink = contrast_with_paper(&recoloring, black);
         for highlight in [[255, 255, 0], [0, 255, 255], [120, 255, 120]] {
-            let against_paper = contrast_with_paper(&recoloring, recoloring.map(highlight));
+            let mapped = recoloring.map(highlight);
+            let against_paper = contrast_with_paper(&recoloring, mapped);
             assert!(against_paper > 1.6, "{highlight:?} {against_paper}");
             assert!(
                 ink / against_paper > 4.5,
@@ -302,7 +443,7 @@ mod tests {
 
     #[test]
     fn neighbouring_colors_stay_neighbours() {
-        let recoloring = Recoloring::new(ReadingColors::DARK);
+        let mut recoloring = Recoloring::new(ReadingColors::DARK);
         for level in 0..255u8 {
             let gray = recoloring.map([level; 3]);
             let tinted = recoloring.map([level, level, level + 1]);
@@ -317,7 +458,7 @@ mod tests {
 
     #[test]
     fn kept_areas_are_untouched() {
-        let recoloring = Recoloring::new(ReadingColors::DARK);
+        let mut recoloring = Recoloring::new(ReadingColors::DARK);
         let mut pixels = vec![255, 255, 255, 255, 90, 60, 30, 255];
         recoloring.apply_except(&mut pixels, &[0, 0, 0, 0, 255, 255, 255, 255]);
         assert_eq!(pixels, vec![28, 28, 30, 255, 90, 60, 30, 255]);

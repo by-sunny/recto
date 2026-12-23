@@ -3,12 +3,15 @@ use crate::storage::Entries;
 use crate::turns::Turns;
 use crate::viewport::{Fit, ReadingPlace};
 use serde_json::{Map, Value, json};
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 const DOCUMENTS: &str = "documents";
 const SESSION: &str = "session";
 const CURRENT: &str = "current";
 const WINDOW: &str = "window";
+const SIGHT: &str = "sight";
+const SCALES: RangeInclusive<f64> = 0.5..=8.0;
 const MOST_DOCUMENTS: usize = 200;
 const LONGEST_SESSION: usize = 60;
 
@@ -39,9 +42,16 @@ pub struct WindowShape {
     pub is_maximized: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Sight {
+    pub scale: f32,
+    pub has_dark_pages: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct History {
     pub window: Option<WindowShape>,
+    pub sight: Option<Sight>,
     pub documents: Vec<Remembered>,
     pub session: Session,
 }
@@ -54,6 +64,7 @@ pub enum Change {
     Clear,
     Session(Session),
     Window(WindowShape),
+    Sight(Sight),
 }
 
 fn rounded(value: f64) -> f64 {
@@ -169,8 +180,10 @@ fn entry_of<'a>(entries: &'a mut Entries, path: &Path) -> Option<&'a mut Map<Str
 impl Change {
     pub fn replaces(&self, known: &Self) -> bool {
         match (self, known) {
-            (Self::Clear, known) => !matches!(known, Self::Window(_)),
-            (Self::Window(_), Self::Window(_)) | (Self::Session(_), Self::Session(_)) => true,
+            (Self::Clear, known) => !matches!(known, Self::Window(_) | Self::Sight(_)),
+            (Self::Window(_), Self::Window(_))
+            | (Self::Sight(_), Self::Sight(_))
+            | (Self::Session(_), Self::Session(_)) => true,
             (Self::Read { path, .. }, Self::Read { path: known, .. }) => path == known,
             (
                 Self::Forget(path),
@@ -238,6 +251,13 @@ impl Change {
                 });
                 entries.insert(WINDOW.to_owned(), shape);
             }
+            Self::Sight(sight) => {
+                let sight = json!({
+                    "scale": rounded(f64::from(sight.scale)),
+                    "dark-pages": sight.has_dark_pages,
+                });
+                entries.insert(SIGHT.to_owned(), sight);
+            }
         }
     }
 }
@@ -280,8 +300,16 @@ impl History {
                 is_maximized: shape.get("maximized").and_then(Value::as_bool) == Some(true),
             })
         });
+        let sight = entries.get(SIGHT).and_then(|sight| {
+            let scale = sight.get("scale").and_then(Value::as_f64)?;
+            SCALES.contains(&scale).then(|| Sight {
+                scale: scale as f32,
+                has_dark_pages: sight.get("dark-pages").and_then(Value::as_bool) == Some(true),
+            })
+        });
         Self {
             window,
+            sight,
             documents,
             session: Session {
                 paths,
@@ -374,6 +402,20 @@ mod tests {
         let (entries, history) = after(&[opened("/a.pdf", 1), session, Change::Clear]);
         assert_eq!(history, History::default());
         assert!(entries.is_empty());
+    }
+
+    #[test]
+    fn the_last_sight_is_known_unless_it_is_nonsense() {
+        let sight = Sight {
+            scale: 1.25,
+            has_dark_pages: true,
+        };
+        let (mut entries, history) = after(&[Change::Sight(sight)]);
+        assert_eq!(history.sight, Some(sight));
+        for scale in [json!(0), json!(1.0e9), json!("large"), Value::Null] {
+            entries.insert(SIGHT.to_owned(), json!({ "scale": scale }));
+            assert_eq!(History::read(&entries).sight, None);
+        }
     }
 
     #[test]

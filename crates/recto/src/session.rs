@@ -4,12 +4,13 @@ use crate::arrangement::{Arrangement, PIXELS_PER_POINT, PageLayout};
 use crate::chrome::TabId;
 use crate::disk::{Content, Fingerprint, Stamp, Watch};
 use crate::edits::Edits;
+use crate::foresight::{Foresight, first_viewport};
 use crate::history::Reading;
-use crate::preferences::{OpeningZoom, Preferences};
+use crate::preferences::Preferences;
 use crate::recovery::{Rescued, Shelter};
 use crate::turned::TurnedPictures;
 use crate::turns::Turns;
-use crate::viewport::{Fit, Frame, Spot, Viewport};
+use crate::viewport::{Frame, Spot, Viewport};
 use crate::whirl::Whirl;
 use futures_channel::mpsc::{UnboundedReceiver, unbounded};
 use gpui::{RenderImage, SharedString};
@@ -41,6 +42,7 @@ pub enum Trouble {
     NotPdf,
     Damaged,
     Encryption,
+    TooDemanding,
     Missing,
     Forbidden,
     Other(String),
@@ -53,6 +55,7 @@ impl Trouble {
             Self::NotPdf => texts.open_failed_not_pdf().into(),
             Self::Damaged => texts.open_failed_damaged().into(),
             Self::Encryption => texts.open_failed_encryption().into(),
+            Self::TooDemanding => texts.open_failed_too_demanding().into(),
             Self::Missing => texts.open_failed_missing().into(),
             Self::Forbidden => texts.open_failed_permission().into(),
             Self::Other(reason) => texts.open_failed_other(reason).into(),
@@ -72,17 +75,21 @@ pub struct Opened {
     renderer: Renderer<Picture>,
     turned: TurnedPictures,
     updates: UnboundedReceiver<Update>,
-    password: Option<String>,
     stamp: Option<Stamp>,
 }
 
 impl Opened {
-    fn new(document: Document, password: Option<&str>, stamp: Option<Stamp>) -> Self {
+    fn from_bytes(
+        bytes: Vec<u8>,
+        password: Option<&str>,
+        stamp: Option<Stamp>,
+        foresight: Option<Foresight>,
+    ) -> Result<Self, Refusal> {
+        if bytes.is_empty() {
+            return Err(Refusal::Failed(Trouble::Empty));
+        }
+        let is_signed = is_signed(&bytes);
         let (sender, updates) = unbounded();
-        let settings = Settings {
-            password: password.map(str::to_owned),
-            ..Settings::default()
-        };
         let turned = TurnedPictures::default();
         let turning = turned.clone();
         let into_picture = move |pixels| {
@@ -90,60 +97,78 @@ impl Opened {
             turning.turn(&picture);
             picture
         };
-        let renderer = Renderer::start(document.clone(), settings, into_picture, move |update| {
+        let tell = move |update| {
             let _ = sender.unbounded_send(update);
-        });
-        Self {
-            pages: Arrangement::of(&document, PageLayout::default(), Turns::default()),
+        };
+        let settings = Settings::default();
+        let renderer = Renderer::open(bytes, password, settings, into_picture, tell)
+            .map_err(|error| refusal(&error, is_signed))?;
+        let document = renderer.document();
+        let pages = match foresight {
+            Some(foresight) => {
+                let pages = foresight.arrangement(&document);
+                foresight.draw_ahead(&renderer, &document, &pages);
+                pages
+            }
+            None => Arrangement::of(&document, PageLayout::default(), Turns::default()),
+        };
+        Ok(Self {
+            pages,
             document,
             renderer,
             turned,
             updates,
-            password: password.map(str::to_owned),
             stamp,
-        }
+        })
     }
 
     pub fn is_protected(&self) -> bool {
-        self.password.is_some()
+        self.document.password().is_some()
     }
 }
 
-pub fn open_file(path: &Path, password: Option<&str>) -> Result<Opened, Refusal> {
+pub fn open_file(
+    path: &Path,
+    password: Option<&str>,
+    foresight: Option<Foresight>,
+) -> Result<Opened, Refusal> {
     let stamp = Stamp::of(path);
-    let document = read_document(path, password)?;
-    Ok(Opened::new(document, password, stamp))
+    Opened::from_bytes(read(path)?, password, stamp, foresight)
+}
+
+fn read(path: &Path) -> Result<Vec<u8>, Refusal> {
+    std::fs::read(path).map_err(|error| Refusal::Failed(describe(&error)))
 }
 
 pub fn read_document(path: &Path, password: Option<&str>) -> Result<Document, Refusal> {
-    let bytes = std::fs::read(path).map_err(|error| Refusal::Failed(describe(&error)))?;
-    document_from(bytes, password)
+    let bytes = read(path)?;
+    let is_signed = is_signed(&bytes);
+    recto_render::open_document(bytes, password).map_err(|error| refusal(&error, is_signed))
 }
 
 pub fn open_rescued(rescued: &Rescued, password: Option<&str>) -> Result<Opened, Refusal> {
     let bytes = rescued
         .read()
         .map_err(|error| Refusal::Failed(describe(&error)))?;
-    let document = document_from(bytes, password)?;
-    Ok(Opened::new(document, password, None))
+    Opened::from_bytes(bytes, password, None, None)
 }
 
-fn document_from(bytes: Vec<u8>, password: Option<&str>) -> Result<Document, Refusal> {
-    if bytes.is_empty() {
-        return Err(Refusal::Failed(Trouble::Empty));
-    }
-    let signed = bytes[..bytes.len().min(SIGNATURE_WITHIN)]
+fn is_signed(bytes: &[u8]) -> bool {
+    bytes[..bytes.len().min(SIGNATURE_WITHIN)]
         .windows(SIGNATURE.len())
-        .any(|window| window == SIGNATURE);
-    match Document::from_bytes(bytes, password) {
-        Ok(document) => Ok(document),
-        Err(OpenError::PasswordRequired) => Err(Refusal::Locked { rejected: false }),
-        Err(OpenError::WrongPassword) => Err(Refusal::Locked { rejected: true }),
-        Err(OpenError::UnsupportedEncryption) => Err(Refusal::Failed(Trouble::Encryption)),
-        Err(OpenError::Damaged) if !signed => Err(Refusal::Failed(Trouble::NotPdf)),
-        Err(OpenError::Damaged) => Err(Refusal::Failed(Trouble::Damaged)),
-        Err(OpenError::Unreadable(error)) => Err(Refusal::Failed(describe(&error))),
-    }
+        .any(|window| window == SIGNATURE)
+}
+
+fn refusal(error: &OpenError, is_signed: bool) -> Refusal {
+    Refusal::Failed(match error {
+        OpenError::PasswordRequired => return Refusal::Locked { rejected: false },
+        OpenError::WrongPassword => return Refusal::Locked { rejected: true },
+        OpenError::UnsupportedEncryption => Trouble::Encryption,
+        OpenError::Damaged if !is_signed => Trouble::NotPdf,
+        OpenError::Damaged => Trouble::Damaged,
+        OpenError::TooDemanding => Trouble::TooDemanding,
+        OpenError::Unreadable(error) => describe(error),
+    })
 }
 
 fn describe(error: &std::io::Error) -> Trouble {
@@ -201,9 +226,9 @@ pub struct Reader {
     pub last_zoom: f64,
     pub last_depth: f64,
     pub path: PathBuf,
-    pub password: Option<String>,
     pub is_recovered: bool,
     pub(crate) edits: Option<Box<Edits>>,
+    pub(crate) is_prepared: bool,
     pub(crate) facts: Option<Facts>,
     pub(crate) hints: Hints,
     pub watch: Watch,
@@ -231,7 +256,6 @@ impl Reader {
             renderer,
             turned,
             updates,
-            password,
             stamp,
         } = opened;
         let (layout, turns) = reading
@@ -242,20 +266,10 @@ impl Reader {
             pages = pages.rearranged(layout, turns);
             turned.begin(turns);
         }
-        let viewport = match reading {
-            Some(reading) => Viewport::resuming(frame, reading.place, &pages),
-            None => {
-                let fit = match preferences.opening_zoom {
-                    OpeningZoom::ActualSize => Fit::Automatic,
-                    OpeningZoom::Width => Fit::Width,
-                    OpeningZoom::Page => Fit::Page,
-                };
-                Viewport::fitting(frame, fit, &pages)
-            }
-        };
+        let viewport = first_viewport(frame, reading, preferences.opening_zoom, &pages);
         let reader = Self {
             drawn_zoom: viewport.zoom(),
-            texts: TextLayers::new(document.clone()),
+            texts: text_layers(&document, &renderer),
             document,
             pages,
             viewport,
@@ -276,9 +290,9 @@ impl Reader {
             last_zoom: 0.0,
             last_depth: 0.0,
             path: path.to_owned(),
-            password,
             is_recovered: false,
             edits: None,
+            is_prepared: false,
             facts: None,
             hints: Hints::default(),
             watch: Watch::new(Content::Opened, stamp),
@@ -379,6 +393,15 @@ impl Reader {
     }
 }
 
+pub fn text_layers(document: &Document, renderer: &Renderer<Picture>) -> TextLayers {
+    match renderer.letters() {
+        Some(letters) => {
+            TextLayers::reading_letters_from(document.clone(), move |page| letters.on(page))
+        }
+        None => TextLayers::new(document.clone()),
+    }
+}
+
 pub fn into_picture(pixels: Pixels) -> Picture {
     let buffer = RgbaImage::from_raw(pixels.width, pixels.height, pixels.bgra).unwrap_or_default();
     Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]))
@@ -438,7 +461,7 @@ mod tests {
 
     #[test]
     fn a_missing_file_is_reported_as_missing() {
-        let result = open_file(Path::new("/nowhere/at/all.pdf"), None);
+        let result = open_file(Path::new("/nowhere/at/all.pdf"), None, None);
         assert!(matches!(result, Err(Refusal::Failed(Trouble::Missing))));
     }
 }

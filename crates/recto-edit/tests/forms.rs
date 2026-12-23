@@ -4,13 +4,14 @@ mod common;
 
 use common::documents::{FormOptions, Objects, PageShape, add_page, form};
 use common::render::Picture as Rendering;
-use common::{document, field, field_id, open, saved};
+use common::{area, document, field, field_id, open, saved};
 use recto_edit::recto_document::hayro_syntax::object::{
     Array, Dict, Name, Object, ObjectIdentifier, Stream, String as PdfString,
 };
 use recto_edit::recto_document::{Document, PagePoint, decode_text_string};
 use recto_edit::{
-    Alignment, Color, EditError, EditSession, FieldKind, FieldValue, FontFamily, TextOptions, Xfa,
+    Alignment, AnnotationContent, Color, EditError, EditSession, FieldId, FieldKind, FieldValue,
+    FontFamily, NewAnnotation, TextOptions, Xfa,
 };
 
 fn standard_form() -> EditSession {
@@ -301,14 +302,47 @@ fn refuses_values_that_do_not_fit() {
 }
 
 #[test]
+fn an_edit_names_the_fields_it_changed() {
+    let mut session = standard_form();
+    let name = field_id(&session, "person.name");
+    let before = session.fields();
+    session.set_field(name, text("Zoë")).unwrap();
+    let changed = |session: &EditSession| -> Vec<FieldId> {
+        let after = session.fields();
+        let pairs = before.iter().zip(&after);
+        pairs
+            .filter(|(before, after)| before != after)
+            .map(|(before, _)| before.id)
+            .collect()
+    };
+    assert_eq!(session.undoable_edit().unwrap().fields, [name]);
+    assert_eq!(changed(&session), [name]);
+    session
+        .set_fields(vec![(name, text("Ada")), (name, text("Zoë"))])
+        .unwrap();
+    assert_eq!(session.undoable_edit().unwrap().fields, [name]);
+    session.undo();
+    assert_eq!(session.undo().unwrap().fields, [name]);
+    assert!(changed(&session).is_empty());
+    assert_eq!(session.redo().unwrap().fields, [name]);
+    session
+        .add_annotation(NewAnnotation::new(
+            0,
+            AnnotationContent::highlight([area(10.0, 10.0, 60.0, 20.0)]),
+        ))
+        .unwrap();
+    assert!(session.undoable_edit().unwrap().fields.is_empty());
+}
+
+#[test]
 fn undo_covers_form_fields_and_annotations_together() {
     let mut session = standard_form();
     set(&mut session, "person.name", text("Ada"));
-    let content = recto_edit::AnnotationContent::Note {
+    let content = AnnotationContent::Note {
         position: PagePoint { x: 5.0, y: 5.0 },
     };
     session
-        .add_annotation(recto_edit::NewAnnotation::new(0, content))
+        .add_annotation(NewAnnotation::new(0, content))
         .unwrap();
     set(&mut session, "person.name", text("Bea"));
     session.undo();

@@ -1,13 +1,15 @@
 use crate::document::Document;
 use crate::geometry::PagePoint;
-use crate::text_string::decode_text_string;
+use crate::limits::{Allowance, LONGEST_ADDRESS};
+use crate::text_string::decode_text_start;
 use hayro_syntax::object::{
     Array, Dict, MaybeRef, Name, Object, ObjectIdentifier, String as PdfString,
 };
 use kurbo::Point;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const NAME_TREE_DEPTH_LIMIT: usize = 32;
+const MOST_DESTINATION_NUMBERS: usize = 4;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Target {
@@ -28,16 +30,24 @@ pub struct Destination {
 
 pub(crate) type NamedDestinations = HashMap<Vec<u8>, Destination>;
 
-pub(crate) fn target_of(document: &Document, owner: &Dict<'_>) -> Option<Target> {
+pub(crate) fn target_of(
+    document: &Document,
+    owner: &Dict<'_>,
+    allowance: &mut Allowance,
+) -> Option<Target> {
     if let Some(destination) = owner.get::<Object<'_>>("Dest") {
         return resolve_destination(document, destination).map(Target::Page);
     }
-    let action = owner.get::<Dict<'_>>("A")?;
+    let action = owner
+        .get::<Dict<'_>>("A")
+        .filter(|action| allowance.read(action.data().len()))?;
     match action.get::<Name<'_>>("S")?.as_ref() {
         b"GoTo" => resolve_destination(document, action.get::<Object<'_>>("D")?).map(Target::Page),
         b"URI" => {
             let address = action.get::<PdfString<'_>>("URI")?;
-            Some(Target::Uri(decode_text_string(address.as_bytes())))
+            allowance
+                .read(address.as_bytes().len())
+                .then(|| Target::Uri(decode_address(address.as_bytes())))
         }
         b"Named" => match action.get::<Name<'_>>("N")?.as_ref() {
             b"NextPage" => Some(Target::NextPage),
@@ -48,6 +58,11 @@ pub(crate) fn target_of(document: &Document, owner: &Dict<'_>) -> Option<Target>
         },
         _ => None,
     }
+}
+
+fn decode_address(bytes: &[u8]) -> String {
+    let text = decode_text_start(bytes, LONGEST_ADDRESS * 2);
+    text.trim().chars().take(LONGEST_ADDRESS + 1).collect()
 }
 
 fn resolve_destination(document: &Document, value: Object<'_>) -> Option<Destination> {
@@ -72,6 +87,7 @@ fn destination_from_array(document: &Document, array: &Array<'_>) -> Option<Dest
         _ => None,
     };
     let numbers: Vec<Option<f32>> = entries
+        .take(MOST_DESTINATION_NUMBERS)
         .map(|entry| match entry {
             MaybeRef::NotRef(value) => value.into_f32(),
             MaybeRef::Ref(_) => None,
@@ -101,17 +117,22 @@ fn destination_from_array(document: &Document, array: &Array<'_>) -> Option<Dest
 }
 
 pub(crate) fn collect_named_destinations(document: &Document) -> NamedDestinations {
-    let mut collected = NamedDestinations::new();
+    let mut names = Names {
+        document,
+        visited: HashSet::new(),
+        allowance: Allowance::for_destinations(),
+        collected: NamedDestinations::new(),
+    };
     let Some(catalog) = document.catalog() else {
-        return collected;
+        return names.collected;
     };
     if let Some(legacy) = catalog.get::<Dict<'_>>("Dests") {
         for name in legacy.keys() {
-            if let Some(destination) = legacy
-                .get::<Object<'_>>(name.as_ref())
-                .and_then(|value| resolve_direct(document, value))
-            {
-                collected.insert(name.as_ref().to_vec(), destination);
+            let Some(value) = legacy.get::<Object<'_>>(name.as_ref()) else {
+                continue;
+            };
+            if !names.add(name.as_ref(), value) {
+                break;
             }
         }
     }
@@ -119,33 +140,71 @@ pub(crate) fn collect_named_destinations(document: &Document) -> NamedDestinatio
         .get::<Dict<'_>>("Names")
         .and_then(|names| names.get::<Dict<'_>>("Dests"))
     {
-        collect_name_tree(document, &root, NAME_TREE_DEPTH_LIMIT, &mut collected);
+        names.collect_from(&root, NAME_TREE_DEPTH_LIMIT);
     }
-    collected
+    names.collected
 }
 
-fn collect_name_tree(
-    document: &Document,
-    node: &Dict<'_>,
-    remaining_depth: usize,
-    collected: &mut NamedDestinations,
-) {
-    if remaining_depth == 0 {
-        return;
+struct Names<'a> {
+    document: &'a Document,
+    visited: HashSet<ObjectIdentifier>,
+    allowance: Allowance,
+    collected: NamedDestinations,
+}
+
+impl Names<'_> {
+    fn add(&mut self, name: &[u8], value: Object<'_>) -> bool {
+        if !self.allowance.visit(name.len() + size_of_value(&value)) {
+            return false;
+        }
+        if let Some(destination) = resolve_direct(self.document, value) {
+            if !self.allowance.keep() {
+                return false;
+            }
+            self.collected.insert(name.to_vec(), destination);
+        }
+        true
     }
-    if let Some(names) = node.get::<Array<'_>>("Names") {
-        let mut entries = names.iter::<Object<'_>>();
-        while let (Some(key), Some(value)) = (entries.next(), entries.next()) {
-            if let (Object::String(key), Some(destination)) = (key, resolve_direct(document, value))
-            {
-                collected.insert(key.as_bytes().to_vec(), destination);
+
+    fn collect_from(&mut self, node: &Dict<'_>, remaining_depth: usize) {
+        if remaining_depth == 0 || !self.allowance.visit(node.data().len()) {
+            return;
+        }
+        if let Some(names) = node.get::<Array<'_>>("Names") {
+            let mut entries = names.iter::<Object<'_>>();
+            while let (Some(key), Some(value)) = (entries.next(), entries.next()) {
+                if let Object::String(key) = key
+                    && !self.add(key.as_bytes(), value)
+                {
+                    return;
+                }
+            }
+        }
+        if let Some(children) = node.get::<Array<'_>>("Kids") {
+            for child in children.raw_iter() {
+                let child = match child {
+                    MaybeRef::Ref(reference) => {
+                        let id = reference.into();
+                        if !self.visited.insert(id) {
+                            continue;
+                        }
+                        self.document.pdf().xref().get::<Dict<'_>>(id)
+                    }
+                    MaybeRef::NotRef(child) => child.into_dict(),
+                };
+                if let Some(child) = child {
+                    self.collect_from(&child, remaining_depth - 1);
+                }
             }
         }
     }
-    if let Some(children) = node.get::<Array<'_>>("Kids") {
-        for child in children.iter::<Dict<'_>>() {
-            collect_name_tree(document, &child, remaining_depth - 1, collected);
-        }
+}
+
+fn size_of_value(value: &Object<'_>) -> usize {
+    match value {
+        Object::Array(array) => array.data().len(),
+        Object::Dict(dictionary) => dictionary.data().len(),
+        _ => 0,
     }
 }
 

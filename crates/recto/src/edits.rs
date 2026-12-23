@@ -2,8 +2,8 @@ use crate::markup::sweep::Sweep;
 use crate::motion::{Beat, Spring};
 use recto_document::{Document, PagePoint, PageRect};
 use recto_edit::{
-    Annotation, AnnotationContent, AnnotationId, Color, Drawing, EditError, EditKind, EditSession,
-    FieldId, FieldKind, FieldPreview, FieldValue, FormField, MarkupStyle, NewAnnotation, Quad,
+    Annotation, AnnotationContent, AnnotationId, Color, Drawing, EditError, EditSession, FieldId,
+    FieldKind, FieldPreview, FieldValue, FontFamily, FormField, MarkupStyle, NewAnnotation, Quad,
     SaveError, Snapshot,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -121,7 +121,7 @@ pub struct Changes<'a> {
     session: &'a mut EditSession,
     steps: usize,
     pages: BTreeSet<usize>,
-    fills: bool,
+    fields: BTreeSet<FieldId>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -166,24 +166,24 @@ pub struct WorkInProgress {
 }
 
 impl WorkInProgress {
-    pub fn document(self, password: Option<&str>) -> Result<Document, SaveError> {
+    pub fn document(self) -> Result<Document, SaveError> {
         let document = self.snapshot.document()?;
         let Some(draft) = self.draft else {
             return Ok(document);
         };
-        let mut session = EditSession::unlocked_with(document.clone(), password);
+        let mut session = EditSession::new(document.clone());
         match draft.apply(&mut session) {
             Ok(_) => session.snapshot().document(),
             Err(_) => Ok(document),
         }
     }
 
-    pub fn to_bytes(&self, password: Option<&str>) -> Result<Vec<u8>, SaveError> {
+    pub fn to_bytes(&self) -> Result<Vec<u8>, SaveError> {
         let Some(draft) = self.draft.clone() else {
             return self.snapshot.to_bytes();
         };
         let document = self.snapshot.document()?;
-        let mut session = EditSession::unlocked_with(document, password);
+        let mut session = EditSession::new(document);
         match draft.apply(&mut session) {
             Ok(_) => session.snapshot().to_bytes(),
             Err(_) => self.snapshot.to_bytes(),
@@ -197,7 +197,7 @@ impl<'a> Changes<'a> {
             session,
             steps: 0,
             pages: BTreeSet::new(),
-            fills: false,
+            fields: BTreeSet::new(),
         }
     }
 
@@ -282,7 +282,7 @@ impl<'a> Changes<'a> {
         let after = self.session.field(id).ok_or(EditError::UnknownField)?;
         if before.value != after.value {
             self.steps += 1;
-            self.fills = true;
+            self.fields.insert(id);
             self.pages
                 .extend(after.widgets.iter().map(|widget| widget.page));
         }
@@ -395,14 +395,9 @@ impl Edits {
         self.session = session.written_by(author);
     }
 
-    pub fn new(
-        document: Document,
-        password: Option<&str>,
-        stored_at: Option<&Path>,
-        author: &str,
-    ) -> Self {
+    pub fn new(document: Document, stored_at: Option<&Path>, author: &str) -> Self {
         let page_count = document.page_count();
-        let session = EditSession::unlocked_with(document, password).written_by(author);
+        let session = EditSession::new(document).written_by(author);
         let session = match stored_at {
             Some(path) => session.stored_at(path),
             None => session,
@@ -523,6 +518,10 @@ impl Edits {
         &self.fields
     }
 
+    pub fn families_to_write_in(&self) -> Vec<FontFamily> {
+        families_to_write_in(&self.fields)
+    }
+
     pub fn field(&self, id: FieldId) -> Option<&FormField> {
         self.fields.get(*self.places.get(&id)?)
     }
@@ -536,10 +535,10 @@ impl Edits {
         let Changes {
             steps,
             pages,
-            fills,
+            fields,
             ..
         } = changes;
-        self.has_filled_fields |= fills;
+        self.has_filled_fields |= !fields.is_empty();
         if result.is_err() {
             for _ in 0..steps {
                 self.session.undo();
@@ -552,7 +551,7 @@ impl Edits {
         if steps > 0 {
             self.done.push(steps);
             self.undone.clear();
-            self.note_change(pages, fills);
+            self.note_change(pages, fields);
         }
         result
     }
@@ -567,7 +566,7 @@ impl Edits {
         }
     }
 
-    fn note_change(&mut self, pages: BTreeSet<usize>, fills: bool) {
+    fn note_change(&mut self, pages: BTreeSet<usize>, fields: BTreeSet<FieldId>) {
         self.revision += 1;
         self.version += 1;
         self.touched.extend(&pages);
@@ -575,8 +574,14 @@ impl Edits {
             self.catalogue.set(page, self.session.annotations(page));
             self.stale.mark(page, self.revision);
         }
-        if fills {
-            self.fields = self.session.fields();
+        for id in fields {
+            let known = self
+                .places
+                .get(&id)
+                .and_then(|place| self.fields.get_mut(*place));
+            if let (Some(known), Some(field)) = (known, self.session.field(id)) {
+                *known = field;
+            }
         }
         self.held
             .retain(|held| self.session.annotation(held.id).is_some());
@@ -614,14 +619,14 @@ impl Edits {
         step: impl Fn(&mut EditSession) -> Option<recto_edit::Edit>,
     ) -> Vec<usize> {
         let mut pages = BTreeSet::new();
-        let mut fills = false;
+        let mut fields = BTreeSet::new();
         for _ in 0..steps {
             if let Some(edit) = step(&mut self.session) {
-                fills |= edit.kind == EditKind::FillForm;
+                fields.extend(edit.fields);
                 pages.extend(edit.pages);
             }
         }
-        self.note_change(pages.clone(), fills);
+        self.note_change(pages.clone(), fields);
         pages.into_iter().collect()
     }
 
@@ -863,9 +868,51 @@ impl Overlap {
     }
 }
 
+fn families_to_write_in(fields: &[FormField]) -> Vec<FontFamily> {
+    let takes_letters = |field: &&FormField| {
+        matches!(field.kind, FieldKind::Text(_) | FieldKind::DropDown { .. }) && field.is_fillable()
+    };
+    let mut families = Vec::new();
+    for field in fields.iter().filter(takes_letters) {
+        if !families.contains(&field.style.font) {
+            families.push(field.style.font);
+        }
+    }
+    families
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_fonts_of_fields_that_take_letters_are_warmed_up() {
+        let field = |number: usize, entries: &str| {
+            format!(
+                "{number} 0 obj\n<</Type/Annot/Subtype/Widget/T(f{number})/Rect[0 0 90 20]{entries}>>\nendobj\n"
+            )
+        };
+        let file = [
+            "%PDF-1.7\n1 0 obj\n<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[4 0 R 5 0 R 6 0 R 7 0 R]\
+             /DA(/Helv 10 Tf 0 g)/DR<</Font<</Helv<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>\
+             /Cour<</Type/Font/Subtype/Type1/BaseFont/Courier>>\
+             /Time<</Type/Font/Subtype/Type1/BaseFont/Times-Roman>>>>>>>>>>\nendobj\n\
+             2 0 obj\n<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 595 842]>>\nendobj\n\
+             3 0 obj\n<</Type/Page/Parent 2 0 R/Annots[4 0 R 5 0 R 6 0 R 7 0 R]>>\nendobj\n"
+                .to_owned(),
+            field(4, "/FT/Tx/DA(/Cour 10 Tf 0 g)"),
+            field(5, "/FT/Tx/DA(/Cour 10 Tf 0 g)"),
+            field(6, "/FT/Tx/Ff 1/DA(/Time 10 Tf 0 g)"),
+            field(7, "/FT/Btn/DA(/Helv 10 Tf 0 g)"),
+            "trailer\n<</Root 1 0 R/Size 8>>\n%%EOF\n".to_owned(),
+        ]
+        .concat();
+        let document = Document::from_bytes(file.into_bytes(), None).expect("the form opens");
+        let fields = EditSession::new(document).fields();
+        assert_eq!(fields.len(), 4);
+        assert_eq!(families_to_write_in(&fields), [FontFamily::Monospace]);
+        assert!(families_to_write_in(&fields[2..]).is_empty());
+    }
 
     fn area(left: f32, right: f32) -> Quad {
         Quad::from(PageRect {

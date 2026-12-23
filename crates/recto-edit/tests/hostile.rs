@@ -34,8 +34,8 @@ impl Random {
     }
 }
 
-fn touch_everything(document: Document, password: Option<&str>) {
-    let mut session = EditSession::unlocked_with(document.clone(), password);
+fn touch_everything(document: Document) {
+    let mut session = EditSession::new(document.clone());
     let _ = (session.signatures(), session.permissions());
     let _ = session.snapshot().document();
     for page in 0..document.page_count().min(4) {
@@ -66,7 +66,7 @@ fn touch_everything(document: Document, password: Option<&str>) {
     let _ = session.remove_annotations(&first);
     let _ = session.snapshot().document();
     if let Ok(bytes) = session.snapshot().to_bytes() {
-        let reopened = Document::from_bytes(bytes, password).expect("a written file opens");
+        let reopened = document.revised(bytes).expect("a written file opens");
         assert_eq!(reopened.page_count(), document.page_count());
     }
     while session.undo().is_some() {}
@@ -120,7 +120,7 @@ fn survives_randomly_damaged_files() {
             }
             let start = Instant::now();
             if let Ok(document) = Document::from_bytes(damaged, password) {
-                touch_everything(document, password);
+                touch_everything(document);
             }
             assert!(
                 start.elapsed() < Duration::from_secs(20),

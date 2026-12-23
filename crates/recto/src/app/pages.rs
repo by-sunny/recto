@@ -6,7 +6,8 @@ use super::parts::{drawing, place};
 use crate::arrangement::PIXELS_PER_POINT;
 use crate::chrome::{BAR_HEIGHT, FOOT_HEIGHT, FOOT_MARGIN, PALETTE_WIDTH, Rect};
 use crate::glass::{Backdrop, Sheet, SoftPicture, blur_of};
-use crate::markup::inks::DARK_INK;
+use crate::history::Sight;
+use crate::markup::inks::dark_page;
 use crate::markup::spot::PageSpot;
 use crate::patches::Inks;
 use crate::session::{Picture, Reader, Tab};
@@ -20,7 +21,7 @@ use gpui::{
     Pixels, Role, ScrollDelta, TouchPhase, Window, fill, point, prelude::*, px, size,
 };
 use recto_document::PageRect;
-use recto_render::{Failure, Glass, PageArea, PageState, Placement, ReadingColors, Rgb, View};
+use recto_render::{Failure, Glass, PageArea, PageState, Placement, Rgb, View};
 use recto_text::TextQuad;
 use std::time::{Duration, Instant};
 
@@ -60,6 +61,10 @@ pub(super) struct PageSheet {
     rounded: Option<(Casing, Bounds<Pixels>)>,
     whirling: Option<Vec<Band>>,
     landing: f32,
+}
+
+pub fn thumbnail_edge(scale: f32) -> u32 {
+    ((167.0 * scale).ceil() as u32).max(SMALLEST_THUMBNAIL)
 }
 
 fn rgb_of(color: gpui::Rgba) -> Rgb {
@@ -207,10 +212,7 @@ impl Reader {
 impl Recto {
     pub(super) fn apply_page_colors(&self, reader: &Reader) {
         let dark = self.chrome.paper.target() > 0.5;
-        reader.renderer.set_colors(dark.then(|| ReadingColors {
-            paper: rgb_of(DARK.paper),
-            ink: DARK_INK,
-        }));
+        reader.renderer.set_colors(dark.then(dark_page));
     }
 
     fn glass_places(&self, scene: &Scene, window: &Window) -> Vec<Rect> {
@@ -284,6 +286,10 @@ impl Recto {
         }
         let now = cx.background_executor().now();
         let placing = self.placing(window);
+        self.sight = Some(Sight {
+            scale: placing.scale,
+            has_dark_pages: placing.dark,
+        });
         let glass_places = self.glass_places(scene, window);
         let casing = self.casing;
         let leaving = self
@@ -372,7 +378,8 @@ impl Recto {
             visible: areas_between(0.0, height),
             upcoming,
             thumbnails,
-            thumbnail_edge: ((167.0 * placing.scale).ceil() as u32).max(SMALLEST_THUMBNAIL),
+            thumbnail_edge: thumbnail_edge(placing.scale),
+            fills_idle_time: true,
             glass: Glass {
                 behind: behind_glass.clone(),
                 upcoming: soon_behind_glass,

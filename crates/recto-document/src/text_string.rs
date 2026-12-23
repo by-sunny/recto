@@ -11,6 +11,17 @@ const PDF_DOC_HIGH: [char; 33] = [
 ];
 
 const LANGUAGE_ESCAPE: char = '\u{001B}';
+const LONGEST_CHARACTER: usize = 4;
+const ROOM_FOR_MARKS: usize = 256;
+
+pub(crate) fn decode_text_start(bytes: &[u8], most_characters: usize) -> String {
+    let needed = most_characters.saturating_mul(LONGEST_CHARACTER) + ROOM_FOR_MARKS;
+    let mut text = decode_text_string(&bytes[..bytes.len().min(needed)]);
+    if let Some((end, _)) = text.char_indices().nth(most_characters) {
+        text.truncate(end);
+    }
+    text
+}
 
 pub fn decode_text_string(bytes: &[u8]) -> String {
     match bytes {
@@ -69,6 +80,19 @@ mod tests {
             decode_text_string(b"\x8Cquote\x8D \xA0 5 \xFC"),
             "„quote“ € 5 ü"
         );
+    }
+
+    #[test]
+    fn only_the_wanted_start_is_decoded() {
+        let long = "Größe ".repeat(100_000);
+        let utf8 = [b"\xEF\xBB\xBF", long.as_bytes()].concat();
+        assert_eq!(decode_text_start(&utf8, 9), "Größe Grö");
+        let mut utf16 = vec![0xFE, 0xFF];
+        utf16.extend(long.encode_utf16().flat_map(u16::to_be_bytes));
+        assert_eq!(decode_text_start(&utf16, 9), "Größe Grö");
+        assert_eq!(decode_text_start(b"short", 9), "short");
+        assert_eq!(decode_text_start(b"short", 0), "");
+        assert!(decode_text_start(&[b'a'; 1_000_000], 10).capacity() < 10_000);
     }
 
     #[test]

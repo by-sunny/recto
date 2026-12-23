@@ -1,7 +1,8 @@
 use crate::build::build_layer;
-use crate::glyphs::{Limits, collect_glyphs};
+use crate::glyphs::{Limits, PageGlyphs, collect_glyphs};
 use crate::guard::FontGuard;
 use crate::layer::TextLayer;
+use crate::letters::{pack_letters, unpack_letters};
 use crate::packing::{pack_lines, unpack_lines};
 use crate::recognized::{RecognizedLine, add_recognized};
 use hayro_interpret::InterpreterCache;
@@ -18,8 +19,11 @@ pub struct TextLayers {
     shared: Arc<Shared>,
 }
 
+type LetterSource = dyn Fn(usize) -> Option<Vec<u8>> + Send + Sync;
+
 struct Shared {
     document: Document,
+    letters: Option<Box<LetterSource>>,
     limits: Limits,
     memory_limit: usize,
     store: Mutex<Store>,
@@ -80,9 +84,57 @@ struct Stored {
 
 pub(crate) struct Reader<'d> {
     layers: &'d TextLayers,
+    pages: PageReader<'d>,
+}
+
+pub struct PageReader<'d> {
+    document: &'d Document,
+    limits: Limits,
     cache: InterpreterCache<'d>,
     guard: FontGuard,
     pages_read: usize,
+}
+
+impl<'d> PageReader<'d> {
+    pub fn new(document: &'d Document) -> Self {
+        Self::with_limits(document, Limits::default())
+    }
+
+    fn with_limits(document: &'d Document, limits: Limits) -> Self {
+        Self {
+            document,
+            limits,
+            cache: InterpreterCache::new(),
+            guard: FontGuard::default(),
+            pages_read: 0,
+        }
+    }
+
+    pub fn letters(&mut self, page: usize) -> Vec<u8> {
+        pack_letters(&self.collect(page).unwrap_or_default())
+    }
+
+    pub(crate) fn collect(&mut self, page: usize) -> Option<PageGlyphs> {
+        let pdf_page = self.document.pdf().pages().get(page)?;
+        let geometry = self.document.geometry(page)?;
+        if !self.guard.accepts(pdf_page.resources()) {
+            return Some(PageGlyphs::default());
+        }
+        if self.pages_read >= PAGES_PER_INTERPRETER_CACHE {
+            self.forget_fonts();
+        }
+        self.pages_read += 1;
+        let glyphs = collect_glyphs(pdf_page, geometry, &self.cache, &self.limits);
+        if !glyphs.complete {
+            self.forget_fonts();
+        }
+        Some(glyphs)
+    }
+
+    fn forget_fonts(&mut self) {
+        self.cache = InterpreterCache::new();
+        self.pages_read = 0;
+    }
 }
 
 struct Claim<'s> {
@@ -99,10 +151,33 @@ impl TextLayers {
         Self::with_limits(document, bytes, Limits::default())
     }
 
+    pub fn reading_letters_from(
+        document: Document,
+        letters: impl Fn(usize) -> Option<Vec<u8>> + Send + Sync + 'static,
+    ) -> Self {
+        let letters: Box<LetterSource> = Box::new(letters);
+        Self::assembled(
+            document,
+            Some(letters),
+            DEFAULT_MEMORY_LIMIT,
+            Limits::default(),
+        )
+    }
+
     pub(crate) fn with_limits(document: Document, memory_limit: usize, limits: Limits) -> Self {
+        Self::assembled(document, None, memory_limit, limits)
+    }
+
+    fn assembled(
+        document: Document,
+        letters: Option<Box<LetterSource>>,
+        memory_limit: usize,
+        limits: Limits,
+    ) -> Self {
         Self {
             shared: Arc::new(Shared {
                 document,
+                letters,
                 limits,
                 memory_limit,
                 store: Mutex::default(),
@@ -195,9 +270,7 @@ impl TextLayers {
     pub(crate) fn reader(&self) -> Reader<'_> {
         Reader {
             layers: self,
-            cache: InterpreterCache::new(),
-            guard: FontGuard::default(),
-            pages_read: 0,
+            pages: PageReader::with_limits(&self.shared.document, self.shared.limits),
         }
     }
 }
@@ -231,19 +304,13 @@ impl<'d> Reader<'d> {
 
     fn read(&mut self, page: usize) -> Option<TextLayer> {
         let shared: &'d Shared = &self.layers.shared;
-        let pdf_page = shared.document.pdf().pages().get(page)?;
         let geometry = shared.document.geometry(page)?;
-        if !self.guard.accepts(pdf_page.resources()) {
-            return Some(TextLayer::default());
-        }
-        if self.pages_read >= PAGES_PER_INTERPRETER_CACHE {
-            self.forget_fonts();
-        }
-        self.pages_read += 1;
-        let mut glyphs = collect_glyphs(pdf_page, geometry, &self.cache, &shared.limits);
-        if !glyphs.complete {
-            self.forget_fonts();
-        }
+        let mut glyphs = match &shared.letters {
+            Some(letters) => letters(page)
+                .and_then(|packed| unpack_letters(&packed))
+                .unwrap_or_default(),
+            None => self.pages.collect(page)?,
+        };
         if glyphs.unread.is_some() {
             guarded(&shared.unread).insert(page);
         }
@@ -252,11 +319,6 @@ impl<'d> Reader<'d> {
             add_recognized(&mut glyphs, &lines, geometry.size());
         }
         Some(build_layer(&glyphs))
-    }
-
-    fn forget_fonts(&mut self) {
-        self.cache = InterpreterCache::new();
-        self.pages_read = 0;
     }
 }
 
@@ -331,7 +393,7 @@ impl Store {
 
 #[cfg(test)]
 #[path = "../tests/support/mod.rs"]
-mod support;
+pub(crate) mod support;
 
 #[cfg(test)]
 mod tests {

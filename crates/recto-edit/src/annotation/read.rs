@@ -2,7 +2,7 @@ use crate::annotation::model::{
     Abilities, Alignment, Annotation, AnnotationContent, AnnotationId, Identity, MarkupStyle, Quad,
     TextBox,
 };
-use crate::annotation::write::text_rotation;
+use crate::annotation::write::{SIGNATURE_MARK, text_rotation};
 use crate::drawing::Color;
 use crate::text::{DefaultAppearance, DocumentFont, FontFamily};
 use crate::time::parse_date;
@@ -222,6 +222,10 @@ fn read_annotation(
         author: text("T").filter(|author| !author.is_empty()),
         modified: text("M").and_then(|date| parse_date(&date)),
         reply_to: None,
+        is_signature: matches!(
+            content,
+            AnnotationContent::Picture { .. } | AnnotationContent::Ink { .. }
+        ) && dictionary.get::<bool>(SIGNATURE_MARK).unwrap_or(false),
         abilities: abilities_for(&content, dictionary, flags, geometry),
         content,
     })

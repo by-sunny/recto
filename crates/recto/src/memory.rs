@@ -1,4 +1,4 @@
-use crate::history::{Change, History, Reading, Session, WindowShape};
+use crate::history::{Change, History, Reading, Session, Sight, WindowShape};
 use crate::storage::{Entries, Shelf};
 use gpui::{App, BorrowAppContext, EntityId, Global, Task};
 use std::collections::HashSet;
@@ -108,6 +108,12 @@ impl Memory {
     pub fn window_is(shape: WindowShape, cx: &mut App) {
         if Self::history(cx).window != Some(shape) {
             Self::note(Change::Window(shape), cx);
+        }
+    }
+
+    pub fn sight_is(sight: Sight, cx: &mut App) {
+        if Self::history(cx).sight != Some(sight) {
+            Self::note(Change::Sight(sight), cx);
         }
     }
 

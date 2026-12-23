@@ -44,7 +44,14 @@ pub(super) struct Early {
 
 impl Recto {
     fn fields_are_unknown(&self) -> bool {
-        self.has_document() && self.fields_take_pointer() && !self.is_ready_to_edit()
+        self.has_document()
+            && self.fields_take_pointer()
+            && !self.is_ready_to_edit()
+            && !self.refuses_to_edit()
+    }
+
+    pub(super) fn has_early_steps(&self) -> bool {
+        self.desk.early.is_some()
     }
 
     fn is_early_wanted(&self, early: &Early, window: &Window, cx: &Context<Self>) -> bool {

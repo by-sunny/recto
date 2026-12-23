@@ -9,14 +9,18 @@ use crate::chrome::{
     TAB_PADDING, TabLabel, TabStrip, TopGroups, top_groups,
 };
 use crate::controls::Control;
+use crate::foresight::Foresight;
+use crate::history::{Sight, WindowShape};
 use crate::lettering::{Face, Lettering};
 use crate::look::Look;
+use crate::memory::Memory;
 use crate::motion::{Beat, mix};
 use crate::theme::Palette;
 use crate::viewport::Frame;
 use gpui::{
-    Context, ExternalPaths, FocusHandle, Focusable, SharedString, Window, fill, prelude::*, px,
+    App, Context, ExternalPaths, FocusHandle, Focusable, SharedString, Window, fill, prelude::*, px,
 };
+use std::path::Path;
 use std::rc::Rc;
 
 const WIDE_TOP: f32 = 76.0;
@@ -35,6 +39,16 @@ const RELUCTANCE: f32 = 16.0;
 const LEFT_GROUP_REST: f32 = GROUP_PADDING + BUTTON + 4.0 + 7.0;
 const RIGHT_GROUP: f32 = 118.0;
 const BAR_REST: f32 = BAR_PADDING + BUTTON + 8.0 + 14.0;
+
+pub fn usual_frame(shape: WindowShape) -> Frame {
+    Frame {
+        width: f64::from(shape.width),
+        height: f64::from(shape.height),
+        top: f64::from(WIDE_TOP),
+        bottom: f64::from(WIDE_BOTTOM),
+        sides: f64::from(PAGE_ROOM),
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Room {
@@ -101,6 +115,16 @@ impl Recto {
             bottom: f64::from(mix(WIDE_BOTTOM, NARROW_BOTTOM, narrow)),
             sides: f64::from(PAGE_ROOM),
         }
+    }
+
+    pub(super) fn foresight(&self, path: &Path, window: &Window, cx: &App) -> Option<Foresight> {
+        let sight = Sight {
+            scale: window.scale_factor(),
+            has_dark_pages: self.has_dark_pages(),
+        };
+        let reading = Memory::history(cx).reading_of(path);
+        (!self.is_presenting())
+            .then(|| Foresight::of(self.page_frame(window), sight, reading, &self.preferences))
     }
 
     fn tab_labels(&self, window: &Window) -> Vec<TabLabel> {

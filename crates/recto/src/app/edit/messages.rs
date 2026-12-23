@@ -15,6 +15,7 @@ use gpui::{
     prelude::*, px,
 };
 use recto_edit::{ChangeKind, EditError, FieldId, SignatureEffect, Xfa};
+use recto_render::Verdict;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -222,10 +223,11 @@ impl Recto {
     }
 
     pub(in crate::app) fn may_edit(&mut self, cx: &mut Context<Self>) -> bool {
-        let obstacle = self
-            .current_tab()
-            .and_then(super::super::Tab::reader)
-            .and_then(|reader| reader.facts.as_ref()?.obstacle.clone());
+        let reader = self.current_tab().and_then(super::super::Tab::reader);
+        if reader.is_some_and(|reader| reader.renderer.verdict() == Verdict::Pending) {
+            return false;
+        }
+        let obstacle = reader.and_then(|reader| reader.facts.as_ref()?.obstacle.clone());
         if let Some(obstacle) = obstacle {
             self.explain_obstacle(&obstacle, cx);
             return false;

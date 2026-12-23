@@ -8,7 +8,7 @@ use kurbo::Rect;
 use recto_document::hayro_syntax::object::{
     Array, Dict, Name, Object, ObjectIdentifier, Rect as PdfRect, Stream, String as PdfString,
 };
-use recto_document::{Document, decode_text_string};
+use recto_document::{Document, decode_text_string, unpack_within};
 use std::collections::{HashMap, HashSet};
 
 const TREE_DEPTH_LIMIT: usize = 32;
@@ -18,6 +18,7 @@ const LOCK_LIMIT: usize = 64;
 const NAME_LENGTH_LIMIT: usize = 4096;
 const CONTENT_BUDGET: usize = 256 << 20;
 const STREAM_VALUE_COST: usize = 1 << 20;
+const LARGEST_STREAM_VALUE: usize = 16 << 20;
 const HIDDEN: u32 = 1 << 1;
 const NO_VIEW: u32 = 1 << 5;
 
@@ -787,8 +788,7 @@ fn text_of(value: &Object<'_>) -> String {
         Object::String(text) => decode_text_string(text.as_bytes()),
         Object::Name(name) => decode_text_string(name),
         Object::Number(number) => number.to_string(),
-        Object::Stream(stream) => stream
-            .decoded_data()
+        Object::Stream(stream) => unpack_within(stream, LARGEST_STREAM_VALUE)
             .map(|data| decode_text_string(&data))
             .unwrap_or_default(),
         _ => String::new(),

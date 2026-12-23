@@ -77,6 +77,7 @@ fn scroll(document: &Document, speed: f32, mode: Mode) -> Outcome {
             visible,
             thumbnails: Vec::new(),
             thumbnail_edge: 256,
+            fills_idle_time: true,
             glass: Glass::default(),
         }
     };

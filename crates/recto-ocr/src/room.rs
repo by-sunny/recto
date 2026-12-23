@@ -750,9 +750,9 @@ fn attention_for(shared: &Shared, files: &[File], index: usize, page: usize) -> 
 fn quiet_renderer(case: &Case) -> Option<Renderer<()>> {
     let document = case.layers.document().clone();
     let settings = Settings {
-        password: case.password.clone(),
         memory_budget: PICTURE_MEMORY,
         painters: 1,
+        is_quiet: true,
         ..Settings::default()
     };
     let start = move || {

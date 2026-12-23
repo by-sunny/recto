@@ -1,6 +1,11 @@
+use crate::admission::{Admitted, admit};
 use crate::colors::ReadingColors;
-use crate::director::{Board, DOCUMENT_COPIES, Director, Limits, Message, Shared, Update};
+use crate::director::{
+    Board, DOCUMENT_COPIES, Director, Errand, Limits, Message, Recipient, Shared, Update, Verdict,
+};
+use crate::duties::{Task, are_assigned};
 use crate::failure::Failure;
+use crate::helper::program;
 use crate::job::{Look, Sheet};
 use crate::library::Library;
 use crate::pixels::Pixels;
@@ -9,9 +14,9 @@ use crate::print::{PRINT_EDGE_LIMIT, PrintedPage};
 use crate::raster::Raster;
 use crate::station::Equipment;
 use crate::store::{Placement, Store};
-use recto_document::Document;
+use recto_document::{Document, OpenError};
 use std::collections::{HashMap, HashSet};
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -21,22 +26,22 @@ const POINTS_PER_INCH: f32 = 72.0;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
-    pub password: Option<String>,
     pub memory_budget: usize,
     pub drawing_memory_limit: usize,
     pub drawing_time_limit: Duration,
     pub painters: usize,
+    pub is_quiet: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         let processors = thread::available_parallelism().map_or(2, usize::from);
         Self {
-            password: None,
             memory_budget: 256 * MEGABYTE,
             drawing_memory_limit: 1024 * MEGABYTE,
             drawing_time_limit: Duration::from_secs(15),
             painters: (processors / 2).clamp(2, 6),
+            is_quiet: false,
         }
     }
 }
@@ -78,13 +83,69 @@ pub struct Renderer<I> {
 }
 
 impl<I: Clone + Send + 'static> Renderer<I> {
+    pub fn open(
+        bytes: Vec<u8>,
+        password: Option<&str>,
+        settings: Settings,
+        into_image: impl Fn(Pixels) -> I + Send + 'static,
+        on_update: impl Fn(Update) + Send + Sync + 'static,
+    ) -> Result<Self, OpenError> {
+        let (director, inbox) = channel();
+        let equipment = equipment(&settings, bytes.len(), password, &director);
+        let admitted = admit(bytes, &equipment, &inbox, settings.drawing_time_limit)?;
+        let verdict = if admitted.post.is_some() {
+            Verdict::Pending
+        } else {
+            Verdict::Harmless
+        };
+        let renderer = Self::begin(
+            admitted,
+            verdict,
+            settings,
+            equipment,
+            (director, inbox),
+            into_image,
+            on_update,
+        );
+        if verdict == Verdict::Pending {
+            renderer.examine();
+        }
+        Ok(renderer)
+    }
+
     pub fn start(
         document: Document,
         settings: Settings,
         into_image: impl Fn(Pixels) -> I + Send + 'static,
-        on_update: impl Fn(Update) + Send + 'static,
+        on_update: impl Fn(Update) + Send + Sync + 'static,
     ) -> Self {
-        let document_bytes = document.pdf().data().as_ref().len() as u64;
+        let (director, inbox) = channel();
+        let size = document.pdf().data().as_ref().len();
+        let equipment = equipment(&settings, size, document.password(), &director);
+        Self::begin(
+            Admitted {
+                document,
+                post: None,
+            },
+            Verdict::Harmless,
+            settings,
+            equipment,
+            (director, inbox),
+            into_image,
+            on_update,
+        )
+    }
+
+    fn begin(
+        admitted: Admitted,
+        verdict: Verdict,
+        settings: Settings,
+        equipment: Equipment,
+        (director, inbox): (Sender<Message>, Receiver<Message>),
+        into_image: impl Fn(Pixels) -> I + Send + 'static,
+        on_update: impl Fn(Update) + Send + Sync + 'static,
+    ) -> Self {
+        let Admitted { document, post } = admitted;
         let shared = Arc::new(Shared {
             board: Mutex::new(Board {
                 view: View::default(),
@@ -94,19 +155,10 @@ impl<I: Clone + Send + 'static> Renderer<I> {
                 store: Store::new(settings.memory_budget),
                 failures: HashMap::new(),
                 library: Arc::new(Library::new(document)),
+                verdict,
+                examinations: 0,
             }),
         });
-        let (director, inbox) = channel();
-        let listener = director.clone();
-        let equipment = Equipment {
-            password: settings.password,
-            painters: settings.painters.max(1),
-            memory_limit: settings.drawing_memory_limit as u64
-                + document_bytes * (DOCUMENT_COPIES + 1),
-            listener: Arc::new(move |id, event| {
-                let _ = listener.send(Message::Station(id, event));
-            }),
-        };
         let limits = Limits {
             painters: settings.painters.max(1),
             time: settings.drawing_time_limit,
@@ -120,12 +172,41 @@ impl<I: Clone + Send + 'static> Renderer<I> {
                     board,
                     equipment,
                     limits,
+                    post,
                     Box::new(into_image),
-                    Box::new(on_update),
+                    Arc::new(on_update),
                 )
                 .run(&inbox);
             });
         Self { shared, director }
+    }
+
+    pub fn verdict(&self) -> Verdict {
+        self.shared.board().verdict
+    }
+
+    pub fn examine(&self) {
+        if program().is_none() {
+            return;
+        }
+        let mut board = self.shared.board();
+        board.verdict = Verdict::Pending;
+        board.examinations += 1;
+        let recipient = Recipient::Examination {
+            number: board.examinations,
+            document: board.library.document().clone(),
+        };
+        drop(board);
+        let _ = self.director.send(Message::Errand(Errand {
+            task: Task::Examine,
+            recipient,
+        }));
+    }
+
+    pub fn letters(&self) -> Option<Letters> {
+        (program().is_some() && are_assigned()).then(|| Letters {
+            director: self.director.clone(),
+        })
     }
 
     pub fn document(&self) -> Document {
@@ -265,6 +346,50 @@ impl<I: Clone + Send + 'static> Renderer<I> {
 
     fn announce_change(&self) {
         let _ = self.director.send(Message::Changed);
+    }
+}
+
+pub fn open_document(bytes: Vec<u8>, password: Option<&str>) -> Result<Document, OpenError> {
+    let (director, inbox) = channel();
+    let settings = Settings::default();
+    let equipment = equipment(&settings, bytes.len(), password, &director);
+    let admitted = admit(bytes, &equipment, &inbox, settings.drawing_time_limit)?;
+    Ok(admitted.document)
+}
+
+fn equipment(
+    settings: &Settings,
+    document_bytes: usize,
+    password: Option<&str>,
+    director: &Sender<Message>,
+) -> Equipment {
+    let listener = director.clone();
+    Equipment {
+        password: password.map(str::to_owned),
+        painters: settings.painters.max(1),
+        memory_limit: settings.drawing_memory_limit as u64
+            + document_bytes as u64 * (DOCUMENT_COPIES + 1),
+        is_quiet: settings.is_quiet,
+        listener: Arc::new(move |id, event| {
+            let _ = listener.send(Message::Station(id, event));
+        }),
+    }
+}
+
+#[derive(Clone)]
+pub struct Letters {
+    director: Sender<Message>,
+}
+
+impl Letters {
+    pub fn on(&self, page: usize) -> Option<Vec<u8>> {
+        let (recipient, answer) = channel();
+        let errand = Errand {
+            task: Task::Read { page },
+            recipient: Recipient::Reader(recipient),
+        };
+        self.director.send(Message::Errand(errand)).ok()?;
+        answer.recv().ok()?.ok()
     }
 }
 
