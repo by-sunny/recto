@@ -1,10 +1,12 @@
 use crate::app::{Recto, TabId};
 use crate::chrome::{Mode, Tool};
+use crate::session::Stage;
 use gpui::{
     App, Context, Keystroke, Modifiers, MouseButton, MouseDownEvent, Pixels, Point, Subscription,
     WeakEntity, Window, point, px,
 };
 use recto_document::{PagePoint, PageRect};
+use recto_edit::FieldKind;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
@@ -12,9 +14,14 @@ const PATIENCE: Duration = Duration::from_secs(10);
 const MOST_STEPS: usize = 1000;
 
 #[derive(Debug, Clone, Copy)]
+enum Place {
+    OnPage(usize, PagePoint),
+    BeforeAnyPage(Point<Pixels>),
+}
+
+#[derive(Debug, Clone, Copy)]
 struct Press {
-    page: usize,
-    at: PagePoint,
+    place: Place,
     clicks: usize,
     modifiers: Modifiers,
     is_over: bool,
@@ -43,11 +50,15 @@ pub(super) struct Early {
 }
 
 impl Recto {
+    fn awaits_document(&self) -> bool {
+        self.current_tab()
+            .is_some_and(|tab| matches!(tab.stage, Stage::Opening))
+    }
+
     fn fields_are_unknown(&self) -> bool {
-        self.has_document()
-            && self.fields_take_pointer()
-            && !self.is_ready_to_edit()
-            && !self.refuses_to_edit()
+        let is_unexamined =
+            self.has_document() && !self.is_ready_to_edit() && !self.refuses_to_edit();
+        self.fields_take_pointer() && (is_unexamined || self.awaits_document())
     }
 
     pub(super) fn has_early_steps(&self) -> bool {
@@ -95,9 +106,13 @@ impl Recto {
         if known.is_none() && !self.fields_are_unknown() {
             return;
         }
-        let place = self.page_under(event.position);
-        let (Some(tab), Some((page, at, true))) = (self.current, place) else {
+        let Some(tab) = self.current else {
             return;
+        };
+        let place = match self.page_under(event.position) {
+            Some((_, _, false)) if known.is_none() => return,
+            Some((page, at, _)) => Place::OnPage(page, at),
+            None => Place::BeforeAnyPage(event.position),
         };
         let mut early = known.unwrap_or_else(|| Early {
             tab,
@@ -107,8 +122,7 @@ impl Recto {
             steps: VecDeque::new(),
         });
         early.steps.push_back(Step::Press(Press {
-            page,
-            at,
+            place,
             clicks: event.click_count,
             modifiers: event.modifiers,
             is_over: false,
@@ -180,13 +194,33 @@ impl Recto {
     }
 
     fn place_in_window(&self, press: Press) -> Option<Point<Pixels>> {
-        let area = PageRect::from_corners(press.at, press.at);
-        let place = self.window_rect(press.page, area)?;
-        Some(point(px(place.x), px(place.y)))
+        match press.place {
+            Place::OnPage(page, at) => {
+                let place = self.window_rect(page, PageRect::from_corners(at, at))?;
+                Some(point(px(place.x), px(place.y)))
+            }
+            Place::BeforeAnyPage(position) => self.is_over_text_field(position).then_some(position),
+        }
+    }
+
+    fn is_over_text_field(&self, position: Point<Pixels>) -> bool {
+        self.page_under(position)
+            .and_then(|(page, at, _)| self.field_under(page, at))
+            .and_then(|(id, _)| self.edits()?.field(id))
+            .is_some_and(|field| matches!(field.kind, FieldKind::Text(_)) && field.is_fillable())
+    }
+
+    fn drop_early_keys(&mut self) {
+        if let Some(early) = &mut self.desk.early {
+            while let Some(Step::Key(_)) = early.steps.front() {
+                early.steps.pop_front();
+            }
+        }
     }
 
     fn press_again(&mut self, press: Press, window: &mut Window, cx: &mut Context<Self>) {
         let Some(position) = self.place_in_window(press) else {
+            self.drop_early_keys();
             return;
         };
         self.drag = None;
