@@ -561,4 +561,38 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    #[ignore = "prints timings of the document named in RECTO_DOCUMENTS"]
+    fn first_page_timings() {
+        let path = std::env::var("RECTO_DOCUMENTS").unwrap();
+        let document = Document::open(path.as_ref(), None).unwrap();
+        let size = document.page_size(0).unwrap();
+        let mut medians = Vec::new();
+        for (name, colors) in [("plain", None), ("dark", Some(ReadingColors::DARK))] {
+            let sheet = Sheet {
+                raster: Raster::at_scale(size, 1.667),
+                look: Look {
+                    colors,
+                    annotations: true,
+                    frost: None,
+                    edition: Edition(0),
+                },
+            };
+            let mut times: Vec<Duration> = (0..30)
+                .map(|_| {
+                    let started = Instant::now();
+                    paint(&document, 0, sheet, vec![sheet.raster.whole()]);
+                    started.elapsed()
+                })
+                .collect();
+            times.sort();
+            println!("{name:<6} first page of a new painter {:.2?}", times[15]);
+            medians.push(times[15]);
+        }
+        println!(
+            "dark costs {:.2?} more",
+            medians[1].saturating_sub(medians[0])
+        );
+    }
 }
