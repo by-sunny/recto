@@ -14,6 +14,7 @@ hayro.workspace = true
 kurbo.workspace = true
 memory-stats = { version = "1.2", features = ["always_use_statm"] }
 thiserror.workspace = true
+thread-priority = "3.1.1"
 
 [dev-dependencies]
 miniz_oxide = "0.8"

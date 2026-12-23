@@ -1,17 +1,20 @@
 use crate::colors::{ReadingColors, Rgb};
+use crate::duties::Task;
 use crate::glass::Frost;
 use crate::job::{Edition, Job, Look, Sheet};
 use crate::pixels::{BYTES_PER_PIXEL, Pixels};
 use crate::raster::{PixelRect, Raster};
+use recto_document::OpenError;
 use std::io::{self, Read, Write};
 use std::time::Duration;
 
-const GREETING: [u8; 8] = *b"RECTO\0\x00\x01";
+const GREETING: [u8; 8] = *b"RECTO\0\x00\x02";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const TEXT_LIMIT: usize = 64 * 1024;
 const REGION_LIMIT: usize = 4096;
 const PIXEL_EDGE_LIMIT: u32 = 65_535;
 const PICTURE_BYTE_LIMIT: usize = 1 << 30;
+const ANSWER_BYTE_LIMIT: usize = 256 << 20;
 const BLOCK: usize = 16;
 const BLOCK_BYTES: usize = BLOCK * BYTES_PER_PIXEL;
 const PAPER_CHUNK_PIXELS: usize = 4096;
@@ -19,6 +22,7 @@ const PAPER_CHUNK_PIXELS: usize = 4096;
 pub(crate) struct Assignment {
     pub painters: usize,
     pub memory_limit: u64,
+    pub is_quiet: bool,
     pub password: Option<String>,
 }
 
@@ -40,6 +44,55 @@ pub(crate) enum Reply {
     Failed {
         job: u64,
     },
+    Opened {
+        edition: Edition,
+        outcome: Outcome,
+    },
+    Answered {
+        job: u64,
+        answer: Vec<u8>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    Opened,
+    PasswordRequired,
+    WrongPassword,
+    UnsupportedEncryption,
+    Damaged,
+}
+
+impl Outcome {
+    const ALL: [Self; 5] = [
+        Self::Opened,
+        Self::PasswordRequired,
+        Self::WrongPassword,
+        Self::UnsupportedEncryption,
+        Self::Damaged,
+    ];
+
+    pub fn of<T>(result: &Result<T, OpenError>) -> Self {
+        match result {
+            Ok(_) => Self::Opened,
+            Err(OpenError::PasswordRequired) => Self::PasswordRequired,
+            Err(OpenError::WrongPassword) => Self::WrongPassword,
+            Err(OpenError::UnsupportedEncryption) => Self::UnsupportedEncryption,
+            Err(OpenError::Damaged | OpenError::TooDemanding | OpenError::Unreadable(_)) => {
+                Self::Damaged
+            }
+        }
+    }
+
+    pub fn into_result(self) -> Result<(), OpenError> {
+        Err(match self {
+            Self::Opened => return Ok(()),
+            Self::PasswordRequired => OpenError::PasswordRequired,
+            Self::WrongPassword => OpenError::WrongPassword,
+            Self::UnsupportedEncryption => OpenError::UnsupportedEncryption,
+            Self::Damaged => OpenError::Damaged,
+        })
+    }
 }
 
 const NO_FROST: Frost = Frost {
@@ -52,17 +105,21 @@ const READY: u8 = 0;
 const PICTURE: u8 = 1;
 const FINISHED: u8 = 2;
 const FAILED: u8 = 3;
+const OPENED: u8 = 4;
+const ANSWERED: u8 = 5;
 
 pub(crate) fn write_assignment(
     output: &mut impl Write,
     painters: usize,
     memory_limit: u64,
+    is_quiet: bool,
     password: Option<&str>,
 ) -> io::Result<()> {
     output.write_all(&GREETING)?;
     write_text(output, VERSION)?;
     output.write_all(&(painters as u32).to_le_bytes())?;
     output.write_all(&memory_limit.to_le_bytes())?;
+    output.write_all(&[u8::from(is_quiet)])?;
     output.write_all(&[u8::from(password.is_some())])?;
     write_text(output, password.unwrap_or_default())
 }
@@ -73,11 +130,13 @@ pub(crate) fn read_assignment(input: &mut impl Read) -> io::Result<Assignment> {
     }
     let painters = read_u32(input)? as usize;
     let memory_limit = read_u64(input)?;
+    let is_quiet = read_u8(input)? != 0;
     let has_password = read_u8(input)? != 0;
     let password = read_text(input)?;
     Ok(Assignment {
         painters,
         memory_limit,
+        is_quiet,
         password: has_password.then_some(password),
     })
 }
@@ -85,6 +144,11 @@ pub(crate) fn read_assignment(input: &mut impl Read) -> io::Result<Assignment> {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Order {
     Draw(Job),
+    Perform {
+        job: u64,
+        document: Edition,
+        task: Task,
+    },
     Drop(u64),
     Open(NewDocument),
     Close(Edition),
@@ -93,6 +157,7 @@ pub(crate) enum Order {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct NewDocument {
     pub edition: Edition,
+    pub is_unknown: bool,
     pub shared_with: Option<(Edition, usize)>,
     pub rest: Vec<u8>,
 }
@@ -101,15 +166,18 @@ const DRAW: u8 = 0;
 const DROP: u8 = 1;
 const OPEN: u8 = 2;
 const CLOSE: u8 = 3;
+const EXAMINE: u8 = 4;
+const READ: u8 = 5;
 
 pub(crate) fn write_open(
     output: &mut impl Write,
     edition: Edition,
+    is_unknown: bool,
     shared_with: Option<(Edition, usize)>,
     rest: &[u8],
 ) -> io::Result<()> {
     let (former, shared) = shared_with.unwrap_or_default();
-    output.write_all(&[OPEN, u8::from(shared_with.is_some())])?;
+    output.write_all(&[OPEN, u8::from(is_unknown), u8::from(shared_with.is_some())])?;
     for value in [edition.0, former.0, shared as u64, rest.len() as u64] {
         output.write_all(&value.to_le_bytes())?;
     }
@@ -117,6 +185,7 @@ pub(crate) fn write_open(
 }
 
 fn read_open(input: &mut impl Read) -> io::Result<NewDocument> {
+    let is_unknown = read_u8(input)? != 0;
     let is_shared = read_u8(input)? != 0;
     let edition = Edition(read_u64(input)?);
     let former = Edition(read_u64(input)?);
@@ -126,6 +195,7 @@ fn read_open(input: &mut impl Read) -> io::Result<NewDocument> {
     read_exactly(input, length, &mut rest)?;
     Ok(NewDocument {
         edition,
+        is_unknown,
         shared_with: is_shared.then_some((former, shared)),
         rest,
     })
@@ -143,8 +213,36 @@ pub(crate) fn encode_drop(job: u64) -> Vec<u8> {
     encoded
 }
 
+pub(crate) fn encode_task(job: u64, document: Edition, task: Task) -> Vec<u8> {
+    let (kind, page) = match task {
+        Task::Examine => (EXAMINE, 0),
+        Task::Read { page } => (READ, page),
+    };
+    let mut encoded = vec![kind];
+    for value in [job, document.0, page as u64] {
+        encoded.extend_from_slice(&value.to_le_bytes());
+    }
+    encoded
+}
+
+fn read_task(input: &mut impl Read, kind: u8) -> io::Result<Order> {
+    let job = read_u64(input)?;
+    let document = Edition(read_u64(input)?);
+    let page = usize::try_from(read_u64(input)?).map_err(|_| malformed())?;
+    let task = match kind {
+        EXAMINE => Task::Examine,
+        _ => Task::Read { page },
+    };
+    Ok(Order::Perform {
+        job,
+        document,
+        task,
+    })
+}
+
 pub(crate) fn read_order(input: &mut impl Read) -> io::Result<Order> {
     match read_u8(input)? {
+        kind @ (EXAMINE | READ) => read_task(input, kind),
         DRAW => read_job(input).map(Order::Draw),
         DROP => read_u64(input).map(Order::Drop),
         OPEN => read_open(input).map(Order::Open),
@@ -260,6 +358,33 @@ pub(crate) fn encode_failed(job: u64) -> Vec<u8> {
     encoded
 }
 
+pub(crate) fn encode_opened(edition: Edition, outcome: Outcome) -> Vec<u8> {
+    let mut encoded = vec![OPENED];
+    encoded.extend_from_slice(&edition.0.to_le_bytes());
+    encoded.push(outcome as u8);
+    encoded
+}
+
+pub(crate) fn encode_answered(job: u64, answer: &[u8]) -> Vec<u8> {
+    let mut encoded = Vec::with_capacity(answer.len() + 17);
+    encoded.push(ANSWERED);
+    encoded.extend_from_slice(&job.to_le_bytes());
+    encoded.extend_from_slice(&(answer.len() as u64).to_le_bytes());
+    encoded.extend_from_slice(answer);
+    encoded
+}
+
+fn read_answered(input: &mut impl Read) -> io::Result<Reply> {
+    let job = read_u64(input)?;
+    let length = usize::try_from(read_u64(input)?).map_err(|_| malformed())?;
+    if length > ANSWER_BYTE_LIMIT {
+        return Err(malformed());
+    }
+    let mut answer = Vec::with_capacity(length);
+    read_exactly(input, length, &mut answer)?;
+    Ok(Reply::Answered { job, answer })
+}
+
 pub(crate) fn encode_picture(
     encoded: &mut Vec<u8>,
     job: u64,
@@ -359,6 +484,14 @@ pub(crate) fn read_reply(input: &mut impl Read) -> io::Result<Reply> {
         FAILED => Reply::Failed {
             job: read_u64(input)?,
         },
+        OPENED => Reply::Opened {
+            edition: Edition(read_u64(input)?),
+            outcome: Outcome::ALL
+                .get(usize::from(read_u8(input)?))
+                .copied()
+                .ok_or_else(malformed)?,
+        },
+        ANSWERED => read_answered(input)?,
         _ => return Err(malformed()),
     })
 }
@@ -561,11 +694,13 @@ mod tests {
     fn documents_survive_the_trip() {
         for shared_with in [None, Some((Edition(1), 500))] {
             let mut encoded = Vec::new();
-            write_open(&mut encoded, Edition(2), shared_with, b"%PDF").unwrap();
+            let is_unknown = shared_with.is_none();
+            write_open(&mut encoded, Edition(2), is_unknown, shared_with, b"%PDF").unwrap();
             assert_eq!(
                 read_order(&mut encoded.as_slice()).unwrap(),
                 Order::Open(NewDocument {
                     edition: Edition(2),
+                    is_unknown,
                     shared_with,
                     rest: b"%PDF".to_vec(),
                 })
@@ -574,6 +709,43 @@ mod tests {
         }
         let read = read_order(&mut encode_close(Edition(2)).as_slice()).unwrap();
         assert_eq!(read, Order::Close(Edition(2)));
+    }
+
+    #[test]
+    fn tasks_and_answers_survive_the_trip() {
+        for task in [Task::Examine, Task::Read { page: 70_000 }] {
+            let encoded = encode_task(8, Edition(4), task);
+            assert_eq!(
+                read_order(&mut encoded.as_slice()).unwrap(),
+                Order::Perform {
+                    job: 8,
+                    document: Edition(4),
+                    task,
+                }
+            );
+        }
+        let encoded = encode_answered(8, b"letters");
+        assert_eq!(
+            read_reply(&mut encoded.as_slice()).unwrap(),
+            Reply::Answered {
+                job: 8,
+                answer: b"letters".to_vec(),
+            }
+        );
+        let mut endless = encoded.clone();
+        endless[9..17].copy_from_slice(&u64::MAX.to_le_bytes());
+        assert!(read_reply(&mut endless.as_slice()).is_err());
+        for outcome in Outcome::ALL {
+            let encoded = encode_opened(Edition(6), outcome);
+            assert_eq!(
+                read_reply(&mut encoded.as_slice()).unwrap(),
+                Reply::Opened {
+                    edition: Edition(6),
+                    outcome,
+                }
+            );
+        }
+        assert!(read_reply(&mut [OPENED, 0, 0, 0, 0, 0, 0, 0, 0, 9].as_slice()).is_err());
     }
 
     #[test]
@@ -587,9 +759,11 @@ mod tests {
     fn assignments_survive_the_trip() {
         for password in [None, Some(""), Some("geheim")] {
             let mut encoded = Vec::new();
-            write_assignment(&mut encoded, 3, 9, password).unwrap();
+            let is_quiet = password.is_some();
+            write_assignment(&mut encoded, 3, 9, is_quiet, password).unwrap();
             let read = read_assignment(&mut encoded.as_slice()).unwrap();
             assert_eq!((read.painters, read.memory_limit), (3, 9));
+            assert_eq!(read.is_quiet, is_quiet);
             assert_eq!(read.password.as_deref(), password);
         }
     }

@@ -4771,6 +4771,8 @@ dependencies = [
  "gpui_renderer_wgpu",
  "image",
  "kurbo",
+ "memory-stats",
+ "miniz_oxide 0.8.9",
  "recto-document",
  "recto-edit",
  "recto-i18n",
@@ -4790,7 +4792,9 @@ version = "0.1.0"
 dependencies = [
  "hayro-syntax",
  "kurbo",
+ "miniz_oxide 0.9.1",
  "thiserror 2.0.21",
+ "zlib-rs",
 ]
 
 [[package]]
@@ -4874,6 +4878,7 @@ dependencies = [
  "png",
  "recto-document",
  "thiserror 2.0.21",
+ "thread-priority",
 ]
 
 [[package]]

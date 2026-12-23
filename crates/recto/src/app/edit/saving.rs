@@ -6,6 +6,7 @@ use crate::disk::{Content, Fingerprint, Stamp, Watch};
 use crate::session::title_of;
 use gpui::{App, Context, SharedString, Window, WindowHandle};
 use recto_edit::{ChangeKind, SaveError, Saved, SignatureEffect, Snapshot, StorageError};
+use recto_render::Verdict;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
@@ -183,6 +184,13 @@ impl Recto {
         self.edits().is_some_and(crate::edits::Edits::is_ready)
     }
 
+    pub fn refuses_to_edit(&self) -> bool {
+        self.current_tab()
+            .and_then(Tab::reader)
+            .and_then(|reader| reader.facts.as_ref())
+            .is_some_and(|facts| facts.obstacle.is_some())
+    }
+
     pub fn is_saving(&self) -> bool {
         self.tabs
             .iter()
@@ -259,7 +267,8 @@ impl Recto {
         let edits = reader.edits.as_ref()?;
         let signatures = match &reader.facts {
             Some(facts) => &facts.signatures,
-            None => edits.session().signatures(),
+            None if reader.renderer.verdict() == Verdict::Harmless => edits.session().signatures(),
+            None => return None,
         };
         let effects = [
             Some(ChangeKind::Annotations),

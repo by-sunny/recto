@@ -543,6 +543,10 @@ impl EditSession {
         FormWriter::new(&self.base.document, form).fit(self.base.field(id)?, widget, text)
     }
 
+    pub fn rehearse_filling(&self) {
+        FormWriter::new(&self.base.document, self.base.form()).load_every_font();
+    }
+
     pub fn set_field(&mut self, id: FieldId, value: FieldValue) -> Result<(), EditError> {
         self.set_fields(vec![(id, value)])
     }

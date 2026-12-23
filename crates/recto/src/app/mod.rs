@@ -50,7 +50,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 pub use casing::Pretended;
-pub(crate) use edit::display::Facts;
+pub(crate) use edit::display::{Facts, rehearse as rehearse_editing};
 pub use edit::keys as edit_actions;
 pub(crate) use edit::messages::Hints;
 pub(crate) use edit::recovering::Sheltered;
@@ -329,6 +329,16 @@ impl Recto {
     pub fn zoom(&self) -> Option<f64> {
         Some(self.current_tab()?.reader()?.viewport.zoom())
     }
+    pub fn shows_failure(&self) -> bool {
+        self.current_tab()
+            .is_some_and(|tab| matches!(tab.stage, Stage::Failed(_)))
+    }
+
+    pub fn section_count(&self) -> usize {
+        let reader = self.current_tab().and_then(Tab::reader);
+        reader.map_or(0, |reader| reader.contents.len())
+    }
+
 
     pub fn depth(&self) -> Option<f64> {
         Some(self.current_tab()?.reader()?.viewport.position().y)
@@ -372,6 +382,17 @@ impl Recto {
         if self.current != Some(tab) {
             return;
         }
+        if update == Update::Examined {
+            self.read_contents(tab, cx);
+            if self
+                .reader_of(tab)
+                .is_some_and(|reader| reader.edits.is_some())
+            {
+                self.prepare_edits(tab, cx);
+            }
+            cx.notify();
+            return;
+        }
         let Some(reader) = self.current_tab().and_then(Tab::reader) else {
             return;
         };
@@ -384,6 +405,7 @@ impl Recto {
         };
         if concerns_view {
             cx.notify();
+            Update::Examined => false,
         }
     }
 

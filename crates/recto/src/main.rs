@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 fn main() {
-    recto_render::initialize();
+    recto_render::initialize_for(recto::DUTIES);
     let paths = std::env::args_os().skip(1).map(PathBuf::from);
     recto::launch(paths, |_, _, _| {});
 }
