@@ -10,7 +10,7 @@ sys.path.insert(0, str(root / "packaging/check"))
 import picture
 
 COLOUR = (200, 30, 120)
-report = Path(sys.argv[1])
+report = Path(sys.argv[1]).resolve()
 report.mkdir(parents=True, exist_ok=True)
 display = 70
 
@@ -33,7 +33,7 @@ def shell(command, name=None, seconds=60, environment=None):
     return text
 
 
-def run(name, changes=None, seconds=10, during=None, prefix=None, server=None, program="/usr/bin/recto"):
+def run(name, changes=None, seconds=10, during=None, prefix=None, server=None, command=None):
     global display
     display += 1
     home = Path(f"/tmp/probe-{name}")
@@ -60,7 +60,7 @@ def run(name, changes=None, seconds=10, during=None, prefix=None, server=None, p
     log = open(report / f"{name}.log", "wb")
     began = time.monotonic()
     recto = subprocess.Popen(
-        [*(prefix or []), program, str(root / "packaging/check/coloured page.pdf")],
+        command or [*(prefix or []), "/usr/bin/recto", str(root / "packaging/check/coloured page.pdf")],
         env=environment,
         stdout=log,
         stderr=log,
