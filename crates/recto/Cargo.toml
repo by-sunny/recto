@@ -31,6 +31,14 @@ ashpd = { version = "0.13", default-features = false, features = ["settings"] }
 
 [target.'cfg(windows)'.dependencies]
 uds_windows = "1.2"
+windows = { version = "0.62", features = ["UI_ViewManagement"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "NSAccessibility",
+    "NSWorkspace",
+    "std",
+] }
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["profiler", "test-support"] }

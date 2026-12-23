@@ -49,5 +49,61 @@ mod portal {
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub use portal::follow_reduced_motion;
 
-#[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
-pub fn follow_reduced_motion(_: &gpui::App) {}
+#[cfg(any(windows, target_os = "macos"))]
+mod wishes {
+    use crate::app::Recto;
+    use crate::keeper::Keeper;
+    use gpui::App;
+
+    pub fn follow_reduced_motion(cx: &App) {
+        look(cx);
+        cx.observe_new(|_: &mut Recto, window, cx| {
+            if let Some(window) = window {
+                cx.observe_window_activation(window, |_, window, cx| {
+                    if window.is_window_active() {
+                        look(cx);
+                    }
+                })
+                .detach();
+            }
+        })
+        .detach();
+    }
+
+    fn look(cx: &App) {
+        let looking = cx
+            .background_executor()
+            .spawn(async { wants_less_motion() });
+        cx.spawn(async move |cx| {
+            if let Some(reduced) = looking.await {
+                cx.update(|cx| Keeper::hear_system_motion(reduced, cx));
+            }
+        })
+        .detach();
+    }
+
+    #[cfg(windows)]
+    fn wants_less_motion() -> Option<bool> {
+        let settings = windows::UI::ViewManagement::UISettings::new().ok()?;
+        settings.AnimationsEnabled().ok().map(|animated| !animated)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn wants_less_motion() -> Option<bool> {
+        let workspace = objc2_app_kit::NSWorkspace::sharedWorkspace();
+        Some(workspace.accessibilityDisplayShouldReduceMotion())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn the_system_says_whether_it_wants_less_motion() {
+            assert!(wants_less_motion().is_some());
+        }
+    }
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+pub use wishes::follow_reduced_motion;

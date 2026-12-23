@@ -1,19 +1,19 @@
 mod support;
 
 use gpui::{
-    AppContext, Decorations, Modifiers, MouseButton, TestAppContext, Tiling, WindowButton,
-    WindowButtonLayout, WindowOptions, point, px,
+    AppContext, Modifiers, MouseButton, TestAppContext, WindowButton, WindowOptions, point, px,
 };
 use recto::arrangement::PageLayout;
 use recto::chrome::{Mode, Shade, TabId, Tool};
 use recto::markup::beads::EditControl;
 use recto::preferences::Preferences;
 use recto::recto_edit::{Annotation, AnnotationContent, EditSession, FieldValue};
-use recto::{Control, Page, Recto, remember_in};
+use recto::{Control, Page, Recto, WindowFrame, remember_in};
 use recto_document::{Document, PageRect};
 use recto_i18n::{Language, Texts};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use support::frames::{LeftToTheSystem, own_frame};
 use support::{Sample, Stage, file_with, form};
 
 fn open_file<'a>(cx: &'a mut TestAppContext, path: &Path) -> Stage<'a> {
@@ -281,23 +281,11 @@ fn a_form_is_filled_in_on_turned_pages(cx: &mut TestAppContext) {
     }
 }
 
-fn own_frame() -> (Decorations, Option<WindowButtonLayout>) {
-    let layout = WindowButtonLayout {
-        left: [None; 3],
-        right: [Some(WindowButton::Close), None, None],
-    };
-    let frame = Decorations::Client {
-        tiling: Tiling::default(),
-    };
-    (frame, Some(layout))
-}
-
 #[gpui::test]
 fn work_is_right_inside_the_own_frame(cx: &mut TestAppContext) {
     let path = Sample::of_pages(1).file("Framed.pdf");
     let mut stage = open_file(cx, &path);
-    stage.change(|recto, _, cx| recto.pretend_decorations(own_frame(), cx));
-    stage.settle();
+    stage.put_into(own_frame());
     turn(&mut stage, 1);
     work_on_the_page(&mut stage, 0);
     save(&mut stage);
@@ -311,10 +299,20 @@ fn work_is_right_inside_the_own_frame(cx: &mut TestAppContext) {
     assert!((text.left - 118.0).abs() < 4.0 && (text.top..text.bottom).contains(&460.0));
 }
 
+fn close_with_the_button_of_windows(stage: &mut Stage) {
+    stage.put_into(WindowFrame::Windows);
+    let close = stage.bounds(Control::Window(WindowButton::Close));
+    let close = close.expect("a close button").center();
+    let left = stage.click_and_see_what_is_left(close);
+    assert_eq!(left, LeftToTheSystem::WHOLE_CLICK);
+    assert!(!stage.read(|recto| recto.waits_for_an_answer()));
+    assert!(!stage.cx.simulate_close());
+}
+
 #[gpui::test]
 fn no_way_out_loses_unsaved_work(cx: &mut TestAppContext) {
     type Way = (&'static str, fn(&mut Stage));
-    let ways: [Way; 8] = [
+    let ways: [Way; 9] = [
         ("Ctrl+W", |stage| stage.keys("secondary-w")),
         ("Ctrl+Q", |stage| stage.keys("secondary-q")),
         ("the button of the tab", |stage| {
@@ -336,6 +334,10 @@ fn no_way_out_loses_unsaved_work(cx: &mut TestAppContext) {
         ("the button of the window", |stage| {
             stage.click(Control::Window(WindowButton::Close));
         }),
+        (
+            "the button of the window on Windows",
+            close_with_the_button_of_windows,
+        ),
         ("the desktop", |stage| assert!(!stage.cx.simulate_close())),
         ("Ctrl+W in a presentation", |stage| {
             stage.keys("f5");
@@ -353,8 +355,7 @@ fn no_way_out_loses_unsaved_work(cx: &mut TestAppContext) {
         let path = Sample::of_pages(1).file("Unsaved.pdf");
         let before = std::fs::read(&path).expect("the file");
         let mut stage = open_file(&mut app, &path);
-        stage.change(|recto, _, cx| recto.pretend_decorations(own_frame(), cx));
-        stage.settle();
+        stage.put_into(own_frame());
         mark_words(&mut stage, 0);
         leave(&mut stage);
         stage.settle();

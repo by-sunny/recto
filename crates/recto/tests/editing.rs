@@ -1474,6 +1474,7 @@ fn random_editing_never_breaks_anything(cx: &mut TestAppContext) {
         "pagedown",
     ];
     let mut stage = Stage::open(cx, 1280.0, 900.0);
+    stage.stay_in_place();
     let folder = std::env::temp_dir().join(format!("recto-random-{}", std::process::id()));
     let kept = folder.clone();
     stage.change(|recto, _, _| recto.keep_recovery_copies_in(kept));

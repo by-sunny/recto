@@ -1,5 +1,7 @@
 #![allow(dead_code, reason = "every test file uses its own part")]
 
+pub mod frames;
+
 use gpui::{
     App, Bounds, Context, Entity, InputEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, TestAppContext,
