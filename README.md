@@ -25,14 +25,20 @@
 </p>
 
 <p align="center">
-  <img src="docs/reading.webp" alt="A page in Recto with highlights, a drawing and a note">
+  <img src="docs/hero.webp" alt="The word Recto is marked letter by letter in four colours while the page around it changes, then text is marked, circled and commented">
 </p>
 
 Recto opens a document almost immediately and then stays out of the way. The page has the whole window, and the few controls float above it on glass. It reads, searches, annotates, fills in forms, signs and prints, and everything it adds is stored in the PDF itself.
 
+https://github.com/user-attachments/assets/6874f82b-552a-4209-a4dc-428827fc5ca2
+
 ## Annotate
 
 The tools flow out of the pen button and settle beside the page. You can highlight and underline text, draw freely, write on the page and leave notes. A list in the sidebar shows everything you marked and takes you back to it.
+
+<p align="center">
+  <img src="docs/reading.webp" alt="A page in Recto with highlights, a drawing and a note">
+</p>
 
 Recto only adds to the end of the file. The original content stays exactly as it was, and other PDF programs show your annotations too.
 
