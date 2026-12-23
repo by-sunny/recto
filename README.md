@@ -135,7 +135,7 @@ On macOS, use <kbd>⌘</kbd> instead of <kbd>Ctrl</kbd>. <kbd>F1</kbd> shows all
 
 ## Current state
 
-Recto is young. It is tested on Linux and Windows with every change. On macOS the engine is tested, but the window has not been used on a real Mac yet.
+Recto is young. It is tested on Linux and Windows with every change. On macOS every package is started on a real Mac automatically, but nobody has worked with it there for longer yet.
 
 - Pages cannot be moved, deleted or merged yet. This is the next larger step.
 - Totals that a form calculates with a script do not update, because Recto runs no scripts.
