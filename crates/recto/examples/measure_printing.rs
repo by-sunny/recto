@@ -9,6 +9,7 @@ use recto::Recto;
 use recto::printing::PrintControl;
 use recto::recto_print::OwnerWindow;
 use std::cell::RefCell;
+use std::hint::black_box;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
@@ -123,9 +124,8 @@ fn wait_for_page(recto: Entity<Recto>, window: &Window) {
         if recto.read(cx).is_fully_drawn() {
             for _ in 0..3 {
                 let start = Instant::now();
-                let owner = OwnerWindow::of(window);
+                black_box(OwnerWindow::of(window));
                 println!("naming the window {:?}", start.elapsed());
-                drop(owner);
             }
             play(recto, Rc::default(), window);
         } else {
