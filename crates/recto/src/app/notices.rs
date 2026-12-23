@@ -479,7 +479,7 @@ impl Recto {
     }
 
     pub(super) fn drop_frame(&self, scene: &Scene) -> Option<AnyElement> {
-        if self.arriving.is_none() {
+        if !self.awaits_drop() {
             return None;
         }
         let palette = scene.palette;
