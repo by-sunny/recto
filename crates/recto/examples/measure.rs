@@ -144,6 +144,7 @@ const PHASES: [Phase; 23] = [
 
 struct Run {
     started: Instant,
+    phases: usize,
     phase: usize,
     frame: usize,
     before: Option<FrameDurationSnapshot>,
@@ -161,8 +162,12 @@ fn main() {
     let paths: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     recto::launch_in(Some(trial_folders()), paths, move |recto, window, _| {
         println!("window created {:.0} ms", milliseconds(started));
+        let phases = std::env::var("RECTO_PHASES").ok();
         let run = Rc::new(RefCell::new(Run {
             started,
+            phases: phases
+                .and_then(|count| count.parse().ok())
+                .unwrap_or(PHASES.len()),
             phase: 0,
             frame: 0,
             before: None,
@@ -192,7 +197,10 @@ fn wait_for_page(recto: Entity<Recto>, run: Rc<RefCell<Run>>, window: &Window) {
 fn play(recto: Entity<Recto>, run: Rc<RefCell<Run>>, window: &Window) {
     window.on_next_frame(move |window, cx| {
         let mut state = run.borrow_mut();
-        let Some(phase) = PHASES.get(state.phase) else {
+        let Some(phase) = PHASES
+            .get(state.phase)
+            .filter(|_| state.phase < state.phases)
+        else {
             cx.quit();
             return;
         };
