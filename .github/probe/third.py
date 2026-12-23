@@ -6,7 +6,7 @@ from pathlib import Path
 from probe import COLOUR, install, picture, report, root, run, shell
 
 install("xtrace x11-utils weston")
-run("trace", prefix=["x11trace", "-D", ":9", "-o", str(report / "x11trace.txt"), "--"], seconds=12)
+run("trace", prefix=["xtrace", "-n", "-D", ":9", "-o", str(report / "x11trace.txt"), "--"], seconds=12)
 shell(
     f"grep -nE 'PutImage|Error' {report}/x11trace.txt | cut -c1-230 | sort -k2 | uniq -c -f1 | head -20;"
     f" grep -nE 'PutImage|Error' {report}/x11trace.txt | cut -c1-230 | head -12;"
