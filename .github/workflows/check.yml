@@ -21,7 +21,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: check-${{ github.ref }}
+  group: check-${{ github.ref }}-${{ inputs.macos && 'macos' || 'default' }}
   cancel-in-progress: true
 
 env:
