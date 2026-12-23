@@ -126,6 +126,15 @@ impl Recto {
     }
 
     pub(in crate::app) fn prepare_edits(&mut self, id: TabId, cx: &mut Context<Self>) {
+        self.prepare_edits_after(id, AFTER_FIRST_PAGE, cx);
+    }
+
+    pub(super) fn prepare_edits_after(
+        &mut self,
+        id: TabId,
+        rest: Duration,
+        cx: &mut Context<Self>,
+    ) {
         let author = self.preferences.author.clone();
         let Some(reader) = self.reader_of(id) else {
             return;
@@ -135,7 +144,7 @@ impl Recto {
         };
         let (document, password) = (reader.document.clone(), reader.password.clone());
         let edition = reader.edition;
-        let wait = cx.background_executor().timer(AFTER_FIRST_PAGE);
+        let wait = cx.background_executor().timer(rest);
         let preparing = cx.background_executor().spawn(async move {
             wait.await;
             prepare(&snapshot, &document, password.as_deref())

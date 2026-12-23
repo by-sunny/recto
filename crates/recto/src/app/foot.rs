@@ -200,7 +200,9 @@ impl Recto {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let awake = self.chrome.foot.value();
-        if awake < 0.01 || scene.away >= 0.995 || !self.has_document() {
+        let comes = self.chrome.foot.target() > 0.5;
+        let is_asleep = awake < 0.01 && !comes;
+        if is_asleep || self.is_away(scene) || !self.has_document() {
             self.foot_hovered = false;
             return None;
         }
@@ -234,7 +236,7 @@ impl Recto {
         let number = self.page_number(
             area(PADDING_LEFT, number_width),
             1.0,
-            live,
+            live || (comes && self.editing_page),
             palette,
             window,
             cx,
