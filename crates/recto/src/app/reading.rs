@@ -276,9 +276,13 @@ impl Recto {
             return;
         };
         drag.at = position;
-        drag.travelled |= is_far(position - drag.from);
+        let is_drawn_out = is_far(position - drag.from);
+        drag.travelled |= is_drawn_out;
         if drag.travelled {
             self.extend_selection();
+        }
+        if is_drawn_out {
+            self.end_early_press(true);
         }
         cx.notify();
     }
