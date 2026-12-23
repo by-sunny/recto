@@ -63,6 +63,10 @@ pub(super) struct PageSheet {
     landing: f32,
 }
 
+pub fn thumbnail_edge(scale: f32) -> u32 {
+    ((167.0 * scale).ceil() as u32).max(SMALLEST_THUMBNAIL)
+}
+
 fn rgb_of(color: gpui::Rgba) -> Rgb {
     let byte = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
     Rgb::new(byte(color.r), byte(color.g), byte(color.b))
@@ -374,7 +378,8 @@ impl Recto {
             visible: areas_between(0.0, height),
             upcoming,
             thumbnails,
-            thumbnail_edge: ((167.0 * placing.scale).ceil() as u32).max(SMALLEST_THUMBNAIL),
+            thumbnail_edge: thumbnail_edge(placing.scale),
+            fills_idle_time: true,
             glass: Glass {
                 behind: behind_glass.clone(),
                 upcoming: soon_behind_glass,

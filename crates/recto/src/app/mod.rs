@@ -56,6 +56,7 @@ pub(crate) use edit::messages::Hints;
 pub(crate) use edit::recovering::Sheltered;
 pub(crate) use edit::saving::Saves;
 pub(crate) use frame::usual_frame;
+pub(crate) use pages::thumbnail_edge;
 pub use panel::Page;
 pub(crate) use reading::Finding;
 pub use side::SideView;

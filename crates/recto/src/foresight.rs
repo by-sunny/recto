@@ -1,3 +1,4 @@
+use crate::app::thumbnail_edge;
 use crate::arrangement::{Arrangement, PIXELS_PER_POINT, PageLayout};
 use crate::history::{Reading, Sight};
 use crate::markup::inks::dark_page;
@@ -56,6 +57,8 @@ impl Foresight {
         renderer.set_colors(self.sight.has_dark_pages.then(dark_page));
         renderer.show(View {
             visible: self.first_view(document, pages),
+            thumbnail_edge: thumbnail_edge(self.sight.scale),
+            fills_idle_time: false,
             ..View::default()
         });
     }
