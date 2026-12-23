@@ -336,6 +336,9 @@ draw-failed-slow = Sayfanın görüntülenmesi çok uzun sürdü.
 draw-failed-memory = Sayfa çok fazla bellek gerektiriyor.
 draw-running = Sayfa çiziliyor…
 
+start-failed-title = Recto pencere açamıyor
+start-failed-drivers = Bu bilgisayarın grafik sürücüleri eksik veya bozuk olabilir.
+
 save-failed-title = “{ $name }” kaydedilemedi
 save-failed-read-only = Dosya salt okunur. Farklı bir adla kaydedin.
 save-failed-folder = Bu klasörde dosya oluşturulamıyor. Başka bir klasör seçin.

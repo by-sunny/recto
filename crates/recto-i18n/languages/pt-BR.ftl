@@ -369,6 +369,9 @@ draw-failed-slow = A página demorou demais para ser exibida.
 draw-failed-memory = A página exige memória demais.
 draw-running = Desenhando a página…
 
+start-failed-title = O Recto não consegue abrir uma janela
+start-failed-drivers = Os drivers gráficos deste computador podem estar ausentes ou danificados.
+
 save-failed-title = “{ $name }” não foi salvo
 save-failed-read-only = O arquivo é somente leitura. Salve com outro nome.
 save-failed-folder = Não é possível criar arquivos nesta pasta. Escolha outra.

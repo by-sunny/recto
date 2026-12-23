@@ -369,6 +369,9 @@ draw-failed-slow = Der Aufbau der Seite hat zu lange gedauert.
 draw-failed-memory = Die Seite braucht zu viel Arbeitsspeicher.
 draw-running = Seite wird gezeichnet …
 
+start-failed-title = Recto kann kein Fenster öffnen
+start-failed-drivers = Die Grafiktreiber dieses Computers fehlen vielleicht oder sind beschädigt.
+
 save-failed-title = „{ $name }“ wurde nicht gespeichert
 save-failed-read-only = Die Datei ist schreibgeschützt. Bitte unter einem anderen Namen speichern.
 save-failed-folder = In diesem Ordner lassen sich keine Dateien anlegen. Bitte einen anderen auswählen.
