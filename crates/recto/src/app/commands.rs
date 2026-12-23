@@ -5,11 +5,11 @@ use crate::actions::{
     ActualSize, CloseTab, CopySelection, Escape, Find, FindNext, FindPrevious, FirstPage, FitPage,
     FitWidth, FocusNext, FocusPrevious, GoToPage, HidePointer, LastPage, MoveTabBack,
     MoveTabForward, NewWindow, NextPage, NextSlide, NextTab, OpenFile, Present, PreviousPage,
-    PreviousSlide, PreviousTab, Quit, ReopenTab, ScreenDown, ScreenUp, ScrollDown, ScrollLeft,
-    ScrollRight, ScrollUp, SelectAllText, ShowContinuous, ShowInfo, ShowSettings, ShowShortcuts,
-    ShowSinglePage, ShowTwoPages, ShowTwoPagesWithCover, ToggleBlack, ToggleControls,
-    ToggleFullScreen, ToggleMarkup, ToggleMenu, ToggleSidebar, TurnLeft, TurnRight, ZoomIn,
-    ZoomOut,
+    PreviousSlide, PreviousTab, Print, Quit, ReopenTab, ScreenDown, ScreenUp, ScrollDown,
+    ScrollLeft, ScrollRight, ScrollUp, SelectAllText, ShowContinuous, ShowInfo, ShowSettings,
+    ShowShortcuts, ShowSinglePage, ShowTwoPages, ShowTwoPagesWithCover, ToggleBlack,
+    ToggleControls, ToggleFullScreen, ToggleMarkup, ToggleMenu, ToggleSidebar, TurnLeft, TurnRight,
+    ZoomIn, ZoomOut,
 };
 use crate::arrangement::PageLayout;
 use crate::chrome::Mode;
@@ -65,6 +65,7 @@ impl Recto {
             .on_action(cx.listener(|_, _: &NewWindow, _, cx| {
                 cx.defer(|cx| crate::launch::open_new_window(Vec::new(), cx));
             }))
+            .on_action(cx.listener(|app, _: &Print, window, cx| app.print_document(window, cx)))
             .on_action(cx.listener(|app, _: &Present, window, cx| app.present(window, cx)))
             .on_action(cx.listener(|app, _: &NextSlide, _, cx| app.step_slide(1, cx)))
             .on_action(cx.listener(|app, _: &PreviousSlide, _, cx| app.step_slide(-1, cx)))
@@ -155,6 +156,7 @@ impl Recto {
             Control::Window(button) => self.press_window_button(button, window, cx),
             Control::MarkWith(shade) => self.highlight_selection(shade, cx),
             Control::Edit(control) => self.press_edit(control, window, cx),
+            Control::Print(control) => self.press_print(control, window, cx),
             Control::CopySelection => self.copy_selection(cx),
             Control::ShowPages => self.show_side(super::SideView::Pages, cx),
             Control::ShowContents => self.show_side(super::SideView::Contents, cx),
@@ -195,6 +197,7 @@ impl Recto {
         self.drop_marking();
         self.finish_writing(window, cx);
         self.let_go(cx);
+        self.desk.form.has_refused = false;
         self.close_menu(cx);
         self.hide_selection_bar(cx);
         if before == Mode::Search {

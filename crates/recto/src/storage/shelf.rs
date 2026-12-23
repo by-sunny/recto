@@ -184,6 +184,7 @@ pub fn create_private_folder(folder: &Path) -> io::Result<()> {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use std::ffi::OsString;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     pub fn empty_folder() -> PathBuf {
@@ -195,6 +196,21 @@ pub mod tests {
         ));
         fs::create_dir_all(&folder).expect("a folder for tests");
         folder
+    }
+
+    #[cfg(unix)]
+    pub fn name_that_is_no_text() -> OsString {
+        use std::os::unix::ffi::OsStringExt;
+        OsString::from_vec(b"/\xFF.pdf".to_vec())
+    }
+
+    #[cfg(windows)]
+    pub fn name_that_is_no_text() -> OsString {
+        use std::os::windows::ffi::OsStringExt;
+        let mut name: Vec<u16> = r"C:\".encode_utf16().collect();
+        name.push(0xD83D);
+        name.extend(".pdf".encode_utf16());
+        OsString::from_wide(&name)
     }
 
     fn put(shelf: &Shelf, key: &str, value: impl Into<Value>) {

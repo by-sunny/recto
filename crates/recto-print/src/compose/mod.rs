@@ -25,6 +25,7 @@ const DEPTH_LIMIT: usize = 64;
 pub(crate) struct Composition {
     pub pages: Vec<usize>,
     pub layout: Layout,
+    pub quarter_turns: u8,
     pub annotations: bool,
 }
 
@@ -50,6 +51,7 @@ impl Composition {
         Self {
             pages: (0..job.document.page_count()).collect(),
             layout: Layout::unchanged(),
+            quarter_turns: job.quarter_turns,
             annotations: job.annotations,
         }
     }
@@ -60,7 +62,7 @@ impl Composition {
 
     pub fn first_page_size(&self, document: &Document) -> Size {
         let first = self.pages.first().copied().unwrap_or(0);
-        page_size(document, first)
+        page_size(document, first, self.quarter_turns)
     }
 
     pub fn write<W: Write>(

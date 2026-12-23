@@ -15,8 +15,8 @@ use crate::lettering::{Face, Ink, Lettering};
 use crate::motion::{mix, unit};
 use crate::theme::{Palette, blend, faded, laid_over};
 use gpui::{
-    AnyElement, App, Bounds, Context, MouseButton, Pixels, Role, SharedString, Window, fill, point,
-    prelude::*, px, size,
+    AnyElement, App, Bounds, Context, MouseButton, Pixels, Role, SharedString, Window,
+    WindowControlArea, fill, point, prelude::*, px, size,
 };
 use std::rc::Rc;
 
@@ -133,6 +133,10 @@ impl Recto {
         )
     }
 
+    pub(super) fn is_away(&self, scene: &Scene) -> bool {
+        scene.away >= 0.995 && self.chrome.hidden.target() > 0.5
+    }
+
     pub(super) fn top(
         &mut self,
         scene: &Scene,
@@ -140,7 +144,7 @@ impl Recto {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        if scene.away >= 0.995 {
+        if self.is_away(scene) {
             return Vec::new();
         }
         let left = (self.chrome.empty.value() < 0.995)
@@ -367,6 +371,11 @@ impl Recto {
             window,
             cx,
         );
+        let element = if self.only_tab_moves_the_window() {
+            self.leave_to_the_system(element, WindowControlArea::Drag)
+        } else {
+            element
+        };
         let close = Touchable {
             rect: Rect::new(
                 tab.width - CLOSE_AREA - 5.0,

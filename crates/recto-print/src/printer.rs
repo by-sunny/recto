@@ -1,7 +1,8 @@
-use crate::compose::page_size;
 use crate::job::Job;
+use crate::layout::{Delivery, Layout};
 use crate::pages::Pages;
 use crate::paper::Paper;
+use kurbo::Rect;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Printer {
@@ -66,7 +67,72 @@ pub struct Settings {
     pub grayscale: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SheetView {
+    pub width: f64,
+    pub height: f64,
+    pub page: PageOnSheet,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PageOnSheet {
+    pub left: f64,
+    pub top: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Printer {
+    pub fn is_connected(&self) -> bool {
+        matches!(self.address, PrinterAddress::Installed { .. })
+    }
+
+    #[doc(hidden)]
+    pub fn pretended(name: &str, is_connected: bool, abilities: Abilities) -> Self {
+        let address = if is_connected {
+            PrinterAddress::Installed { uri: String::new() }
+        } else {
+            PrinterAddress::Nearby {
+                device: String::new(),
+            }
+        };
+        Self {
+            id: name.replace(' ', "_"),
+            name: name.to_owned(),
+            location: None,
+            is_default: false,
+            state: PrinterState::Ready,
+            abilities,
+            address,
+        }
+    }
+}
+
 impl Settings {
+    pub fn view_of(&self, job: &Job, page: usize) -> SheetView {
+        let layout = Layout {
+            delivery: Delivery::AsRead,
+            ..Layout::on_paper(&self.paper, self.orientation, self.scaling)
+        };
+        let size = job.page_size(page);
+        let arranged = layout.arrange(&[size]);
+        let whole = Rect::new(0.0, 0.0, size.width, size.height);
+        let area = arranged
+            .places
+            .first()
+            .map_or(Rect::ZERO, |place| place.transform_rect_bbox(whole));
+        SheetView {
+            width: arranged.size.width,
+            height: arranged.size.height,
+            page: PageOnSheet {
+                left: area.x0,
+                top: arranged.size.height - area.y1,
+                width: area.width(),
+                height: area.height(),
+            },
+        }
+    }
+
     pub fn suited_to(printer: &Printer, job: &Job) -> Self {
         Self {
             pages: Pages::All,
@@ -87,7 +153,7 @@ fn suited_paper(abilities: &Abilities, job: &Job) -> Option<Paper> {
     if default.loaded || !papers.iter().any(|paper| paper.loaded) {
         return Some(default.clone());
     }
-    let page = page_size(&job.document, job.current_page);
+    let page = job.page_size(job.current_page);
     let same_size = papers
         .iter()
         .filter(is_loaded)

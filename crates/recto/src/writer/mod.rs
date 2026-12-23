@@ -211,6 +211,8 @@ pub struct Writer {
     wanted_x: Option<f32>,
     dragging: bool,
     is_covered: bool,
+    is_retired: bool,
+    clicked: Option<Point<Pixels>>,
     caret_shown: bool,
     caret_used: bool,
     is_blinking: bool,
@@ -292,6 +294,8 @@ impl Writer {
             wanted_x: None,
             dragging: false,
             is_covered: false,
+            is_retired: false,
+            clicked: None,
             caret_shown: true,
             caret_used: false,
             is_blinking: false,
@@ -327,15 +331,25 @@ impl Writer {
         self.is_covered = is_covered;
     }
 
+    pub fn retire(&mut self) {
+        self.is_retired = true;
+    }
+
     pub fn select_all(&mut self, cx: &mut Context<Self>) {
         self.draft.select_all();
         self.show_caret(cx);
     }
 
     pub fn put_caret_at(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
-        let offset = self.offset_at(position);
-        self.draft.move_to(offset);
+        self.clicked = Some(position);
         self.show_caret(cx);
+    }
+
+    fn follow_click(&mut self) {
+        if let Some(position) = self.clicked.take() {
+            let offset = self.offset_at(position);
+            self.draft.move_to(offset);
+        }
     }
 
     fn show_caret(&mut self, cx: &mut Context<Self>) {
@@ -466,6 +480,7 @@ impl Writer {
     }
 
     fn written(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.clicked = None;
         self.edition += 1;
         self.wanted_x = None;
         window.notify_text_input_changed(&self.focus);
@@ -577,7 +592,11 @@ impl Writer {
     }
 
     fn pressed(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_retired {
+            return;
+        }
         self.focus.focus(window, cx);
+        self.lay_out_again(window);
         let offset = self.offset_at(event.position);
         self.dragging = event.click_count == 1;
         match event.click_count {
@@ -594,6 +613,7 @@ impl Writer {
 
     fn dragged(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.dragging {
+            self.lay_out_again(window);
             let offset = self.offset_at(event.position);
             self.moved(offset, true, window, cx);
         }
@@ -602,6 +622,12 @@ impl Writer {
 
     fn released(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
         self.dragging = false;
+    }
+
+    fn lay_out_again(&mut self, window: &Window) {
+        if let Some(bounds) = self.bounds {
+            self.lay_out(self.board(bounds).size.width, window);
+        }
     }
 
     fn lay_out(&mut self, width: f32, window: &Window) {
@@ -714,6 +740,7 @@ impl Writer {
         self.bounds = Some(bounds);
         let board = self.board(bounds);
         self.lay_out(board.size.width, window);
+        self.follow_click();
         self.keep_caret_visible((board.size.width, board.size.height));
         let selected = self.draft.selected();
         let caret = self.draft.caret();
@@ -934,9 +961,20 @@ impl Render for Writer {
         } else {
             Role::TextInput
         };
-        div()
-            .id("writer")
-            .size_full()
+        let painter = canvas(
+            |_, _, _| (),
+            move |bounds, (), window, cx| {
+                let focus = entity.read(cx).focus.clone();
+                window.handle_input(&focus, ElementInputHandler::new(bounds, entity.clone()), cx);
+                entity.update(cx, |writer, cx| writer.paint(bounds, window, cx));
+            },
+        )
+        .size_full();
+        let element = div().id("writer").size_full();
+        if self.is_retired {
+            return element.child(painter);
+        }
+        element
             .key_context(CONTEXT)
             .track_focus(&self.focus)
             .role(role)
@@ -1051,20 +1089,6 @@ impl Render for Writer {
             .on_mouse_move(cx.listener(Self::dragged))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::released))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::released))
-            .child(
-                canvas(
-                    |_, _, _| (),
-                    move |bounds, (), window, cx| {
-                        let focus = entity.read(cx).focus.clone();
-                        window.handle_input(
-                            &focus,
-                            ElementInputHandler::new(bounds, entity.clone()),
-                            cx,
-                        );
-                        entity.update(cx, |writer, cx| writer.paint(bounds, window, cx));
-                    },
-                )
-                .size_full(),
-            )
+            .child(painter)
     }
 }

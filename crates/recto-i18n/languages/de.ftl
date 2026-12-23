@@ -405,6 +405,37 @@ print-annotations = Anmerkungen drucken
 print-progress = Seite { $number } von { $count } wird gedruckt
 print-done = An den Drucker gesendet
 print-failed = Drucken fehlgeschlagen: { $reason }
+print-automatic = Automatisch
+print-pages-all = Alle
+print-pages-current = Aktuelle
+print-pages-range = Bereich
+print-borderless = Randlos
+print-searching = Drucker werden gesucht …
+print-connecting = Wird verbunden …
+print-waiting = Warten auf den Druckdialog
+print-restricted-hint = Das Drucken dieses Dokuments ist vom Verfasser nicht vorgesehen. Es ist trotzdem möglich.
+print-unprotected-hint = Das Passwort schützt weder die gedruckten Seiten noch die Kopie, die der Druckdienst eine Zeit lang aufbewahrt.
+print-saved-unprotected = Das Passwort schützt diese Datei nicht.
+print-range-beyond =
+    { $count ->
+        [one] Das Dokument hat nur { $count } Seite.
+       *[other] Das Dokument hat nur { $count } Seiten.
+    }
+print-sheet = Blatt { $number } von { $count }
+print-previous-sheet = Vorheriges Blatt
+print-next-sheet = Nächstes Blatt
+print-fewer-copies = Weniger Kopien
+print-more-copies = Mehr Kopien
+print-smaller = Verkleinern
+print-larger = Vergrößern
+print-printer-paused = Der Drucker ist angehalten. Gedruckt wird erst, wenn er wieder läuft.
+print-problem-no-service = Der Druckdienst dieses Computers läuft nicht.
+print-problem-gone = Der Drucker ist nicht mehr verfügbar.
+print-problem-refuses = Der Drucker nimmt zurzeit keine Dokumente an.
+print-problem-sign-in = Der Drucker verlangt einen Benutzernamen und ein Passwort.
+print-problem-format = Der Drucker kann diese Art von Dokument nicht drucken.
+print-problem-connection = Die Verbindung zum Druckdienst ist abgebrochen.
+print-problem-page = Seite { $number } lässt sich nicht darstellen.
 
 settings-title = Einstellungen
 settings-open = Einstellungen …

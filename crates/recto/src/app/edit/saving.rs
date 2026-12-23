@@ -150,7 +150,7 @@ fn stay_after_all(cx: &mut App) {
 }
 
 impl Recto {
-    pub(super) fn tab_of(&self, id: TabId) -> Option<&Tab> {
+    pub(in crate::app) fn tab_of(&self, id: TabId) -> Option<&Tab> {
         self.tabs.iter().find(|tab| tab.id == id)
     }
 
@@ -742,7 +742,7 @@ impl Recto {
     }
 
     pub fn waits_for_an_answer(&self) -> bool {
-        self.is_asking() || self.is_signing()
+        self.is_asking() || self.is_signing() || self.is_choosing_print()
     }
 
     fn joins_running_save(&mut self, id: TabId, after: After) -> bool {
@@ -794,6 +794,7 @@ impl Recto {
         if self.desk.safety.leaves {
             return true;
         }
+        self.leave_print_dialog(None, cx);
         self.finish_writing(window, cx);
         let changed = self.changed_tabs();
         let after = After::Leave {

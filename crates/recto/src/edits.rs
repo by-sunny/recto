@@ -166,6 +166,18 @@ pub struct WorkInProgress {
 }
 
 impl WorkInProgress {
+    pub fn document(self) -> Result<Document, SaveError> {
+        let document = self.snapshot.document()?;
+        let Some(draft) = self.draft else {
+            return Ok(document);
+        };
+        let mut session = EditSession::new(document.clone());
+        match draft.apply(&mut session) {
+            Ok(_) => session.snapshot().document(),
+            Err(_) => Ok(document),
+        }
+    }
+
     pub fn to_bytes(&self) -> Result<Vec<u8>, SaveError> {
         let Some(draft) = self.draft.clone() else {
             return self.snapshot.to_bytes();

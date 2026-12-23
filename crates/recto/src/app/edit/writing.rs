@@ -10,8 +10,8 @@ use crate::theme::faded;
 use crate::turns::Turns;
 use crate::writer::{Form, Hand, Writer, WriterEvent, ascent, extent};
 use gpui::{
-    AnyElement, BoxShadow, Context, Corners, Entity, Focusable, Role, Subscription, Window, fill,
-    prelude::*, px,
+    AnyElement, App, BoxShadow, Context, Corners, Div, Entity, FocusHandle, Focusable, MouseButton,
+    Role, Subscription, Window, fill, prelude::*, px,
 };
 use recto_document::{PagePoint, PageRect};
 use recto_edit::{
@@ -474,12 +474,18 @@ impl Recto {
         self.desk.writing.is_some()
     }
 
+    pub(in crate::app) fn focus_of_writer(&self, cx: &App) -> Option<FocusHandle> {
+        let writing = self.desk.writing.as_ref()?;
+        Some(writing.writer.focus_handle(cx))
+    }
+
     pub(in crate::app) fn finish_writing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(writing) = self.desk.writing.take() else {
             return;
         };
         let text = writing.writer.read(cx).text().to_owned();
         let had_focus = writing.writer.focus_handle(cx).is_focused(window);
+        writing.writer.update(cx, |writer, _| writer.retire());
         match writing.subject {
             Subject::Text(draft) => self.finish_text(&draft, &text, cx),
             Subject::Note(note) => self.finish_note(&note, &text, cx),
@@ -680,7 +686,30 @@ impl Recto {
         }
         let mut rect = self.room_rect(page, area)?;
         rect.x -= side;
-        Some(place(rect).occlude().child(writer).into_any_element())
+        let place = self.place_of_writer(rect, &writer, cx);
+        Some(place.child(writer).into_any_element())
+    }
+
+    pub(super) fn place_of_writer(
+        &self,
+        rect: Rect,
+        writer: &Entity<Writer>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let writer = writer.downgrade();
+        place(rect).occlude().on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |app, event, window, cx| {
+                let is_open = app
+                    .desk
+                    .writing
+                    .as_ref()
+                    .is_some_and(|writing| writing.writer == writer);
+                if !is_open {
+                    app.press_page(event, window, cx);
+                }
+            }),
+        )
     }
 
     pub(super) fn note_card(

@@ -34,6 +34,7 @@ pub enum Act {
     Save,
     SaveAs,
     SaveCopy,
+    Print,
     ClearRecent,
     Show(Page),
     FitWidth,

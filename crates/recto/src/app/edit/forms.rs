@@ -15,9 +15,9 @@ use crate::scroller::Scroller;
 use crate::theme::{blend, faded};
 use crate::writer::{Form, Hand, Writer, WriterEvent, ascent, descent};
 use gpui::{
-    AnyElement, BorderStyle, Bounds, Context, Corners, CursorStyle, Entity, FocusHandle, Pixels,
-    Point, Role, ScrollDelta, SharedString, Toggled, Window, fill, point, prelude::*, px, quad,
-    transparent_black,
+    AccessibleAction, AnyElement, App, BorderStyle, Bounds, Context, Corners, CursorStyle, Entity,
+    FocusHandle, Pixels, Point, Role, ScrollDelta, SharedString, Toggled, Window, fill, point,
+    prelude::*, px, quad, transparent_black,
 };
 use recto_document::{PagePoint, PageRect};
 use recto_edit::{FieldId, FieldKind, FieldValue, FontFamily, FormField};
@@ -90,6 +90,7 @@ pub(crate) struct Choices {
 pub(crate) struct FormDesk {
     pub active: Option<(FieldId, usize)>,
     pub hovered: Option<(FieldId, usize)>,
+    pub has_refused: bool,
     pub choices: Option<Choices>,
     pub drying: Vec<Drying>,
     ring_page: usize,
@@ -104,6 +105,7 @@ impl Default for FormDesk {
         Self {
             active: None,
             hovered: None,
+            has_refused: false,
             choices: None,
             drying: Vec::new(),
             ring_page: 0,
@@ -119,6 +121,7 @@ impl FormDesk {
     pub fn forget(&mut self) {
         self.active = None;
         self.hovered = None;
+        self.has_refused = false;
         self.choices = None;
         self.drying.clear();
         self.ring_share.jump(0.0);
@@ -229,10 +232,12 @@ impl Recto {
                 FieldKind::Signature { .. } => self.texts.form_signature_unsupported(),
                 _ => self.texts.form_locked(),
             };
+            self.desk.form.has_refused = true;
             self.say(text, cx);
             return;
         }
         if !self.may_edit(cx) {
+            self.desk.form.has_refused = true;
             return;
         }
         self.hint_before_editing(recto_edit::ChangeKind::FormFields, cx);
@@ -350,16 +355,11 @@ impl Recto {
             writer.describe(label, "");
             writer.limit(longest);
             writer.cover(!is_empty);
-            if at.is_none() {
-                writer.select_all(cx);
+            match at {
+                Some(at) => writer.put_caret_at(at, cx),
+                None => writer.select_all(cx),
             }
         });
-        if let Some(at) = at {
-            let writer = writer.clone();
-            window.on_next_frame(move |_, cx| {
-                writer.update(cx, |writer, cx| writer.put_caret_at(at, cx));
-            });
-        }
         if !is_empty {
             self.leave_blank(Some(field.id), cx);
         }
@@ -505,6 +505,7 @@ impl Recto {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.desk.form.has_refused = false;
         let was_active = self.desk.form.active.take().is_some();
         if was_active {
             self.close_choices(cx);
@@ -943,8 +944,7 @@ impl Recto {
             rect.x -= side;
             let paper = on_page(recto_edit::Color::WHITE, self.has_dark_pages());
             elements.push(
-                place(rect)
-                    .occlude()
+                self.place_of_writer(rect, &writer, cx)
                     .child(drawing(move |bounds, window, _| {
                         if covers {
                             window.paint_quad(fill(bounds.dilate(px(-1.5)), paper));
@@ -1002,12 +1002,16 @@ impl Recto {
                         element.role(Role::Button)
                     }
                 };
+                let app = cx.weak_entity();
+                let chosen = move |_: Option<&_>, window: &mut Window, cx: &mut App| {
+                    let _ = app.update(cx, |app, cx| {
+                        app.use_field(id, widget, None, window, cx);
+                        app.use_active_button(cx);
+                    });
+                };
                 Some(
                     element
-                        .on_click(cx.listener(move |app, _, window, cx| {
-                            app.use_field(id, widget, None, window, cx);
-                            app.use_active_button(cx);
-                        }))
+                        .on_a11y_action(AccessibleAction::Click, chosen)
                         .into_any_element(),
                 )
             })

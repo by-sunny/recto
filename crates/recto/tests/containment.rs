@@ -1,10 +1,15 @@
+#[path = "support/office.rs"]
+#[expect(dead_code, reason = "most of it is for the tests of printing")]
+mod office;
 #[path = "../../recto-render/tests/support/packed.rs"]
 mod packed;
 mod support;
 
 use gpui::TestAppContext;
+use office::{Answer, PretendedOffice};
 use packed::Packed;
 use recto::DUTIES;
+use recto_i18n::{Language, Texts};
 use recto_render::{Letters, Renderer, Settings, Verdict, assign_duties, initialize_with};
 use recto_text::{SearchOptions, SearchPattern, TextLayers};
 use std::path::Path;
@@ -149,4 +154,30 @@ fn the_window_survives_hostile_documents(cx: &mut TestAppContext) {
     stage.wait_for("the contents", |recto| recto.section_count() == 2);
     let growth = memory().saturating_sub(before);
     assert!(growth < MOST_GROWTH * 4, "{growth}");
+}
+
+#[gpui::test]
+fn printing_waits_for_the_examination_and_refuses_hostile_documents(cx: &mut TestAppContext) {
+    let _alone = use_real_program();
+    let mut stage = Stage::open(cx, 1280.0, 800.0);
+    let office = PretendedOffice::with_desktop_dialog();
+    let hired = office.clone();
+    stage.change(|recto, _, _| recto.print_with(hired));
+    stage.show(&[Sample::of_pages(2500).file("Large.pdf")]);
+    stage.wait_for("the page", |recto| recto.page_position().is_some());
+    stage.keys("secondary-p");
+    let asked = office.clone();
+    stage.wait_for("the dialog", move |_| asked.times_asked() == 1);
+    office.desktop_answers(Answer::Cancelled);
+    stage.wait_for("the end of printing", |recto| !recto.is_printing());
+
+    stage.show(&[file_with("Form.pdf", &with_hidden_form(BOMB_MEGABYTES))]);
+    stage.wait_for("the verdict", |recto| recto.refuses_to_edit());
+    stage.keys("secondary-p");
+    let texts = Texts::new(Language::En);
+    let refusal = texts.print_failed(texts.open_failed_damaged());
+    stage.wait_for("the refusal", move |recto| {
+        recto.message().is_some_and(|text| *text == *refusal)
+    });
+    assert_eq!(office.times_asked(), 1);
 }

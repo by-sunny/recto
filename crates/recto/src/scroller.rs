@@ -41,6 +41,10 @@ impl Scroller {
         self.view
     }
 
+    pub fn length(&self) -> f64 {
+        self.length
+    }
+
     pub fn measure(&mut self, length: f64, view: f64) {
         self.length = length;
         self.view = view;

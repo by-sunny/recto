@@ -10,7 +10,8 @@ use crate::motion::{mix, unit};
 use crate::session::title_of;
 use crate::theme::laid_over;
 use gpui::{AnyElement, App, Context, Role, SharedString, Window, fill, prelude::*, px};
-use std::path::{Component, Path, PathBuf};
+use std::borrow::Cow;
+use std::path::{Component, MAIN_SEPARATOR_STR, Path, PathBuf, Prefix};
 
 const MOST_ROWS: usize = 7;
 const WIDTH: f32 = 420.0;
@@ -24,18 +25,34 @@ const LEAST_AROUND: f32 = 70.0;
 const MOST_COMPARED: usize = 10;
 const MOST_LEVELS: usize = 4;
 
+fn name_of_drive(drive: Prefix<'_>) -> Cow<'_, str> {
+    match drive {
+        Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
+            format!("{}:", char::from(letter)).into()
+        }
+        Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => format!(
+            r"\\{}\{}",
+            server.to_string_lossy(),
+            share.to_string_lossy()
+        )
+        .into(),
+        Prefix::Verbatim(name) | Prefix::DeviceNS(name) => name.to_string_lossy(),
+    }
+}
+
 fn folder_of(path: &Path, levels: usize) -> SharedString {
     let folders: Vec<_> = path
         .parent()
         .into_iter()
         .flat_map(Path::components)
         .filter_map(|part| match part {
+            Component::Prefix(drive) => Some(name_of_drive(drive.kind())),
             Component::Normal(name) => Some(name.to_string_lossy()),
             _ => None,
         })
         .collect();
     let shown = &folders[folders.len().saturating_sub(levels)..];
-    crate::facts::harmless(&shown.join("/")).into()
+    crate::facts::harmless(&shown.join(MAIN_SEPARATOR_STR)).into()
 }
 
 pub(super) fn folders_of<'a>(paths: impl Iterator<Item = &'a PathBuf>) -> Vec<SharedString> {
@@ -233,5 +250,56 @@ impl Recto {
     pub(super) fn recent_path(&self, index: usize, cx: &App) -> Option<PathBuf> {
         let documents = &Memory::history(cx).documents;
         documents.get(index).map(|document| document.path.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folders(paths: &[&str]) -> Vec<SharedString> {
+        let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+        folders_of(paths.iter())
+    }
+
+    #[test]
+    fn files_of_the_same_name_are_told_apart_by_their_folders() {
+        let (paths, wanted) = if cfg!(windows) {
+            (
+                [
+                    r"C:\Scans\a.pdf",
+                    r"D:\Scans\a.pdf",
+                    r"\\server\Ablage\a.pdf",
+                    r"C:\Scans\b.pdf",
+                ],
+                [r"C:\Scans", r"D:\Scans", r"\\server\Ablage", "Scans"],
+            )
+        } else {
+            (
+                [
+                    "/one/Scans/a.pdf",
+                    "/two/Scans/a.pdf",
+                    "/a.pdf",
+                    "/one/Scans/b.pdf",
+                ],
+                ["one/Scans", "two/Scans", "", "Scans"],
+            )
+        };
+        assert_eq!(folders(&paths), wanted);
+    }
+
+    #[test]
+    fn drives_have_the_names_that_windows_shows() {
+        let (server, share) = ("server".as_ref(), "Ablage".as_ref());
+        assert_eq!(name_of_drive(Prefix::Disk(b'D')), "D:");
+        assert_eq!(name_of_drive(Prefix::VerbatimDisk(b'D')), "D:");
+        assert_eq!(
+            name_of_drive(Prefix::UNC(server, share)),
+            r"\\server\Ablage"
+        );
+        assert_eq!(
+            name_of_drive(Prefix::VerbatimUNC(server, share)),
+            r"\\server\Ablage"
+        );
     }
 }

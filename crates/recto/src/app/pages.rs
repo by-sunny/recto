@@ -570,7 +570,6 @@ impl Recto {
             .filter(|sheet| sheet.landing > 0.0)
             .flat_map(|sheet| self.landing.bands_at(sheet.page, sheet.bounds.center()))
             .collect();
-        let dragging = self.drag.is_some() || self.desk.act.is_some();
         let easel = Easel {
             overlays: self.overlays(&sheets),
             palette,
@@ -637,9 +636,7 @@ impl Recto {
                     if focused {
                         super::parts::paint_ring(area, -3.0, 9.0, &palette, window);
                     }
-                    if dragging {
-                        follow_drag(app, window);
-                    }
+                    follow_drag(app, window);
                 },
             )))
             .children(written)
@@ -776,12 +773,20 @@ fn follow_drag(app: gpui::Entity<Recto>, window: &mut Window) {
     let moving = app.clone();
     window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
         if phase.bubble() {
-            moving.update(cx, |app, cx| app.drag_page(event.position, cx));
+            moving.update(cx, |app, cx| {
+                if app.holds_page() {
+                    app.drag_page(event.position, cx);
+                }
+            });
         }
     });
     window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
         if phase.bubble() && event.button == gpui::MouseButton::Left {
-            app.update(cx, |app, cx| app.release_page(event.position, window, cx));
+            app.update(cx, |app, cx| {
+                if app.holds_page() {
+                    app.release_page(event.position, window, cx);
+                }
+            });
         }
     });
 }

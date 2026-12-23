@@ -47,6 +47,7 @@ const EDGE: f32 = 12.0;
 pub(crate) enum MessageAction {
     ShowField(FieldId),
     SaveCopy,
+    PrintAgain,
 }
 
 pub(crate) struct Message {
@@ -121,7 +122,7 @@ impl Recto {
         self.show_message(text, None, false, Duration::from_millis(stay), cx);
     }
 
-    pub(super) fn tell(
+    pub(in crate::app) fn tell(
         &mut self,
         text: impl Into<SharedString>,
         action: Option<(SharedString, MessageAction)>,
@@ -160,7 +161,7 @@ impl Recto {
         cx.notify();
     }
 
-    pub(super) fn close_message(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::app) fn close_message(&mut self, cx: &mut Context<Self>) {
         if let Some(message) = &mut self.desk.message {
             message.is_open = false;
             message.share.aim(0.0);
@@ -182,6 +183,7 @@ impl Recto {
                 self.reveal_field(id, 0, cx);
             }
             Some(MessageAction::SaveCopy) => self.save_copy(window, cx),
+            Some(MessageAction::PrintAgain) => self.print_again(window, cx),
             None => {}
         }
     }
@@ -354,6 +356,11 @@ impl Recto {
             .is_some_and(|question| question.is_open)
     }
 
+    pub(super) fn focus_of_question(&self) -> Option<FocusHandle> {
+        let question = self.desk.question.as_ref()?;
+        question.is_open.then(|| question.focus.clone())
+    }
+
     pub(super) fn settle_messages(&mut self, beat: Beat) -> bool {
         let mut moving = false;
         if let Some(message) = &mut self.desk.message {
@@ -376,9 +383,9 @@ impl Recto {
         if self.desk.message.is_some() {
             places.push(Rect::new(
                 0.0,
-                scene.room.height - 190.0,
+                scene.room.height - 270.0,
                 scene.room.width,
-                150.0,
+                230.0,
             ));
         }
         if self.desk.question.is_some() {
@@ -390,6 +397,14 @@ impl Recto {
             ));
         }
         places
+    }
+
+    pub(in crate::app) fn bottom_of_messages(&self) -> f32 {
+        if self.is_wide() && self.has_document() {
+            FOOT_MARGIN + FOOT_HEIGHT + MESSAGE_ABOVE
+        } else {
+            FOOT_MARGIN
+        }
     }
 
     pub(super) fn message_element(
@@ -420,11 +435,7 @@ impl Recto {
             - if extra > 0.0 { 6.0 } else { 0.0 })
         .ceil();
         let height = lines.len() as f32 * MESSAGE_LINE + MESSAGE_PADDING * 2.0;
-        let bottom = if self.is_wide() && self.has_document() {
-            FOOT_MARGIN + FOOT_HEIGHT + MESSAGE_ABOVE
-        } else {
-            FOOT_MARGIN
-        };
+        let bottom = self.bottom_of_messages() + self.room_of_print_strip();
         let drift = if self.still {
             0.0
         } else {

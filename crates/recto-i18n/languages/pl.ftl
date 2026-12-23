@@ -415,6 +415,38 @@ print-annotations = Drukuj adnotacje
 print-progress = Drukowanie strony { $number } z { $count }
 print-done = Wysłano do drukarki
 print-failed = Drukowanie nie powiodło się: { $reason }
+print-automatic = Automatyczna
+print-pages-all = Wszystkie
+print-pages-current = Bieżąca
+print-pages-range = Zakres
+print-borderless = Bez marginesów
+print-searching = Szukanie drukarek…
+print-connecting = Łączenie…
+print-waiting = Oczekiwanie na okno drukowania
+print-restricted-hint = Autor nie przewidział drukowania tego dokumentu. Mimo to jest możliwe.
+print-unprotected-hint = Hasło nie chroni wydrukowanych stron ani kopii, którą usługa drukowania przechowuje przez pewien czas.
+print-saved-unprotected = Hasło nie chroni tego pliku.
+print-range-beyond =
+    { $count ->
+        [one] Dokument ma tylko { $count } stronę.
+        [few] Dokument ma tylko { $count } strony.
+       *[many] Dokument ma tylko { $count } stron.
+    }
+print-sheet = Arkusz { $number } z { $count }
+print-previous-sheet = Poprzedni arkusz
+print-next-sheet = Następny arkusz
+print-fewer-copies = Mniej kopii
+print-more-copies = Więcej kopii
+print-smaller = Zmniejsz
+print-larger = Powiększ
+print-printer-paused = Drukarka jest wstrzymana. Druk rozpocznie się po wznowieniu.
+print-problem-no-service = Usługa drukowania na tym komputerze nie działa.
+print-problem-gone = Drukarka nie jest już dostępna.
+print-problem-refuses = Drukarka nie przyjmuje teraz dokumentów.
+print-problem-sign-in = Drukarka wymaga nazwy użytkownika i hasła.
+print-problem-format = Drukarka nie obsługuje tego rodzaju dokumentów.
+print-problem-connection = Połączenie z usługą drukowania zostało przerwane.
+print-problem-page = Nie można narysować strony { $number }.
 
 settings-title = Ustawienia
 settings-open = Ustawienia…
