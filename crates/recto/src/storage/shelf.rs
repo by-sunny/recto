@@ -214,11 +214,17 @@ pub mod tests {
     }
 
     fn put(shelf: &Shelf, key: &str, value: impl Into<Value>) {
-        shelf
-            .change(|entries| {
-                entries.insert(key.to_owned(), value.into());
-            })
-            .expect("the shelf is written");
+        let value = value.into();
+        loop {
+            let written = shelf.change(|entries| {
+                entries.insert(key.to_owned(), value.clone());
+            });
+            match written {
+                Ok(_) => return,
+                Err(error) if error.kind() == ErrorKind::TimedOut => {}
+                Err(error) => panic!("the shelf is not written: {error}"),
+            }
+        }
     }
 
     #[test]
