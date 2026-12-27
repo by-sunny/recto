@@ -13,7 +13,7 @@ use recto::{Control, Page, SideView};
 use recto_document::{Document, PagePoint, PageRect};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use support::{Sample, Stage, file_with, form, form_with_template, signed_form};
+use support::{Sample, Stage, file_with, form, signed_form};
 
 const LEFT: f32 = (1280.0 - 793.0) / 2.0;
 const TOP: f32 = 76.0;
@@ -870,10 +870,10 @@ fn sums_in_the_xfa_part_are_mentioned_once_a_field_is_filled_in(cx: &mut TestApp
             "<template><field name=\"remarks\"><calculate>{script}</calculate></field></template>"
         )
     };
-    let sums = form_with_template(&template("<script>Sum(name)</script>"));
+    let sums = support::form_with_template(&template("<script>Sum(name)</script>"));
     let message = message_after_filling_in(&mut cx.new_app(), &sums).unwrap_or_default();
     assert!(message.contains("Check the totals"), "{message}");
-    let without_sums = form_with_template(&template(""));
+    let without_sums = support::form_with_template(&template(""));
     assert_eq!(
         message_after_filling_in(&mut cx.new_app(), &without_sums),
         None
