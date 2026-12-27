@@ -13,7 +13,7 @@ use recto::{Control, SideView};
 use recto_document::{Document, PagePoint, PageRect};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use support::{Sample, Stage, file_with, form, signed_form};
+use support::{Sample, Stage, file_with, form, form_with_template, signed_form};
 
 const LEFT: f32 = (1280.0 - 793.0) / 2.0;
 const TOP: f32 = 76.0;
@@ -847,6 +847,38 @@ fn required_fields_are_mentioned_after_saving(cx: &mut TestAppContext) {
     stage.click(edit(EditControl::Strip));
     stage.settle();
     assert_eq!(active(&mut stage).as_deref(), Some("name"));
+}
+
+fn message_after_filling_in(cx: &mut TestAppContext, bytes: &[u8]) -> Option<String> {
+    let (mut stage, _) = open_form(cx, bytes, "Sums.pdf");
+    stage.keys("tab");
+    stage.settle();
+    assert_eq!(stage.read(|recto| recto.message()), None);
+    stage.cx.simulate_input("12");
+    stage.keys("tab");
+    stage.settle();
+    assert_eq!(value(&mut stage, "name"), "12");
+    stage
+        .read(|recto| recto.message())
+        .map(|message| message.to_string())
+}
+
+#[gpui::test]
+fn sums_in_the_xfa_part_are_mentioned_once_a_field_is_filled_in(cx: &mut TestAppContext) {
+    let template = |script: &str| {
+        format!(
+            "<template><field name=\"remarks\"><calculate>{script}</calculate></field></template>"
+        )
+    };
+    let sums = form_with_template(&template("<script>Sum(name)</script>"));
+    let message = message_after_filling_in(&mut cx.new_app(), &sums).unwrap_or_default();
+    assert!(message.contains("Check the totals"), "{message}");
+    let without_sums = form_with_template(&template(""));
+    assert_eq!(
+        message_after_filling_in(&mut cx.new_app(), &without_sums),
+        None
+    );
+    assert_eq!(message_after_filling_in(cx, &form()), None);
 }
 
 #[gpui::test]

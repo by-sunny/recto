@@ -1,6 +1,7 @@
 mod appearance;
 mod model;
 mod read;
+mod template;
 mod value;
 mod write;
 
