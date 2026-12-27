@@ -9,7 +9,7 @@ use recto::recto_edit::{
     Annotation, AnnotationContent, Color, EditSession, FieldValue, FontFamily, MarkupStyle,
     NewAnnotation, Picture, TextBox,
 };
-use recto::{Control, SideView};
+use recto::{Control, Page, SideView};
 use recto_document::{Document, PagePoint, PageRect};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -959,6 +959,27 @@ fn a_signed_document_warns_before_it_is_changed(cx: &mut TestAppContext) {
             .expect("the file")
             .starts_with(&original)
     );
+}
+
+fn document_info(cx: &mut TestAppContext, bytes: &[u8]) -> String {
+    let (mut stage, _) = open_form(cx, bytes, "Info.pdf");
+    stage.cx.simulate_accessibility_activation();
+    stage.change(|recto, window, cx| recto.toggle_panel(Page::Info, window, cx));
+    stage.settle();
+    stage
+        .cx
+        .update(|window, _| window.debug_a11y_tree_json())
+        .unwrap_or_default()
+}
+
+#[gpui::test]
+fn a_signature_is_named_in_the_document_info_as_not_checked(cx: &mut TestAppContext) {
+    let signed = document_info(&mut cx.new_app(), &signed_form());
+    assert!(signed.contains("Digital signature"), "{signed}");
+    assert!(signed.contains("Present, not checked"), "{signed}");
+    let plain = document_info(cx, &form());
+    assert!(plain.contains("Page size"), "{plain}");
+    assert!(!plain.contains("ignature"), "{plain}");
 }
 
 fn annotated_file() -> PathBuf {

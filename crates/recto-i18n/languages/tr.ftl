@@ -475,8 +475,7 @@ info-encryption = Şifreleme
 info-encryption-none = Yok
 info-encryption-password = Parola korumalı
 info-signature = Dijital imza
-info-signature-none = Yok
-info-signature-present = Var
+info-signature-unchecked = Var, kontrol edilmedi
 info-unknown = Belirtilmemiş
 
 about-title = Recto hakkında

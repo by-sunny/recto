@@ -523,8 +523,7 @@ info-encryption = Szyfrowanie
 info-encryption-none = Brak
 info-encryption-password = Ochrona hasłem
 info-signature = Podpis cyfrowy
-info-signature-none = Nie
-info-signature-present = Tak
+info-signature-unchecked = Obecny, niesprawdzony
 info-unknown = Nie podano
 
 about-title = O programie Recto
