@@ -76,6 +76,7 @@ pub(super) struct Panel {
     chosen: Option<usize>,
     by_keyboard: bool,
     growth: Growth,
+    view: f32,
     sheet: Option<Sheet>,
     leaving: Option<Sheet>,
     slide: Option<Spring>,
@@ -182,6 +183,10 @@ impl Panel {
 
     pub fn goal(&self) -> Rect {
         self.growth.goal()
+    }
+
+    fn overflows(&self, sheet: &Sheet) -> bool {
+        sheet.height - self.view.max(self.bounds().height) >= 1.0
     }
 
     fn slide(&self) -> f32 {
@@ -422,6 +427,7 @@ impl Recto {
             self.panel.growth.jump(goal);
         }
         self.panel.growth.aim(goal);
+        self.panel.view = height;
         self.panel.sheet = Some(sheet);
     }
 
@@ -718,5 +724,35 @@ impl Recto {
             control,
             Control::More | Control::Entry(_) | Control::Segment(..) | Control::Back
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sheet_of(height: f32) -> Sheet {
+        Sheet {
+            page: Page::Menu,
+            title: None,
+            returns: false,
+            items: Vec::new(),
+            places: Vec::new(),
+            fact_column: 0.0,
+            width: 240.0,
+            height,
+            scrolled: 0.0,
+        }
+    }
+
+    #[test]
+    fn a_closing_panel_gets_no_scroll_mark_that_it_never_had() {
+        let mut panel = Panel {
+            view: 500.0,
+            ..Panel::default()
+        };
+        panel.growth.jump(Rect::new(0.0, 0.0, 34.0, 34.0));
+        assert!(!panel.overflows(&sheet_of(500.0)));
+        assert!(panel.overflows(&sheet_of(700.0)));
     }
 }

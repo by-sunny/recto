@@ -118,12 +118,15 @@ impl Recto {
         }
         if let Some(mut sheet) = self.panel.sheet.clone() {
             let room = unit((bounds.width / sheet.width.max(1.0) - FITS_FROM) / (1.0 - FITS_FROM));
-            sheet.stretch_to(bounds.width);
+            let still = bounds.width - sheet.width;
+            if live {
+                sheet.stretch_to(bounds.width);
+            }
             sheet.scrolled = self.panel.scroller.position() as f32;
             let arrived = unit((slide - SHOWS_FROM) / (1.0 - SHOWS_FROM) * 1.25);
             let is_turning = self.panel.leaving.is_some();
             let opacity = content * arrived * if is_turning { room } else { 1.0 };
-            let at = shift * (1.0 - slide);
+            let at = if live { shift * (1.0 - slide) } else { still };
             sheets.push(self.sheet(&sheet, (at, opacity), live, scene, window, cx));
         }
         let opacity = unit(show * 2.2);
@@ -246,7 +249,7 @@ impl Recto {
         let header = if sheet.title.is_some() { HEADER } else { 0.0 };
         let view = (height - header).max(0.0);
         let (whole, scrolled) = (sheet.height, sheet.scrolled);
-        let overflows = whole - self.panel.goal().height.max(height) >= 1.0;
+        let overflows = self.panel.overflows(sheet);
         let easel = Easel {
             palette,
             live,
