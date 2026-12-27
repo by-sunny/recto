@@ -3,7 +3,7 @@ use crate::app::parts::{drawing, place};
 use crate::app::{Recto, Tab};
 use crate::chrome::{Rect, Shade, Tool};
 use crate::edits::Look;
-use crate::lettering::{Lettering, Script};
+use crate::lettering::Script;
 use crate::markup::inks::{Inkwell, on_page};
 use crate::motion::{Beat, Spring, mix, unit};
 use crate::theme::faded;
@@ -383,6 +383,7 @@ impl Recto {
     pub(super) fn close_card(&mut self, cx: &mut Context<Self>) {
         if let Some(card) = &mut self.desk.card {
             card.share.aim(0.0);
+            card.text.update(cx, |writer, _| writer.retire());
             cx.notify();
         }
     }
@@ -772,32 +773,7 @@ impl Recto {
             goal.height - CARD_PADDING_DOWN * 2.0,
         );
         let text_opacity = unit((share - 0.35) / 0.65);
-        let written = if live {
-            place(inner).child(writer).into_any_element()
-        } else {
-            let color = hand.color;
-            let lines: Vec<Lettering> = text
-                .lines()
-                .take(MOST_CARD_LINES)
-                .map(|line| {
-                    Lettering::written(line.to_owned(), Script::Interface, CARD_LETTERS, window)
-                })
-                .collect();
-            place(inner)
-                .overflow_hidden()
-                .child(drawing(move |bounds, window, _| {
-                    for (index, line) in lines.iter().enumerate() {
-                        let baseline = CARD_LETTERS + index as f32 * CARD_SPACING;
-                        line.paint_on(
-                            bounds.left(),
-                            bounds.top() + px(baseline),
-                            faded(color, 1.0),
-                            window,
-                        );
-                    }
-                }))
-                .into_any_element()
-        };
+        let written = place(inner).child(writer);
         let mut element = place(bounds)
             .id("note")
             .opacity(opacity)

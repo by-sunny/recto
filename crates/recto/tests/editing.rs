@@ -307,6 +307,32 @@ fn spaces_at_the_end_of_a_text_box_change_no_width(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_bar_of_an_object_keeps_its_size_while_it_fades(cx: &mut TestAppContext) {
+    let (mut stage, _) = open_sample(cx, 1, "Fading bar.pdf");
+    stage.cx.simulate_accessibility_activation();
+    use_tool(&mut stage, Tool::Text);
+    stage.click_at(spot(120.0, 400.0));
+    stage.cx.simulate_input("Hello");
+    stage.settle();
+    let size_on_bar = |stage: &mut Stage| {
+        let tree = stage.cx.update(|window, _| window.debug_a11y_tree_json())?;
+        let tree: Vec<&str> = tree.split('{').collect();
+        let node = tree.iter().find(|node| node.contains("\"Text size\""))?;
+        let mut digits = node.split('"').filter_map(|part| part.parse::<u32>().ok());
+        digits.next_back()
+    };
+    assert_eq!(size_on_bar(&mut stage), Some(14));
+    stage.keys("escape");
+    let mut fading = 0;
+    while let Some(size) = size_on_bar(&mut stage) {
+        assert_eq!(size, 14);
+        fading += 1;
+        stage.frame();
+    }
+    assert!(fading > 5, "the bar fades, {fading} frames");
+}
+
+#[gpui::test]
 fn an_empty_note_or_text_leaves_nothing_behind(cx: &mut TestAppContext) {
     let (mut stage, _) = open_sample(cx, 1, "Empty.pdf");
     for tool in [Tool::Note, Tool::Text] {
