@@ -222,7 +222,7 @@ impl Recto {
         let has_document = self.has_document();
         let marking = self.mode == Mode::Markup && has_document;
         self.chrome.pen.aim(share(marking));
-        self.chrome.halo.aim(self.shade.index() as f32);
+        self.chrome.halo.aim(self.shade().index() as f32);
         let foot_in_use = self.foot_hovered
             || self.editing_page
             || matches!(

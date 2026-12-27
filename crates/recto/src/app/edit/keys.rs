@@ -264,18 +264,13 @@ impl Recto {
 
     fn mark_or_pick(&mut self, style: MarkupStyle, window: &mut Window, cx: &mut Context<Self>) {
         if self.has_selection() {
-            if style == MarkupStyle::Highlight {
-                let shade = self.desk.shade_of(Tool::Highlight);
-                self.highlight_selection(shade, cx);
-            } else {
-                self.mark_selection_with(style, cx);
-            }
+            self.mark_selection_with(style, cx);
             return;
         }
         if style == MarkupStyle::Highlight {
             self.take_tool(Tool::Highlight, window, cx);
         } else {
-            self.desk.line = style;
+            self.choose_line(style, cx);
             self.take_tool(Tool::Underline, window, cx);
             self.close_tray(cx);
         }

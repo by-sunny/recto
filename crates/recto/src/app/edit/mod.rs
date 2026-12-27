@@ -20,9 +20,11 @@ use super::pages::PageSheet;
 use super::{Recto, Tab};
 use crate::chrome::{Mode, Rect, Shade, Tool};
 use crate::glass::{Backdrop, Pane};
+use crate::keeper::Keeper;
 use crate::markup::beads::EditControl;
 use crate::markup::inks::Inkwell;
 use crate::markup::pen::Thickness;
+use crate::markup::pens::{Letters, Pens};
 use crate::markup::sweep::Sweep;
 use crate::markup::tracing::Stamps;
 use crate::motion::{Beat, Spring};
@@ -38,7 +40,7 @@ use messages::{Message, Question};
 use objects::{Moving, Picked, REACH, Resizing};
 use recovering::Safety;
 use recto_document::PagePoint;
-use recto_edit::{AnnotationContent, ChangeKind, Color, FieldId, FontFamily, MarkupStyle};
+use recto_edit::{AnnotationContent, ChangeKind, Color, FieldId, MarkupStyle};
 use signing::Signing;
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -50,12 +52,6 @@ pub(in crate::app) const UNSAVED_DOT: f32 = 2.75;
 const DOT_RESPONSE: f32 = 0.35;
 const CLICK_TRAVEL: f32 = 4.0;
 const WIDE_ENOUGH_FOR_A_BOX: f32 = 24.0;
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Letters {
-    pub family: FontFamily,
-    pub size: f32,
-}
 
 #[derive(Debug, Clone)]
 pub(super) struct Placing {
@@ -123,19 +119,13 @@ pub(super) struct Desk {
     pub over_object: bool,
 }
 
-impl Default for Desk {
-    fn default() -> Self {
+impl Desk {
+    pub fn with(pens: Pens) -> Self {
         Self {
-            shades: Tool::ALL.map(|tool| match Inkwell::of_tool(tool) {
-                Inkwell::Marker => Shade::Yellow,
-                Inkwell::Pen => Shade::Blue,
-            }),
-            line: MarkupStyle::Underline,
-            thickness: Thickness::default(),
-            letters: Letters {
-                family: FontFamily::Sans,
-                size: 14.0,
-            },
+            shades: pens.shades,
+            line: pens.line,
+            thickness: pens.thickness,
+            letters: pens.letters,
             inkwell: Spring::share(0.0, 0.26),
             act: None,
             early: None,
@@ -165,15 +155,9 @@ impl Default for Desk {
             over_object: false,
         }
     }
-}
 
-impl Desk {
     pub fn shade_of(&self, tool: Tool) -> Shade {
         self.shades[tool as usize]
-    }
-
-    pub fn set_shade(&mut self, tool: Tool, shade: Shade) {
-        self.shades[tool as usize] = shade;
     }
 
     pub fn color_of(&self, tool: Tool) -> Color {
@@ -197,7 +181,6 @@ impl Recto {
         self.leave_field(window, cx);
         let was_same = self.tool == tool;
         self.tool = tool;
-        self.shade = self.desk.shade_of(tool);
         self.desk.ink_run = None;
         if tool == Tool::Signature {
             if was_same && self.desk.tray.is_open {
@@ -214,29 +197,62 @@ impl Recto {
     }
 
     pub(super) fn pick_shade(&mut self, shade: Shade, window: &Window, cx: &mut Context<Self>) {
-        self.shade = shade;
-        self.desk.set_shade(self.tool, shade);
         self.desk.ink_run = None;
-        if self.is_writing_text() || self.desk.picked.is_some() {
+        if self.has_object_to_color() {
             self.recolor_object(shade, window, cx);
+        } else {
+            self.choose_shade(self.tool, shade, cx);
         }
         cx.notify();
     }
 
+    fn has_object_to_color(&self) -> bool {
+        self.is_writing_text()
+            || self.picked_annotation().is_some_and(|annotation| {
+                !matches!(annotation.content, AnnotationContent::Picture { .. })
+            })
+    }
+
+    pub(super) fn shade_in_use(&self) -> Shade {
+        self.chosen_shade()
+            .filter(|_| self.has_object_to_color())
+            .unwrap_or_else(|| self.desk.shade_of(self.tool))
+    }
+
+    pub(super) fn choose_shade(&mut self, tool: Tool, shade: Shade, cx: &mut Context<Self>) {
+        self.desk.shades[tool as usize] = shade;
+        Keeper::change(cx, |known| known.pens.shades[tool as usize] = shade);
+    }
+
+    pub(super) fn choose_line(&mut self, line: MarkupStyle, cx: &mut Context<Self>) {
+        self.desk.line = line;
+        Keeper::change(cx, |known| known.pens.line = line);
+    }
+
+    pub(super) fn choose_thickness(&mut self, thickness: Thickness, cx: &mut Context<Self>) {
+        self.desk.thickness = thickness;
+        self.desk.ink_run = None;
+        Keeper::change(cx, |known| known.pens.thickness = thickness);
+    }
+
+    pub(super) fn choose_letters(&mut self, letters: Letters, cx: &mut Context<Self>) {
+        self.desk.letters = letters;
+        Keeper::change(cx, |known| known.pens.letters = letters);
+    }
+
     pub(super) fn highlight_selection(&mut self, shade: Shade, cx: &mut Context<Self>) {
-        self.hide_selection_bar(cx);
-        self.desk.set_shade(Tool::Highlight, shade);
-        if self.tool == Tool::Highlight {
-            self.shade = shade;
-        }
-        let color = Inkwell::Marker.color(shade);
-        self.mark_selected_text(MarkupStyle::Highlight, color, None, cx);
+        self.choose_shade(Tool::Highlight, shade, cx);
+        self.mark_selection_with(MarkupStyle::Highlight, cx);
     }
 
     pub(super) fn mark_selection_with(&mut self, style: MarkupStyle, cx: &mut Context<Self>) {
         self.hide_selection_bar(cx);
-        let color = self.desk.color_of(Tool::Underline);
-        self.mark_selected_text(style, color, None, cx);
+        let tool = if style == MarkupStyle::Highlight {
+            Tool::Highlight
+        } else {
+            Tool::Underline
+        };
+        self.mark_selected_text(style, self.desk.color_of(tool), None, cx);
     }
 
     pub(super) fn press_edit(

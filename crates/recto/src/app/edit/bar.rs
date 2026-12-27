@@ -13,6 +13,7 @@ use crate::lettering::{Face, Ink, Lettering};
 use crate::markup::beads::{Bead, EditControl, ROW_PADDING, next_size, row_width};
 use crate::markup::inks::{Inkwell, on_page};
 use crate::markup::pen::Thickness;
+use crate::markup::pens::Letters;
 use crate::motion::{Beat, Spring, unit};
 use crate::theme::{Palette, blend, faded, laid_over};
 use gpui::{
@@ -298,7 +299,7 @@ impl Recto {
         self.picked_annotation().map(beads_of).unwrap_or_default()
     }
 
-    fn chosen_shade(&self) -> Option<Shade> {
+    pub(super) fn chosen_shade(&self) -> Option<Shade> {
         if let Some(writing) = &self.desk.writing
             && let Subject::Text(draft) = &writing.subject
         {
@@ -892,12 +893,11 @@ impl Recto {
         match bead {
             Bead::Shade(shade) => self.recolor_object(shade, window, cx),
             Bead::Line(style) => {
-                self.desk.line = style;
+                self.choose_line(style, cx);
                 self.close_tray(cx);
             }
             Bead::Thickness(thickness) if is_tray => {
-                self.desk.thickness = thickness;
-                self.desk.ink_run = None;
+                self.choose_thickness(thickness, cx);
                 self.close_tray(cx);
             }
             Bead::Thickness(thickness) => self.restyle_picked(
@@ -944,9 +944,8 @@ impl Recto {
     ) {
         let pen = Inkwell::Pen.color(shade);
         if self.restyle_writing(|draft| draft.color = pen, window, cx) {
-            self.desk.set_shade(Tool::Text, shade);
-            if self.tool == Tool::Text {
-                self.shade = shade;
+            if self.is_writing_new_text() {
+                self.choose_shade(Tool::Text, shade, cx);
             }
             return;
         }
@@ -972,8 +971,10 @@ impl Recto {
         if !is_writing {
             self.restyle_picked_text(change, window, cx);
         }
-        if let Some((family, size)) = self.letters_in_use() {
-            self.desk.letters = super::Letters { family, size };
+        if self.is_writing_new_text()
+            && let Some((family, size)) = self.letters_in_use()
+        {
+            self.choose_letters(Letters { family, size }, cx);
         }
     }
 

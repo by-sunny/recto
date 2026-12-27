@@ -95,7 +95,6 @@ pub struct Recto {
     closed: Vec<PathBuf>,
     mode: Mode,
     tool: Tool,
-    shade: Shade,
     side_open: bool,
     side: side::Side,
     controls_hidden: bool,
@@ -190,6 +189,7 @@ impl Recto {
         focus.focus(window, cx);
         edit::guard_window(window, cx);
         let reads_pictures = preferences.recognizes && Recognition::room(cx).is_some();
+        let desk = edit::Desk::with(preferences.pens);
         let app = Self {
             id: cx.entity_id(),
             texts,
@@ -201,7 +201,6 @@ impl Recto {
             closed: Vec::new(),
             mode: Mode::Read,
             tool: Tool::Highlight,
-            shade: Shade::Yellow,
             side_open: false,
             side: side::Side::default(),
             controls_hidden: false,
@@ -254,7 +253,7 @@ impl Recto {
             pinched: 1.0,
             fully_drawn: false,
             window_title: SharedString::default(),
-            desk: edit::Desk::default(),
+            desk,
             printing: print::Printing::default(),
             focus,
             _subscriptions: subscriptions,
@@ -329,7 +328,7 @@ impl Recto {
     }
 
     pub fn shade(&self) -> Shade {
-        self.shade
+        self.shade_in_use()
     }
 
     pub fn chrome(&self) -> &Chrome {

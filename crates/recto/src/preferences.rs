@@ -1,5 +1,9 @@
 use crate::arrangement::PageLayout;
+use crate::chrome::{Shade, Tool};
 use crate::glass::{CLEAREST, DEFAULT_FROST, MOST_FROSTED};
+use crate::markup::inks::Inkwell;
+use crate::markup::pen::Thickness;
+use crate::markup::pens::{FAMILIES, LINES, Pens, known_size, tag_of_family, tag_of_line};
 use crate::storage::Entries;
 use gpui::{SharedString, WindowAppearance};
 use recto_i18n::Language;
@@ -70,6 +74,7 @@ pub struct Preferences {
     pub reopens: bool,
     pub author: SharedString,
     pub recognizes: bool,
+    pub pens: Pens,
 }
 
 impl Default for Preferences {
@@ -85,6 +90,7 @@ impl Default for Preferences {
             reopens: false,
             author: SharedString::default(),
             recognizes: true,
+            pens: Pens::default(),
         }
     }
 }
@@ -100,7 +106,25 @@ fn choice<T: Copy>(value: &Value, all: &[T], tag: fn(T) -> &'static str) -> Opti
     all.iter().copied().find(|option| tag(*option) == wanted)
 }
 
-const ENTRIES: [Entry; 10] = [
+const fn color<const TOOL: usize>(key: &'static str) -> Entry {
+    Entry {
+        key,
+        take: |preferences, value| {
+            let inkwell = Inkwell::of_tool(Tool::ALL[TOOL]);
+            let wanted = value.as_str()?;
+            preferences.pens.shades[TOOL] = Shade::ALL
+                .into_iter()
+                .find(|shade| inkwell.tag(*shade) == wanted)?;
+            Some(())
+        },
+        give: |preferences| {
+            let inkwell = Inkwell::of_tool(Tool::ALL[TOOL]);
+            inkwell.tag(preferences.pens.shades[TOOL]).into()
+        },
+    }
+}
+
+const ENTRIES: [Entry; 20] = [
     Entry {
         key: "language",
         take: |preferences, value| {
@@ -187,6 +211,44 @@ const ENTRIES: [Entry; 10] = [
         },
         give: |preferences| preferences.recognizes.into(),
     },
+    color::<{ Tool::Highlight as usize }>("highlight-color"),
+    color::<{ Tool::Underline as usize }>("underline-color"),
+    color::<{ Tool::Draw as usize }>("drawing-color"),
+    color::<{ Tool::Text as usize }>("text-color"),
+    color::<{ Tool::Note as usize }>("note-color"),
+    color::<{ Tool::Signature as usize }>("signature-color"),
+    Entry {
+        key: "line-style",
+        take: |preferences, value| {
+            preferences.pens.line = choice(value, &LINES, tag_of_line)?;
+            Some(())
+        },
+        give: |preferences| tag_of_line(preferences.pens.line).into(),
+    },
+    Entry {
+        key: "drawing-thickness",
+        take: |preferences, value| {
+            preferences.pens.thickness = choice(value, &Thickness::ALL, Thickness::tag)?;
+            Some(())
+        },
+        give: |preferences| preferences.pens.thickness.tag().into(),
+    },
+    Entry {
+        key: "text-font",
+        take: |preferences, value| {
+            preferences.pens.letters.family = choice(value, &FAMILIES, tag_of_family)?;
+            Some(())
+        },
+        give: |preferences| tag_of_family(preferences.pens.letters.family).into(),
+    },
+    Entry {
+        key: "text-size",
+        take: |preferences, value| {
+            preferences.pens.letters.size = known_size(value.as_f64()?)?;
+            Some(())
+        },
+        give: |preferences| preferences.pens.letters.size.into(),
+    },
 ];
 
 impl Preferences {
@@ -225,6 +287,8 @@ impl Preferences {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::markup::pens::Letters;
+    use recto_edit::{FontFamily, MarkupStyle};
     use serde_json::json;
 
     fn entries(value: Value) -> Entries {
@@ -243,6 +307,22 @@ mod tests {
             reopens: true,
             author: "Ada \"L\"".into(),
             recognizes: false,
+            pens: Pens {
+                shades: [
+                    Shade::Pink,
+                    Shade::Green,
+                    Shade::Yellow,
+                    Shade::Pink,
+                    Shade::Blue,
+                    Shade::Yellow,
+                ],
+                line: MarkupStyle::Squiggly,
+                thickness: Thickness::Thick,
+                letters: Letters {
+                    family: FontFamily::Serif,
+                    size: 21.0,
+                },
+            },
         }
     }
 
@@ -269,17 +349,33 @@ mod tests {
             "reopen-documents": true,
             "annotation-author": "x".repeat(5000),
             "recognize-text": "no",
+            "highlight-color": "black",
+            "underline-color": "green",
+            "drawing-color": "pink",
+            "text-color": 3,
+            "note-color": "",
+            "signature-color": null,
+            "line-style": "highlight",
+            "drawing-thickness": 2,
+            "text-font": "serif",
+            "text-size": 5000,
         }));
+        assert_eq!(stored.len(), ENTRIES.len());
         let read = Preferences::read(&stored);
         assert_eq!(read.frost, MOST_FROSTED);
         assert!(read.reopens);
         assert_eq!(read.author.len(), LONGEST_NAME);
-        let rest = Preferences {
+        assert_eq!(read.pens.shades[Tool::Underline as usize], Shade::Green);
+        assert_eq!(read.pens.letters.family, FontFamily::Serif);
+        assert_eq!(read.pens.letters.size, 14.0);
+        let mut rest = Preferences {
             frost: DEFAULT_FROST,
             reopens: false,
             author: SharedString::default(),
             ..read
         };
+        rest.pens.shades[Tool::Underline as usize] = Shade::Blue;
+        rest.pens.letters.family = FontFamily::Sans;
         assert_eq!(rest, Preferences::default());
     }
 

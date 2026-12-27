@@ -551,7 +551,12 @@ impl Recto {
             }),
             Act::ForgetRecognized => self.forget_recognized_text(cx),
             Act::Restore => {
-                Keeper::change(cx, |preferences| *preferences = Preferences::default());
+                Keeper::change(cx, |preferences| {
+                    *preferences = Preferences {
+                        pens: preferences.pens,
+                        ..Preferences::default()
+                    };
+                });
                 self.author_field
                     .update(cx, |field, cx| field.set_text("", cx));
             }
