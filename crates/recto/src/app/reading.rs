@@ -163,6 +163,7 @@ impl Recto {
             reader.preparing.insert(page);
             reader.attempted.insert(page);
             let (layers, document) = (reader.texts.clone(), reader.document.clone());
+            let edition = reader.edition;
             let reading = cx.background_executor().spawn(async move {
                 let links = if verdict == Verdict::Harmless {
                     document.links(page)
@@ -179,7 +180,8 @@ impl Recto {
                         .tabs
                         .iter_mut()
                         .find(|tab| tab.id == id)
-                        .and_then(super::Tab::reader_mut);
+                        .and_then(super::Tab::reader_mut)
+                        .filter(|reader| reader.edition == edition);
                     if let Some(reader) = reader {
                         reader.preparing.remove(&page);
                         if verdict == Verdict::Pending {

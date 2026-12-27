@@ -676,6 +676,12 @@ impl Recto {
         self.desk.form.forget();
     }
 
+    pub(super) fn drop_everything_but_early_steps(&mut self) {
+        let early = self.desk.early.take();
+        self.drop_everything_picked();
+        self.desk.early = early;
+    }
+
     pub(super) fn leave_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.finish_writing(window, cx);
         self.let_go(cx);

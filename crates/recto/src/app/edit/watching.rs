@@ -3,7 +3,7 @@ use super::saving::After;
 use crate::app::{Recto, Tab, TabId};
 use crate::arrangement::Arrangement;
 use crate::disk::{Content, News, Stamp, Watch};
-use crate::session::{read_document, text_layers, title_of};
+use crate::session::{next_edition, read_document, text_layers, title_of};
 use gpui::{Context, Window};
 use recto_document::Document;
 use std::path::{Path, PathBuf};
@@ -103,7 +103,7 @@ impl Recto {
         }
     }
 
-    fn is_busy_in(&self, id: TabId) -> bool {
+    pub(in crate::app) fn is_busy_in(&self, id: TabId) -> bool {
         self.is_changed(id)
             || self.current == Some(id) && (self.is_writing() || self.desk.act.is_some())
     }
@@ -181,7 +181,7 @@ impl Recto {
         }
         if is_current {
             self.desk.writing = None;
-            self.drop_everything_picked();
+            self.drop_everything_but_early_steps();
             self.leave_field(window, cx);
         }
         let Some(reader) = self.reader_of(id) else {
@@ -208,7 +208,7 @@ impl Recto {
         reader.facts = None;
         reader.has_text = None;
         reader.is_recovered = false;
-        reader.edition += 1;
+        reader.edition = next_edition();
         if let Some(shelter) = reader.leave_shelter() {
             shelter.tear_down();
         }

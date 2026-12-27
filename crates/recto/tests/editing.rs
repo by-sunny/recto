@@ -13,7 +13,7 @@ use recto::{Control, SideView};
 use recto_document::{Document, PagePoint, PageRect};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use support::{Sample, Stage, file_with, form, signed_form};
+use support::{Sample, Stage, file_with, form, quick_click, quick_text, signed_form};
 
 const LEFT: f32 = (1280.0 - 793.0) / 2.0;
 const TOP: f32 = 76.0;
@@ -1189,6 +1189,76 @@ fn trying_again_after_a_failed_save_as_leaves_the_original_alone(cx: &mut TestAp
     stage.settle();
     assert_eq!(std::fs::read(&path).expect("the file"), original);
     let _ = std::fs::remove_dir(target);
+}
+
+fn crash_with_a_name_in(cx: &mut TestAppContext, folder: &Path, file: &Path) {
+    let mut stage = Stage::open(cx, 1280.0, 900.0);
+    let kept = folder.to_owned();
+    stage.change(|recto, _, _| recto.keep_recovery_copies_in(kept));
+    stage.show(&[file.to_owned()]);
+    stage.ready_to_edit();
+    stage.click_at(spot(200.0, 150.0));
+    stage.cx.simulate_input("Hannah");
+    stage.keys("escape");
+    wait_for_the_recovery_copy(&mut stage);
+    stage.cx.update(|window, _| window.remove_window());
+    stage.cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_recovered_document_never_takes_the_place_of_new_work(cx: &mut TestAppContext) {
+    let folder = recovery_folder("beside");
+    let path = file_with("Beside.pdf", &form());
+    crash_with_a_name_in(cx, &folder, &path);
+    let mut stage = Stage::open(cx, 1280.0, 900.0);
+    stage.show(&[path]);
+    stage.ready_to_edit();
+    stage.click_at(spot(200.0, 150.0));
+    stage.cx.simulate_input("Ku");
+    let kept = folder.clone();
+    stage.change(|recto, window, cx| {
+        recto.keep_recovery_copies_in(kept);
+        recto.restore_unsaved(window, cx);
+    });
+    stage.wait_for("the recovered document", |recto| {
+        recto.tab_titles().len() == 2
+    });
+    stage.play(Duration::from_secs(1));
+    stage.cx.simulate_input("hn");
+    stage.keys("escape");
+    stage.settle();
+    assert_eq!(value(&mut stage, "name"), "Kuhn");
+    stage.click(Control::Tab(TabId(2)));
+    stage.ready_to_edit();
+    assert_eq!(value(&mut stage, "name"), "Hannah");
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[gpui::test(iterations = 8)]
+fn an_early_click_goes_into_the_recovered_document(cx: &mut TestAppContext) {
+    let folder = recovery_folder("early");
+    let path = file_with("Early.pdf", &form());
+    crash_with_a_name_in(cx, &folder, &path);
+    let mut stage = Stage::open(cx, 1280.0, 900.0);
+    let kept = folder.clone();
+    let app = stage.app.clone();
+    stage.cx.update(|window, cx| {
+        app.update(cx, |recto, cx| {
+            recto.open(path, window, cx);
+            recto.keep_recovery_copies_in(kept);
+            recto.restore_unsaved(window, cx);
+        });
+    });
+    let mut inputs = quick_click(spot(300.0, 150.0));
+    inputs.extend(quick_text(" Kuhn"));
+    stage.within_one_frame(inputs);
+    stage.play(Duration::from_secs(2));
+    stage.ready_to_edit();
+    stage.keys("escape");
+    stage.settle();
+    assert_eq!(stage.read(|recto| recto.tab_titles().len()), 1);
+    assert_eq!(value(&mut stage, "name"), "Hannah Kuhn");
+    let _ = std::fs::remove_dir_all(folder);
 }
 
 #[gpui::test]
