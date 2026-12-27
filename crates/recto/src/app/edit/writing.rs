@@ -53,6 +53,7 @@ pub(crate) struct TextDraft {
     pub id: Option<AnnotationId>,
     pub page: usize,
     pub area: PageRect,
+    pub hanging: f32,
     pub has_own_width: bool,
     pub family: FontFamily,
     pub size: f32,
@@ -90,29 +91,32 @@ impl TextDraft {
             id: Some(annotation.id),
             page: annotation.page,
             area: text.area,
+            hanging: 0.0,
             has_own_width: true,
             family: text.font,
             size: text.size,
             alignment: text.alignment,
             color: annotation.color,
         };
-        let natural = draft.natural_width(&text.text, page_width, window);
+        let (natural, _) = draft.natural_width(&text.text, page_width, window);
         draft.has_own_width = draft.alignment != Alignment::Left
             || (natural - text.area.width()).abs() > SAME_WIDTH_WITHIN;
         draft
     }
 
-    fn natural_width(&self, text: &str, page_width: f32, window: &Window) -> f32 {
+    fn natural_width(&self, text: &str, page_width: f32, window: &Window) -> (f32, f32) {
         let room = (page_width - EDGE_OF_PAGE - self.area.left - TEXT_MARGIN * 2.0).max(1.0);
         let script = script_of(self.family);
-        let needed = extent(text, script, self.size, room, window).width;
-        (needed + TEXT_MARGIN * 2.0 + ROUNDING_ROOM).max(NARROWEST_BOX)
+        let needed = extent(text, script, self.size, room, window);
+        let width = needed.width + TEXT_MARGIN * 2.0 + ROUNDING_ROOM;
+        (width.max(NARROWEST_BOX), needed.hanging)
     }
 
     fn grow(&mut self, text: &str, page_width: f32, window: &Window) {
         if !self.has_own_width {
-            let width = self.natural_width(text, page_width, window);
+            let (width, hanging) = self.natural_width(text, page_width, window);
             self.area.right = self.area.left + width;
+            self.hanging = hanging;
         }
         let height = text_box_height(text, self.family, self.size, self.area.width());
         self.area.bottom = self.area.top + height;
@@ -203,6 +207,7 @@ impl Recto {
                 top: if width.is_some() { at.y } else { at.y - middle },
                 bottom: at.y,
             },
+            hanging: 0.0,
             has_own_width: width.is_some(),
             family: letters.family,
             size: letters.size,
@@ -493,6 +498,7 @@ impl Recto {
                 let stays_visible = self.finish_field(&draft, &text, cx);
                 self.leave_blank(None, cx);
                 if stays_visible {
+                    writing.writer.update(cx, |writer, _| writer.show_start());
                     self.dry(&draft, writing.writer.clone());
                 }
             }
@@ -680,7 +686,9 @@ impl Recto {
             return None;
         };
         let hand = draft.hand(standing, dark, window);
-        let (page, area, writer) = (draft.page, draft.area, writing.writer.clone());
+        let mut area = draft.area;
+        area.right += draft.hanging;
+        let (page, writer) = (draft.page, writing.writer.clone());
         if writer.read(cx).hand() != hand {
             writer.update(cx, |writer, _| writer.set_hand(hand));
         }

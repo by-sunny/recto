@@ -279,6 +279,34 @@ fn text_is_typed_changed_moved_and_removed(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn spaces_at_the_end_of_a_text_box_change_no_width(cx: &mut TestAppContext) {
+    let (mut stage, _) = open_sample(cx, 1, "Spaces.pdf");
+    let mut boxes = Vec::new();
+    for (row, text) in ["Hello", "Hello     "].into_iter().enumerate() {
+        use_tool(&mut stage, Tool::Text);
+        stage.click_at(spot(120.0, 400.0 + row as f32 * 60.0));
+        stage.settle();
+        stage.cx.simulate_input(text);
+        stage.keys("escape");
+        stage.settle();
+    }
+    for annotation in stage.read(|recto| recto.annotations()) {
+        if let AnnotationContent::Text(text) = annotation.content {
+            boxes.push((text.text, text.area.width(), text.area.height()));
+        }
+    }
+    let [plain, spaced] = &boxes[..] else {
+        panic!("two text boxes, not {boxes:?}");
+    };
+    assert_eq!(
+        (plain.0.as_str(), spaced.0.as_str()),
+        ("Hello", "Hello     ")
+    );
+    assert!((plain.1 - spaced.1).abs() < 0.01, "{boxes:?}");
+    assert_eq!(plain.2, spaced.2);
+}
+
+#[gpui::test]
 fn an_empty_note_or_text_leaves_nothing_behind(cx: &mut TestAppContext) {
     let (mut stage, _) = open_sample(cx, 1, "Empty.pdf");
     for tool in [Tool::Note, Tool::Text] {

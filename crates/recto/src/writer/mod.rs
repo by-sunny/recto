@@ -165,6 +165,10 @@ impl Hand {
     }
 }
 
+fn without_last_spaces(line: &str) -> &str {
+    line.trim_end_matches(' ')
+}
+
 fn cell_width(board: PageSpot, cells: usize) -> f32 {
     board.size.width / cells.max(1) as f32
 }
@@ -172,6 +176,7 @@ fn cell_width(board: PageSpot, cells: usize) -> f32 {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Extent {
     pub width: f32,
+    pub hanging: f32,
     pub lines: usize,
 }
 
@@ -180,6 +185,7 @@ struct Line {
     range: Range<usize>,
     letters: Lettering,
     x: f32,
+    ends_at: f32,
 }
 
 #[derive(Clone, PartialEq)]
@@ -212,6 +218,7 @@ pub struct Writer {
     dragging: bool,
     is_covered: bool,
     is_retired: bool,
+    shows_start: bool,
     clicked: Option<Point<Pixels>>,
     caret_shown: bool,
     caret_used: bool,
@@ -248,15 +255,16 @@ pub fn advance(script: Script, character: char, window: &Window) -> f32 {
 pub fn extent(text: &str, script: Script, size: f32, room: f32, window: &Window) -> Extent {
     let measure = |character| advance(script, character, window);
     let lines = broken(text, room / size, measure);
-    let width = lines
-        .iter()
-        .map(|line| {
-            let line = text[line.clone()].trim_end_matches(' ');
-            line.chars().map(measure).sum::<f32>() * size
-        })
-        .fold(0.0, f32::max);
+    let widest = |of: fn(&str) -> &str| {
+        lines
+            .iter()
+            .map(|line| of(&text[line.clone()]).chars().map(measure).sum::<f32>() * size)
+            .fold(0.0, f32::max)
+    };
+    let width = widest(without_last_spaces);
     Extent {
         width,
+        hanging: (widest(|line| line) - width).min(room - width).max(0.0),
         lines: lines.len(),
     }
 }
@@ -295,6 +303,7 @@ impl Writer {
             dragging: false,
             is_covered: false,
             is_retired: false,
+            shows_start: false,
             clicked: None,
             caret_shown: true,
             caret_used: false,
@@ -333,6 +342,10 @@ impl Writer {
 
     pub fn retire(&mut self) {
         self.is_retired = true;
+    }
+
+    pub fn show_start(&mut self) {
+        self.shows_start = true;
     }
 
     pub fn select_all(&mut self, cx: &mut Context<Self>) {
@@ -416,7 +429,7 @@ impl Writer {
         let inside = offset
             .saturating_sub(line.range.start)
             .min(line.range.len());
-        line.x + line.letters.x_of(inside)
+        (line.x + line.letters.x_of(inside)).min(line.ends_at)
     }
 
     fn vertically(&mut self, down: bool, selects: bool, window: &Window, cx: &mut Context<Self>) {
@@ -663,11 +676,15 @@ impl Writer {
                     Lettering::written(text.to_owned(), hand.script, hand.size, window)
                 };
                 let letters = shape(&text[range.clone()]);
-                let visible = text[range.clone()].trim_end_matches(' ');
-                let free = if visible.len() == range.len() {
+                let aligned = if self.form == Form::Paragraphs {
+                    without_last_spaces(&text[range.clone()]).len()
+                } else {
+                    range.len()
+                };
+                let free = if aligned == range.len() {
                     room - letters.width()
                 } else {
-                    room - letters.x_of(visible.len())
+                    room - letters.x_of(aligned)
                 };
                 let indent = match hand.alignment {
                     _ if free <= 0.0 => 0.0,
@@ -679,6 +696,11 @@ impl Writer {
                     range,
                     letters,
                     x: hand.inset + indent,
+                    ends_at: if self.form == Form::Paragraphs {
+                        hand.inset + room
+                    } else {
+                        f32::INFINITY
+                    },
                 }
             })
             .collect();
@@ -686,7 +708,7 @@ impl Writer {
     }
 
     fn keep_caret_visible(&mut self, (width, height): (f32, f32)) {
-        if matches!(self.form, Form::Cells(_)) {
+        if self.shows_start || matches!(self.form, Form::Cells(_)) {
             self.scrolled = point(0.0, 0.0);
             return;
         }
@@ -706,7 +728,7 @@ impl Writer {
             .map(|line| line.x + line.letters.width())
             .fold(0.0, f32::max);
         let overhang = widest + inset + CARET_WIDTH - width;
-        let across = if widest + inset <= width + FITS_WITHIN {
+        let across = if self.form == Form::Paragraphs || widest + inset <= width + FITS_WITHIN {
             0.0
         } else {
             let lowest = (x + inset + CARET_WIDTH - width).max(0.0);
@@ -1090,5 +1112,184 @@ impl Render for Writer {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::released))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::released))
             .child(painter)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{TestAppContext, VisualTestContext, size};
+
+    const SIZE: f32 = 14.0;
+    const INSET: f32 = 2.0;
+    const HEIGHT: f32 = 60.0;
+
+    struct Sheet {
+        writer: Entity<Writer>,
+        width: f32,
+    }
+
+    impl Render for Sheet {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(
+                div()
+                    .w(px(self.width))
+                    .h(px(HEIGHT))
+                    .child(self.writer.clone()),
+            )
+        }
+    }
+
+    fn write<'a>(
+        cx: &'a mut TestAppContext,
+        text: &str,
+        form: Form,
+        alignment: Alignment,
+        width: f32,
+    ) -> (Entity<Writer>, &'a mut VisualTestContext) {
+        cx.update(crate::app::prepare).expect("fonts load");
+        let hand = Hand {
+            script: Script::Sans,
+            size: SIZE,
+            color: gpui::rgb(0),
+            alignment,
+            inset: INSET,
+            first_baseline: 16.0,
+            spacing: 17.0,
+            turns: Turns::None,
+        };
+        let (sheet, cx) = cx.add_window_view(|window, cx| {
+            let writer = cx.new(|cx| Writer::new(text, form, hand, cx));
+            writer.focus_handle(cx).focus(window, cx);
+            Sheet { writer, width }
+        });
+        cx.simulate_resize(size(px(600.0), px(400.0)));
+        let writer = sheet.read_with(cx, |sheet, _| sheet.writer.clone());
+        writer.update(cx, |writer, _| writer.draft.move_to(text.len()));
+        (writer, cx)
+    }
+
+    fn width_of(text: &str, cx: &mut VisualTestContext) -> f32 {
+        cx.update(|window, _| {
+            let measure = |character| advance(Script::Sans, character, window);
+            text.chars().map(measure).sum::<f32>() * SIZE
+        })
+    }
+
+    fn beginnings(writer: &Entity<Writer>, cx: &mut VisualTestContext) -> Vec<f32> {
+        cx.run_until_parked();
+        writer.update(cx, |writer, cx| {
+            cx.notify();
+            let lines = &writer.laid.as_ref().expect("a layout").lines;
+            let scrolled = writer.scrolled.x;
+            lines.iter().map(|line| line.x - scrolled).collect()
+        })
+    }
+
+    fn caret(writer: &Entity<Writer>, cx: &mut VisualTestContext) -> f32 {
+        writer.read_with(cx, |writer, _| {
+            let caret = writer.draft.caret();
+            let row = writer.line_of(caret).expect("a line");
+            let line = &writer.laid.as_ref().expect("a layout").lines[row];
+            Writer::x_in(line, caret) - writer.scrolled.x
+        })
+    }
+
+    fn apart(one: &[f32], other: &[f32]) -> f32 {
+        assert_eq!(one.len(), other.len());
+        one.iter()
+            .zip(other)
+            .map(|(one, other)| (one - other).abs())
+            .fold(0.0, f32::max)
+    }
+
+    fn check_spaces_in(cx: &mut TestAppContext, alignment: Alignment, room_beside: f32) {
+        for text in ["Hello", "Hello world\nHi", "Hi\nHello world"] {
+            cx.update(crate::app::prepare).expect("fonts load");
+            let (_, window) = cx.add_window_view(|_, _| gpui::Empty);
+            let widest = text.lines().map(|line| width_of(line, window));
+            let widest = widest.fold(0.0, f32::max);
+            let width = widest + INSET * 2.0 + 0.6 + room_beside;
+            let (writer, cx) = write(cx, text, Form::Paragraphs, alignment, width);
+            let before = beginnings(&writer, cx);
+            for spaces in 1..=30 {
+                cx.simulate_input(" ");
+                let now = beginnings(&writer, cx);
+                assert!(
+                    apart(&before, &now) < 0.01,
+                    "{alignment:?} {text:?} {spaces} spaces: {before:?} {now:?}"
+                );
+                let caret = caret(&writer, cx);
+                assert!(caret <= width, "{alignment:?} {text:?}: {caret} of {width}");
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn spaces_at_the_end_move_no_line_to_the_left(cx: &mut TestAppContext) {
+        check_spaces_in(cx, Alignment::Left, 0.0);
+        check_spaces_in(cx, Alignment::Left, 9.0);
+    }
+
+    #[gpui::test]
+    fn spaces_at_the_end_move_no_centered_line(cx: &mut TestAppContext) {
+        check_spaces_in(cx, Alignment::Center, 0.0);
+        check_spaces_in(cx, Alignment::Center, 30.0);
+    }
+
+    #[gpui::test]
+    fn spaces_at_the_end_move_no_line_at_the_right(cx: &mut TestAppContext) {
+        check_spaces_in(cx, Alignment::Right, 0.0);
+        check_spaces_in(cx, Alignment::Right, 30.0);
+    }
+
+    #[gpui::test]
+    fn a_single_line_stands_where_the_page_shows_it(cx: &mut TestAppContext) {
+        const WIDTH: f32 = 200.0;
+        for (alignment, share) in [
+            (Alignment::Left, 0.0),
+            (Alignment::Center, 0.5),
+            (Alignment::Right, 1.0),
+        ] {
+            let (writer, cx) = write(cx, "Hello   ", Form::Line, alignment, WIDTH);
+            let free = WIDTH - INSET * 2.0 - width_of("Hello   ", cx);
+            let begins = beginnings(&writer, cx);
+            assert!(
+                apart(&begins, &[INSET + free * share]) < 0.05,
+                "{alignment:?}: {begins:?}, {free} free"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn a_long_line_follows_the_caret_and_ends_with_its_beginning(cx: &mut TestAppContext) {
+        let (writer, cx) = write(cx, "", Form::Line, Alignment::Left, 80.0);
+        cx.simulate_input("A name that is much longer than its field");
+        let begins = beginnings(&writer, cx);
+        assert!(begins[0] < -50.0, "{begins:?}");
+        writer.update(cx, |writer, cx| {
+            writer.retire();
+            writer.show_start();
+            cx.notify();
+        });
+        assert_eq!(beginnings(&writer, cx), [INSET]);
+    }
+
+    #[gpui::test]
+    fn an_extent_tells_what_hangs_over(cx: &mut TestAppContext) {
+        let (_, cx) = write(cx, "", Form::Line, Alignment::Left, 80.0);
+        let space = width_of(" ", cx);
+        let hello = width_of("Hello", cx);
+        let measure = |cx: &mut VisualTestContext, text: &str, room: f32| {
+            cx.update(|window, _| extent(text, Script::Sans, SIZE, room, window))
+        };
+        let plain = measure(cx, "Hello", 300.0);
+        assert!((plain.width - hello).abs() < 0.01 && plain.hanging == 0.0);
+        let spaced = measure(cx, "Hello   ", 300.0);
+        assert_eq!(spaced.width, plain.width);
+        assert!((spaced.hanging - space * 3.0).abs() < 0.01);
+        assert!(measure(cx, "Hello\nHi  ", 300.0).hanging < 0.01);
+        let narrow = measure(cx, "Hello          ", hello + 1.0);
+        assert!(narrow.hanging <= 1.0 && narrow.lines == 1);
     }
 }
