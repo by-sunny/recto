@@ -26,6 +26,7 @@ pub fn denser(frost: f32, share: f32) -> f32 {
 pub struct SoftPicture {
     pub area: Bounds<Pixels>,
     pub image: Arc<RenderImage>,
+    pub canvas: Option<Rgba>,
 }
 
 #[derive(Clone)]
@@ -266,7 +267,12 @@ impl Grid {
                     let cover = across[column] * down[row];
                     for channel in 0..3 {
                         color[channel] += match seen {
-                            Some(seen) => seen[channel] - canvas[channel],
+                            Some((seen, Some(around))) => {
+                                seen[channel]
+                                    - around[channel]
+                                    - (canvas[channel] - around[channel]) * cover
+                            }
+                            Some((seen, None)) => (seen[channel] - canvas[channel]) * cover,
                             None => (paper[channel] - canvas[channel]) * cover,
                         };
                     }
@@ -310,6 +316,7 @@ fn error_function(value: f32) -> f32 {
 
 struct PictureReader<'a> {
     bytes: &'a [u8],
+    canvas: Option<Color>,
     columns: usize,
     rows: usize,
     left: f32,
@@ -328,6 +335,7 @@ impl<'a> PictureReader<'a> {
         let fits = columns > 0 && rows > 0 && bytes.len() >= columns * rows * 4;
         (fits && !area.is_empty()).then(|| Self {
             bytes,
+            canvas: picture.canvas.map(color_of),
             columns,
             rows,
             left: area.left().as_f32(),
@@ -337,7 +345,7 @@ impl<'a> PictureReader<'a> {
         })
     }
 
-    fn color_at(&self, x: f32, y: f32) -> Option<Color> {
+    fn color_at(&self, x: f32, y: f32) -> Option<(Color, Option<Color>)> {
         let x = (x - self.left) * self.across;
         let y = (y - self.top) * self.down;
         if x < 0.0 || y < 0.0 || x >= self.columns as f32 || y >= self.rows as f32 {
@@ -353,13 +361,14 @@ impl<'a> PictureReader<'a> {
         let at = |column: usize, row: usize, channel: usize| {
             f32::from(self.bytes[(row * self.columns + column) * 4 + channel]) / 255.0
         };
-        Some(std::array::from_fn(|channel| {
+        let color = std::array::from_fn(|channel| {
             let upper =
                 at(column, row, channel) * (1.0 - across) + at(right, row, channel) * across;
             let lower =
                 at(column, below, channel) * (1.0 - across) + at(right, below, channel) * across;
             upper * (1.0 - down) + lower * down
-        }))
+        });
+        Some((color, self.canvas))
     }
 }
 
@@ -422,11 +431,73 @@ mod tests {
             pictures: vec![SoftPicture {
                 area: area(-20.0, -20.0, 140.0, 140.0),
                 image: plain(70, 70, 0),
+                canvas: Some(rgb(0x808080)),
             }],
         };
         let grid = Grid::over(area(10.0, 10.0, 40.0, 40.0), 1.0);
         let bytes = grid.compose(&backdrop(vec![sheet]), rgb(0xffffff), 0.5);
         assert!(bytes.chunks(4).all(|pixel| pixel == [128, 128, 128, 255]));
+    }
+
+    fn row_across_the_edge(backdrop: &Backdrop) -> Vec<i32> {
+        let grid = Grid::over(area(-120.0, 0.0, 240.0, 4.0), 1.0);
+        let bytes = grid.compose(backdrop, rgb(0xffffff), 0.0);
+        let columns = grid.columns + 2;
+        bytes[columns * 4..columns * 8]
+            .chunks(4)
+            .map(|pixel| i32::from(pixel[0]))
+            .collect()
+    }
+
+    fn page_blurred_over(canvas: u8) -> SoftPicture {
+        let (left, blur) = (-30.0, 10.0);
+        let places: Vec<f32> = (0..230).map(|column| left + column as f32 + 0.5).collect();
+        let cover = soft_steps(&places, px(0.0), px(500.0), blur);
+        let image = RgbaImage::from_fn(230, 60, |column, _| {
+            let canvas = f32::from(canvas);
+            let value = canvas + (255.0 - canvas) * cover[column as usize];
+            image::Rgba([
+                value.round() as u8,
+                value.round() as u8,
+                value.round() as u8,
+                255,
+            ])
+        });
+        SoftPicture {
+            area: area(left, -30.0, 230.0, 60.0),
+            image: Arc::new(RenderImage::new(vec![Frame::new(image)])),
+            canvas: Some(rgb(u32::from(canvas) * 0x0001_0101)),
+        }
+    }
+
+    #[test]
+    fn a_picture_made_over_another_canvas_shows_no_edge() {
+        let sheet = |canvas| Sheet {
+            area: area(0.0, -500.0, 500.0, 1000.0),
+            pictures: vec![page_blurred_over(canvas)],
+        };
+        let own = row_across_the_edge(&backdrop(vec![sheet(0x80)]));
+        for canvas in [0xec, 0x16] {
+            let other = row_across_the_edge(&backdrop(vec![sheet(canvas)]));
+            let apart = own.iter().zip(&other).map(|(a, b)| (a - b).abs()).max();
+            assert!(apart <= Some(1), "{own:?} {other:?}");
+        }
+    }
+
+    #[test]
+    fn a_picture_that_ends_with_the_page_shows_no_edge() {
+        let sheet = Sheet {
+            area: area(0.0, -500.0, 500.0, 1000.0),
+            pictures: vec![SoftPicture {
+                area: area(0.0, -500.0, 500.0, 1000.0),
+                image: plain(50, 100, 255),
+                canvas: None,
+            }],
+        };
+        let row = row_across_the_edge(&backdrop(vec![sheet]));
+        let step = row.windows(2).map(|pair| (pair[1] - pair[0]).abs()).max();
+        assert!(row.is_sorted());
+        assert!(step < Some(24), "{row:?}");
     }
 
     #[test]
