@@ -7,7 +7,8 @@ use recto::{Control, Page, Recto};
 use std::time::Duration;
 use support::frames::FRAME_OF_THE_DESKTOP;
 use support::{
-    Quick, Sample, Stage, encrypted, file_with, form, quick_click, quick_keys, quick_text,
+    Quick, Sample, Stage, encrypted, file_with, form, quick_click, quick_drag, quick_keys,
+    quick_text,
 };
 
 const LEFT: f32 = (1280.0 - 793.0) / 2.0;
@@ -314,6 +315,33 @@ fn an_early_click_beside_the_page_keeps_what_was_typed_before(cx: &mut TestAppCo
     ]));
     stage.ready_to_edit();
     assert_eq!(value(&mut stage, "name"), "Hannah");
+}
+
+#[gpui::test]
+fn an_early_click_that_slips_a_little_is_carried_out_later(cx: &mut TestAppContext) {
+    let mut stage = open_unready(cx, "Slipping.pdf");
+    let slipped = name() + point(px(7.0), px(3.0));
+    stage.within_one_frame(join([quick_drag(name(), slipped), quick_text("Hannah")]));
+    stage.ready_to_edit();
+    leave(&mut stage);
+    assert_eq!(value(&mut stage, "name"), "Hannah");
+    assert_eq!(stage.read(Recto::mode), Mode::Read);
+}
+
+#[gpui::test]
+fn tab_before_the_document_is_ready_enters_the_form(cx: &mut TestAppContext) {
+    let mut stage = open_unready(cx, "Early tab.pdf");
+    stage.within_one_frame(join([
+        quick_keys("tab"),
+        quick_text("Hannah"),
+        quick_keys("tab"),
+        quick_text("notes"),
+    ]));
+    stage.ready_to_edit();
+    leave(&mut stage);
+    assert_eq!(value(&mut stage, "name"), "Hannah");
+    assert_eq!(value(&mut stage, "remarks"), "notes");
+    assert_eq!(stage.read(Recto::mode), Mode::Read);
 }
 
 #[gpui::test]

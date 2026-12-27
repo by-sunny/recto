@@ -293,7 +293,7 @@ impl Recto {
         if drag.travelled {
             self.extend_selection();
         }
-        if is_drawn_out {
+        if is_drawn_out && self.has_selected_text() {
             self.end_early_press(true);
         }
         cx.notify();
@@ -384,7 +384,7 @@ impl Recto {
             return;
         };
         let view = self.view_spot(position);
-        let mut is_answered = is_far(position - drag.from);
+        let mut is_answered = false;
         if !drag.travelled && self.pick_at(position, window, cx) {
             is_answered = true;
         } else if !drag.travelled {
@@ -456,6 +456,13 @@ impl Recto {
         if std::mem::take(&mut self.quick_open) {
             cx.notify();
         }
+    }
+
+    fn has_selected_text(&self) -> bool {
+        self.current_tab()
+            .and_then(super::Tab::reader)
+            .and_then(|reader| reader.selection.as_ref())
+            .is_some_and(|selection| !selection.is_empty())
     }
 
     pub(super) fn clear_selection(&mut self, cx: &mut Context<Self>) -> bool {

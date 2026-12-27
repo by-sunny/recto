@@ -162,30 +162,38 @@ pub enum Quick {
 }
 
 pub fn quick_click(position: Point<Pixels>) -> Vec<Quick> {
+    quick_drag(position, position)
+}
+
+pub fn quick_drag(from: Point<Pixels>, to: Point<Pixels>) -> Vec<Quick> {
     let (button, modifiers) = (MouseButton::Left, Modifiers::default());
-    let moved = MouseMoveEvent {
+    let moved = |position, pressed_button| MouseMoveEvent {
         position,
-        pressed_button: None,
+        pressed_button,
         modifiers,
     };
     let pressed = MouseDownEvent {
-        position,
+        position: from,
         button,
         modifiers,
         click_count: 1,
         first_mouse: false,
     };
     let released = MouseUpEvent {
-        position,
+        position: to,
         button,
         modifiers,
         click_count: 1,
     };
-    vec![
-        Quick::Pointer(moved.to_platform_input()),
+    let mut inputs = vec![
+        Quick::Pointer(moved(from, None).to_platform_input()),
         Quick::Pointer(pressed.to_platform_input()),
-        Quick::Pointer(released.to_platform_input()),
-    ]
+    ];
+    if from != to {
+        inputs.push(Quick::Pointer(moved(to, Some(button)).to_platform_input()));
+    }
+    inputs.push(Quick::Pointer(released.to_platform_input()));
+    inputs
 }
 
 pub fn quick_keys(keys: &str) -> Vec<Quick> {

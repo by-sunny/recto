@@ -11,6 +11,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 const PATIENCE: Duration = Duration::from_secs(10);
+const WAY_IN: &str = "tab";
 const MOST_STEPS: usize = 1000;
 
 #[derive(Debug, Clone, Copy)]
@@ -45,8 +46,26 @@ pub(super) struct Early {
     tab: TabId,
     hand: (Mode, Tool),
     began: Instant,
+    touched: Instant,
     progress: Progress,
     steps: VecDeque<Step>,
+}
+
+fn is_command(keystroke: &Keystroke) -> bool {
+    let held = keystroke.modifiers;
+    held.platform || held.control != held.alt
+}
+
+impl Early {
+    fn waited_since(&self, keystroke: &Keystroke) -> Instant {
+        let writes = |step: &Step| matches!(step, Step::Key(key) if key.key_char.is_some());
+        let is_text = keystroke.key_char.is_some() || self.steps.iter().any(writes);
+        if is_text && !is_command(keystroke) {
+            self.touched
+        } else {
+            self.began
+        }
+    }
 }
 
 impl Recto {
@@ -66,10 +85,8 @@ impl Recto {
     }
 
     fn is_early_wanted(&self, early: &Early, window: &Window, cx: &Context<Self>) -> bool {
-        let now = cx.background_executor().now();
         self.current == Some(early.tab)
             && early.hand == (self.mode, self.tool)
-            && now.saturating_duration_since(early.began) < PATIENCE
             && !self.is_presenting()
             && !self.panel.is_open()
             && self.focus_of_dialog(cx).is_none()
@@ -89,6 +106,18 @@ impl Recto {
         }
     }
 
+    fn new_early(&self, cx: &Context<Self>) -> Option<Early> {
+        let now = cx.background_executor().now();
+        Some(Early {
+            tab: self.current?,
+            hand: (self.mode, self.tool),
+            began: now,
+            touched: now,
+            progress: Progress::Waiting,
+            steps: VecDeque::new(),
+        })
+    }
+
     pub(in crate::app) fn remember_early_press(
         &mut self,
         event: &MouseDownEvent,
@@ -106,21 +135,17 @@ impl Recto {
         if known.is_none() && !self.fields_are_unknown() {
             return;
         }
-        let Some(tab) = self.current else {
-            return;
-        };
         let place = match self.page_under(event.position) {
             Some((_, _, false)) if known.is_none() => return,
             Some((page, at, _)) => Place::OnPage(page, at),
             None => Place::BeforeAnyPage(event.position),
         };
-        let mut early = known.unwrap_or_else(|| Early {
-            tab,
-            hand: (self.mode, self.tool),
-            began: cx.background_executor().now(),
-            progress: Progress::Waiting,
-            steps: VecDeque::new(),
-        });
+        let Some(mut early) = known.or_else(|| self.new_early(cx)) else {
+            return;
+        };
+        let now = cx.background_executor().now();
+        early.began = now;
+        early.touched = now;
         early.steps.push_back(Step::Press(Press {
             place,
             clicks: event.click_count,
@@ -137,10 +162,15 @@ impl Recto {
         let Some(early) = &mut self.desk.early else {
             return;
         };
-        if let Some(Step::Press(press)) = early.steps.back_mut() {
-            press.is_over = true;
+        let held = early
+            .steps
+            .iter()
+            .rposition(|step| matches!(step, Step::Press(press) if !press.is_over));
+        if let Some(held) = held {
             if is_answered {
-                early.steps.pop_back();
+                early.steps.remove(held);
+            } else if let Some(Step::Press(press)) = early.steps.get_mut(held) {
+                press.is_over = true;
             }
         }
         if early.steps.is_empty() {
@@ -157,14 +187,21 @@ impl Recto {
         if self.is_playing_early() {
             return false;
         }
-        let Some(mut early) = self.desk.early.take() else {
+        let enters_form =
+            keystroke.key == WAY_IN && !is_command(keystroke) && self.fields_are_unknown();
+        let known = self.desk.early.take();
+        let Some(mut early) = known.or_else(|| self.new_early(cx).filter(|_| enters_form)) else {
             return false;
         };
-        if !self.is_early_wanted(&early, window, cx) {
+        let now = cx.background_executor().now();
+        let waited = now.saturating_duration_since(early.waited_since(keystroke));
+        let is_patient = waited < PATIENCE;
+        if !is_patient || !self.is_early_wanted(&early, window, cx) {
             return false;
         }
         let is_kept = !keystroke.is_modifier_key();
         if is_kept && early.steps.len() < MOST_STEPS {
+            early.touched = now;
             early.steps.push_back(Step::Key(keystroke.clone()));
         }
         self.desk.early = Some(early);
@@ -267,4 +304,52 @@ pub(in crate::app) fn keep_early_keys(window: &Window, cx: &mut Context<Recto>) 
             cx.stop_propagation();
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn letter(letter: &str) -> Keystroke {
+        Keystroke {
+            key: letter.to_owned(),
+            key_char: Some(letter.to_owned()),
+            ..Keystroke::default()
+        }
+    }
+
+    fn early_with(steps: Vec<Step>) -> Early {
+        let began = Instant::now();
+        Early {
+            tab: TabId(1),
+            hand: (Mode::Read, Tool::Highlight),
+            began,
+            touched: began + Duration::from_secs(9),
+            progress: Progress::Waiting,
+            steps: steps.into(),
+        }
+    }
+
+    #[test]
+    fn who_goes_on_writing_is_waited_for_and_a_command_only_so_long() {
+        let early = early_with(vec![Step::Key(letter("h"))]);
+        let backspace = Keystroke::parse("backspace").expect("a key");
+        let close = Keystroke::parse("ctrl-w").expect("a key");
+        assert_eq!(early.waited_since(&letter("a")), early.touched);
+        assert_eq!(early.waited_since(&backspace), early.touched);
+        assert_eq!(early.waited_since(&close), early.began);
+        let untouched = early_with(Vec::new());
+        let page_down = Keystroke::parse("pagedown").expect("a key");
+        assert_eq!(untouched.waited_since(&page_down), untouched.began);
+    }
+
+    #[test]
+    fn letters_written_with_two_held_keys_are_no_command() {
+        let mut sign = letter("@");
+        sign.modifiers.control = true;
+        sign.modifiers.alt = true;
+        assert!(!is_command(&sign));
+        sign.modifiers.alt = false;
+        assert!(is_command(&sign));
+    }
 }
