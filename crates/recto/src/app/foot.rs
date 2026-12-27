@@ -69,12 +69,7 @@ pub(super) fn around_number(text: &str, number: usize) -> [String; 3] {
 
 impl Recto {
     fn page_number_lettering(&self, window: &Window, cx: &App) -> PageNumber {
-        let (page, count) = self
-            .current_tab()
-            .and_then(super::Tab::reader)
-            .map_or((0, 0), |reader| {
-                (reader.page() + 1, reader.pages.page_count())
-            });
+        let (page, count) = self.shown_place();
         let text = self.texts.page_position_short(page, count);
         let [before, number, after] = around_number(&text, page);
         let shape = |text: String, face| Lettering::shape(text, face, window);
@@ -140,14 +135,8 @@ impl Recto {
                 }))
                 .into_any_element();
         }
-        let spoken = self
-            .current_tab()
-            .and_then(super::Tab::reader)
-            .map(|reader| {
-                self.texts
-                    .page_position(reader.page() + 1, reader.pages.page_count())
-            })
-            .unwrap_or_default();
+        let (page, count) = self.shown_place();
+        let spoken = self.texts.page_position(page, count);
         let what = Touchable {
             rect: Rect::new(
                 area.x,
@@ -202,7 +191,7 @@ impl Recto {
         let awake = self.chrome.foot.value();
         let comes = self.chrome.foot.target() > 0.5;
         let is_asleep = awake < 0.01 && !comes;
-        if is_asleep || self.is_away(scene) || !self.has_document() {
+        if is_asleep || self.is_away(scene) {
             self.foot_hovered = false;
             return None;
         }
@@ -232,7 +221,7 @@ impl Recto {
         let ink = laid_over(palette.ink, palette.tint);
         let y = (FOOT_HEIGHT - BUTTON) / 2.0;
         let area = |x: f32, width: f32| Rect::new(x, y, width, BUTTON);
-        let live = awake > 0.5;
+        let live = awake > 0.5 && self.has_document();
         let number = self.page_number(
             area(PADDING_LEFT, number_width),
             1.0,
