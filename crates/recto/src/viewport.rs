@@ -93,6 +93,7 @@ pub struct Viewport {
     followed: Option<usize>,
     asked: Option<usize>,
     asks: u64,
+    flips: bool,
     eases: bool,
     drifts: Drifts,
 }
@@ -122,6 +123,7 @@ impl Viewport {
             followed: None,
             asked: None,
             asks: 0,
+            flips: false,
             eases: false,
             drifts: Drifts::default(),
         };
@@ -541,6 +543,7 @@ impl Viewport {
         self.asked = Some(page);
         self.followed = Some(page);
         self.asks += 1;
+        self.flips = false;
     }
 
     pub fn last_ask(&self) -> Option<u64> {
@@ -893,6 +896,19 @@ impl Viewport {
         }
     }
 
+    pub fn flip_to_page(&mut self, page: usize, goal: Spot, pages: &Arrangement) {
+        let onward = self.goal_on_page(page, goal, pages).y - self.goal().y;
+        if onward.abs() > self.frame.height && !self.zoom.is_moving() {
+            let flipped = Spot::new(self.position.x, self.position.y + onward);
+            self.position = self.within(flipped, pages);
+            if self.position != flipped {
+                self.glide = None;
+            }
+        }
+        self.scroll_on_page(page, goal, pages);
+        self.flips = true;
+    }
+
     fn goal_on_page(&self, page: usize, goal: Spot, pages: &Arrangement) -> Spot {
         let grown = self.zoom() / self.target_zoom();
         let down = self
@@ -975,6 +991,10 @@ impl Viewport {
 
     pub fn pace(&self) -> Option<f32> {
         self.glide.as_ref().map(|glide| glide.response)
+    }
+
+    pub fn is_flipping(&self) -> bool {
+        self.flips && self.asked.is_some()
     }
 
     pub fn goal(&self) -> Spot {
@@ -1174,6 +1194,25 @@ mod tests {
                 }
                 assert_eq!(viewport.goal_page(&pages), page, "{layout:?}");
             }
+        }
+    }
+
+    #[test]
+    fn flipping_through_far_pages_arrives_on_the_way() {
+        for layout in PageLayout::ALL {
+            let pages = book_in(400, layout);
+            let mut viewport = Viewport::new(wide(), &pages);
+            let mut way = f64::MAX;
+            for page in (20..400).step_by(20).chain((0..400).rev().step_by(20)) {
+                viewport.flip_to_page(page, viewport.page_position(page, &pages), &pages);
+                let left = (viewport.goal().y - viewport.position().y).abs();
+                assert!(left < way || left < 0.5, "{layout:?} {page}: {left} {way}");
+                assert!(viewport.position().y >= 0.0);
+                way = left;
+                play(&mut viewport, &pages, 4);
+            }
+            assert!(way < 1.0, "{layout:?} {way}");
+            assert!(viewport.visible_pages(&pages).contains(&19));
         }
     }
 

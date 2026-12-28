@@ -42,6 +42,13 @@ impl Sample {
         }
     }
 
+    pub fn saying_on_every(mut self, distance: usize, line: &'static str) -> Self {
+        for page in self.pages.iter_mut().step_by(distance) {
+            page.push(line);
+        }
+        self
+    }
+
     pub fn linking_to(mut self, address: &'static str) -> Self {
         self.link = Some(address);
         self

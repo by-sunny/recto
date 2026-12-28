@@ -172,6 +172,38 @@ fn quick_clicks_never_lose_the_frame(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_held_key_flips_through_far_hits(cx: &mut TestAppContext) {
+    let mut stage = open_book(cx, &Sample::of_pages(200).saying_on_every(20, "A lantern"));
+    stage.keys("secondary-f");
+    stage.cx.simulate_input("lantern");
+    stage.wait_for("all lanterns", |recto| {
+        recto.hit_position() == Some((0, 10))
+    });
+    stage.settle();
+    let resting = stage.read(look);
+    for step in 1..=40 {
+        stage.cx.simulate_keystrokes("down");
+        for _ in 0..4 {
+            stage.frame();
+        }
+        let now = stage.read(look);
+        assert_eq!(now.row, (step % 10) * 20);
+        assert_eq!(
+            stage.read(|recto| recto.hit_position()),
+            Some((step % 10, 10))
+        );
+        assert!(now.top > -10.0 && now.top < 800.0, "{now:?}");
+        if step > 12 && now.row > 0 {
+            let page = now.row as f64 * (842.0 * 4.0 / 3.0 + 18.0);
+            let away = now.depth - page - (resting.depth);
+            assert!(away.abs() < 400.0, "{step}: {away}");
+        }
+    }
+    stage.settle();
+    assert_eq!(stage.read(look).row, 0);
+}
+
+#[gpui::test]
 fn the_frame_follows_a_hand(cx: &mut TestAppContext) {
     let mut stage = open_book(cx, &Sample::of_pages(60));
     for _ in 0..90 {

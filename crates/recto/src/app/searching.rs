@@ -12,11 +12,12 @@ use recto_text::{
     Likeness, Search, SearchMatch, SearchOptions, SearchPattern, SearchResults, SearchState,
     SearchUpdate, Selection, TextQuad,
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const HIT_TOP: f64 = 90.0;
 const HIT_BOTTOM: f64 = 130.0;
 const HIT_PLACE: f64 = 0.38;
+const QUICK_STEP: Duration = Duration::from_millis(150);
 const LONG_SEARCH: Duration = Duration::from_millis(500);
 const SAME_VIEW: f64 = 1.0;
 
@@ -29,6 +30,7 @@ pub(crate) struct Finding {
     takes_long: bool,
     replaces_selection: bool,
     heard: Option<ReadingState>,
+    stepped_at: Option<Instant>,
     _search: Search,
     _listening: Task<()>,
     _waiting: Task<()>,
@@ -211,6 +213,7 @@ impl Recto {
                 takes_long: false,
                 replaces_selection: true,
                 heard: None,
+                stepped_at: None,
                 _search: search,
                 _listening: listening,
                 _waiting: waiting,
@@ -240,7 +243,7 @@ impl Recto {
             shows_first
         });
         if shows_first == Some(true) {
-            self.show_hit();
+            self.show_hit(false);
         }
         self.explain_missing_text(cx);
         cx.notify();
@@ -251,7 +254,7 @@ impl Recto {
             .is_some_and(|finding| finding.is_over() && finding.results.matches().is_empty())
     }
 
-    fn show_hit(&mut self) {
+    fn show_hit(&mut self, is_quick: bool) {
         self.with_reader(|reader| {
             let found = reader
                 .finding
@@ -268,17 +271,31 @@ impl Recto {
             else {
                 return;
             };
-            reader.reveal(found.page, area, (HIT_TOP, HIT_BOTTOM), HIT_PLACE);
+            let page = found.page;
+            let room = (HIT_TOP, HIT_BOTTOM);
+            let goal = reader.goal_revealing(page, area, room, HIT_PLACE);
+            reader.viewport.ask_for(page);
+            match goal {
+                Some(goal) if is_quick => {
+                    reader.viewport.flip_to_page(page, goal, &reader.pages);
+                }
+                Some(goal) => reader.viewport.scroll_on_page(page, goal, &reader.pages),
+                None => {}
+            }
         });
     }
 
     pub(super) fn step_hit(&mut self, step: isize, _: &mut Window, cx: &mut Context<Self>) {
-        self.with_reader(|reader| {
-            if let Some(finding) = &mut reader.finding {
-                finding.results.step(step);
-            }
+        let now = cx.background_executor().now();
+        let before = self.with_reader(|reader| {
+            let finding = reader.finding.as_mut()?;
+            finding.results.step(step);
+            finding.stepped_at.replace(now)
         });
-        self.show_hit();
+        let is_quick = before
+            .flatten()
+            .is_some_and(|before| now.saturating_duration_since(before) < QUICK_STEP);
+        self.show_hit(is_quick);
         cx.notify();
     }
 

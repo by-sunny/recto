@@ -55,6 +55,12 @@ struct Thumb {
     height: f32,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct Pace {
+    response: f32,
+    flips: bool,
+}
+
 #[derive(Debug, Clone)]
 struct Travel {
     response: f32,
@@ -232,7 +238,7 @@ impl Side {
         self.header() + 4.0
     }
 
-    fn follow(&mut self, place: Start, last_ask: Option<u64>, pace: Option<f32>) {
+    fn follow(&mut self, place: Start, last_ask: Option<u64>, pace: Option<Pace>) {
         if self.picked.as_ref().map(|(_, ask)| *ask) != last_ask {
             self.picked = None;
         }
@@ -240,7 +246,7 @@ impl Side {
         self.mark_section(place, pace.filter(|_| self.view == SideView::Contents));
     }
 
-    fn mark_page(&mut self, page: usize, pace: Option<f32>) {
+    fn mark_page(&mut self, page: usize, pace: Option<Pace>) {
         let Some(thumb) = self.thumbs.get(page).copied() else {
             return;
         };
@@ -258,7 +264,7 @@ impl Side {
         self.ring.mark(page, thumb, travel);
     }
 
-    fn mark_section(&mut self, place: Start, pace: Option<f32>) {
+    fn mark_section(&mut self, place: Start, pace: Option<Pace>) {
         let row = self.picked_row().or_else(|| self.contents.row_for(place));
         let section = row.and_then(|row| Some((row, &self.contents.rows().get(row)?.path)));
         let Some((row, path)) = section else {
@@ -303,7 +309,7 @@ fn bring_into_view(
     edges: &Edges,
     area: Range<f32>,
     middle: f32,
-    pace: Option<f32>,
+    pace: Option<Pace>,
 ) -> Option<Travel> {
     let before = list.position();
     let from = f64::from(edges.padding + area.start - edges.header);
@@ -311,13 +317,14 @@ fn bring_into_view(
     if !list.shows(from, to) {
         let goal = f64::from(edges.padding + middle) - list.view() / 2.0;
         match pace {
-            Some(pace) => list.scroll_at_pace(goal, pace),
+            Some(pace) if pace.flips => list.flip_to(goal, pace.response),
+            Some(pace) => list.scroll_at_pace(goal, pace.response),
             None => list.jump_to(goal),
         }
     }
     let top = list.position() as f32 - edges.padding;
     Some(Travel {
-        response: pace?,
+        response: pace?.response,
         carried: (list.position() - before) as f32,
         sight: top + edges.header..top + list.view() as f32,
     })
@@ -426,7 +433,10 @@ impl Recto {
         self.settle_list(self.side.sections_padding(), height);
         if let Some(reader) = self.current_tab().and_then(super::Tab::reader) {
             let (place, last_ask) = (reader.place_read(), reader.viewport.last_ask());
-            let pace = reader.viewport.pace().unwrap_or(RING_RESPONSE);
+            let pace = Pace {
+                response: reader.viewport.pace().unwrap_or(RING_RESPONSE),
+                flips: reader.viewport.is_flipping(),
+            };
             self.side
                 .follow(place, last_ask, self.side_open.then_some(pace));
         }
