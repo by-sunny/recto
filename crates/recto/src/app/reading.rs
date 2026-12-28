@@ -91,6 +91,19 @@ impl Reader {
     }
 
     pub(super) fn reveal(&mut self, page: usize, area: PageRect, room: (f64, f64), place: f64) {
+        self.viewport.ask_for(page);
+        if let Some(goal) = self.goal_revealing(page, area, room, place) {
+            self.viewport.scroll_on_page(page, goal, &self.pages);
+        }
+    }
+
+    pub(super) fn goal_revealing(
+        &self,
+        page: usize,
+        area: PageRect,
+        room: (f64, f64),
+        place: f64,
+    ) -> Option<Spot> {
         let zoom = self.viewport.target_zoom();
         let on_page = self.shown_rect(page, area);
         let pixels = PIXELS_PER_POINT * zoom;
@@ -103,20 +116,20 @@ impl Reader {
         let shown = self.view_rect(page, area);
         let is_beside = shown.x < 0.0 || f64::from(shown.right()) > frame.width;
         let is_hidden = top < room.0 || bottom > frame.height - room.1;
-        if is_beside || is_hidden {
-            let across = if is_beside {
-                goal.x + f64::from(shown.x) - frame.width * place
-            } else {
-                goal.x
-            };
-            let down = if is_hidden {
-                depth + frame.top - frame.height * place
-            } else {
-                goal.y
-            };
-            self.viewport
-                .scroll_on_page(page, Spot::new(across, down), &self.pages);
+        if !is_beside && !is_hidden {
+            return None;
         }
+        let across = if is_beside {
+            goal.x + f64::from(shown.x) - frame.width * place
+        } else {
+            goal.x
+        };
+        let down = if is_hidden {
+            depth + frame.top - frame.height * place
+        } else {
+            goal.y
+        };
+        Some(Spot::new(across, down))
     }
 
     pub(super) fn link_at(&self, page: usize, point: PagePoint) -> Option<&Link> {

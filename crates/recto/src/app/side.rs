@@ -2,7 +2,7 @@ use super::Recto;
 use super::frame::{Scene, side_top};
 use super::parts::{Touchable, drawing, hairline_at_foot, place};
 use crate::chrome::{Rect, SIDE_WIDTH, TAB_HEIGHT, Zone};
-use crate::contents::{Contents, ROW_HEIGHT, item_at};
+use crate::contents::{Contents, ROW_HEIGHT, SectionPath, Start, item_at};
 use crate::controls::Control;
 use crate::icons::{Icon, Stamp};
 use crate::lettering::{Face, Ink, Lettering};
@@ -16,6 +16,7 @@ use gpui::{
 };
 use recto_document::PageSize;
 use std::ops::Range;
+use std::time::Instant;
 
 const THUMB_WIDTH: f32 = 118.0;
 const THUMB_HEIGHT: f32 = 167.0;
@@ -38,7 +39,6 @@ const SECTION_MARGIN: f32 = 8.0;
 const SECTION_ARROW: f32 = 20.0;
 const DEEPEST_INDENT: usize = 6;
 const LINE: f32 = 40.0;
-const FARTHEST_RING_GLIDE: f32 = 1200.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SideView {
@@ -53,6 +53,19 @@ struct Thumb {
     top: f32,
     width: f32,
     height: f32,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Pace {
+    response: f32,
+    flips: bool,
+}
+
+#[derive(Debug, Clone)]
+struct Travel {
+    response: f32,
+    carried: f32,
+    sight: Range<f32>,
 }
 
 #[derive(Debug)]
@@ -75,17 +88,31 @@ impl Default for Marker {
 }
 
 impl Marker {
-    fn aim(&mut self, row: usize, top: f32, width: f32, height: f32) {
-        let far = (top - self.top.value()).abs() > FARTHEST_RING_GLIDE;
-        if self.row.is_none() || far {
-            self.top.jump(top);
-            self.width.jump(width);
-            self.height.jump(height);
-        } else {
-            self.top.aim(top);
-            self.width.aim(width);
-            self.height.aim(height);
+    fn mark(&mut self, row: usize, place: Thumb, travel: Option<Travel>) {
+        match travel.filter(|_| self.row.is_some()) {
+            Some(travel) => {
+                self.top.carry(travel.carried);
+                let highest = travel.sight.start - self.height.value();
+                let seen = self.top.value();
+                let nearest = seen.min(travel.sight.end).max(highest);
+                if nearest != seen {
+                    self.top.jump(nearest);
+                }
+                self.top.aim_with(place.top, travel.response);
+                self.width.aim_with(place.width, travel.response);
+                self.height.aim_with(place.height, travel.response);
+            }
+            None => {
+                self.top.jump(place.top);
+                self.width.jump(place.width);
+                self.height.jump(place.height);
+            }
         }
+        self.row = Some(row);
+    }
+
+    fn stay_with(&mut self, row: usize, top: f32) {
+        self.top.carry(top - self.top.target());
         self.row = Some(row);
     }
 
@@ -108,6 +135,8 @@ pub(super) struct Side {
     pub contents: Contents,
     ring: Marker,
     slab: Marker,
+    marked: Option<SectionPath>,
+    picked: Option<(SectionPath, u64)>,
     shown_pages: Range<usize>,
     switch_top: f32,
     below_lights: f32,
@@ -126,6 +155,8 @@ impl Default for Side {
             contents: Contents::default(),
             ring: Marker::default(),
             slab: Marker::default(),
+            marked: None,
+            picked: None,
             shown_pages: 0..0,
             switch_top: SWITCH_TOP_BESIDE_GROUP,
             below_lights: 0.0,
@@ -207,45 +238,96 @@ impl Side {
         self.header() + 4.0
     }
 
-    fn follow(&mut self, page: usize, open: bool) {
-        let header = self.header();
-        if let Some(thumb) = self.thumbs.get(page).copied()
-            && self.ring.row != Some(page)
-        {
-            self.ring.aim(page, thumb.top, thumb.width, thumb.height);
-            let top = self.pages_padding() + thumb.top;
-            let from = f64::from(top - header - RING_ROOM);
-            let to = f64::from(top + thumb.height + LABEL_GAP + LABEL_HEIGHT);
-            if !self.pages.shows(from, to) {
-                let goal = f64::from(top + thumb.height / 2.0) - self.pages.view() / 2.0;
-                if open && self.view == SideView::Pages {
-                    self.pages.scroll_to(goal);
-                } else {
-                    self.pages.jump_to(goal);
-                }
-            }
+    fn follow(&mut self, place: Start, last_ask: Option<u64>, pace: Option<Pace>) {
+        if self.picked.as_ref().map(|(_, ask)| *ask) != last_ask {
+            self.picked = None;
         }
-        let row = self.contents.row_for(page);
-        if let Some(row) = row {
-            let padding = self.sections_padding();
-            let (top, _) = self.contents.place(row);
-            let first = self.slab.row.is_none();
-            let changed = self.slab.row != Some(row);
-            self.slab.aim(row, top, 0.0, ROW_HEIGHT);
-            let from = f64::from(padding + top - header);
-            let to = f64::from(padding + top + ROW_HEIGHT);
-            if changed && !self.sections.shows(from, to) {
-                let goal = f64::from(padding + top) - self.sections.view() / 2.0;
-                if first || !open || self.view == SideView::Pages {
-                    self.sections.jump_to(goal);
-                } else {
-                    self.sections.scroll_to(goal);
-                }
-            }
-        } else {
+        self.mark_page(place.page, pace.filter(|_| self.view == SideView::Pages));
+        self.mark_section(place, pace.filter(|_| self.view == SideView::Contents));
+    }
+
+    fn mark_page(&mut self, page: usize, pace: Option<Pace>) {
+        let Some(thumb) = self.thumbs.get(page).copied() else {
+            return;
+        };
+        if self.ring.row == Some(page) {
+            return;
+        }
+        let edges = Edges {
+            header: self.header(),
+            padding: self.pages_padding(),
+        };
+        let bottom = thumb.top + thumb.height + LABEL_GAP + LABEL_HEIGHT;
+        let area = thumb.top - RING_ROOM..bottom;
+        let middle = thumb.top + thumb.height / 2.0;
+        let travel = bring_into_view(&mut self.pages, &edges, area, middle, pace);
+        self.ring.mark(page, thumb, travel);
+    }
+
+    fn mark_section(&mut self, place: Start, pace: Option<Pace>) {
+        let row = self.picked_row().or_else(|| self.contents.row_for(place));
+        let section = row.and_then(|row| Some((row, &self.contents.rows().get(row)?.path)));
+        let Some((row, path)) = section else {
             self.slab.row = None;
+            self.marked = None;
+            return;
+        };
+        let (top, _) = self.contents.place(row);
+        if self.marked.as_ref() == Some(path) {
+            self.slab.stay_with(row, top);
+            return;
+        }
+        self.marked = Some(path.clone());
+        let edges = Edges {
+            header: self.header(),
+            padding: self.sections_padding(),
+        };
+        let area = top..top + ROW_HEIGHT;
+        let travel = bring_into_view(&mut self.sections, &edges, area, top, pace);
+        let place = Thumb {
+            top,
+            width: 0.0,
+            height: ROW_HEIGHT,
+        };
+        self.slab.mark(row, place, travel);
+    }
+
+    fn picked_row(&self) -> Option<usize> {
+        let (path, _) = self.picked.as_ref()?;
+        let mut rows = self.contents.rows().iter();
+        rows.position(|section| section.path == *path)
+    }
+}
+
+struct Edges {
+    header: f32,
+    padding: f32,
+}
+
+fn bring_into_view(
+    list: &mut Scroller,
+    edges: &Edges,
+    area: Range<f32>,
+    middle: f32,
+    pace: Option<Pace>,
+) -> Option<Travel> {
+    let before = list.position();
+    let from = f64::from(edges.padding + area.start - edges.header);
+    let to = f64::from(edges.padding + area.end);
+    if !list.shows(from, to) {
+        let goal = f64::from(edges.padding + middle) - list.view() / 2.0;
+        match pace {
+            Some(pace) if pace.flips => list.flip_to(goal, pace.response),
+            Some(pace) => list.scroll_at_pace(goal, pace.response),
+            None => list.jump_to(goal),
         }
     }
+    let top = list.position() as f32 - edges.padding;
+    Some(Travel {
+        response: pace?.response,
+        carried: (list.position() - before) as f32,
+        sight: top + edges.header..top + list.view() as f32,
+    })
 }
 
 impl Recto {
@@ -254,6 +336,16 @@ impl Recto {
             self.side_open = !self.side_open;
             cx.notify();
         }
+    }
+
+    pub fn marked_page(&self) -> Option<(usize, f32)> {
+        let place = self.side.pages_padding() - self.side.pages.position() as f32;
+        Some((self.side.ring.row?, place + self.side.ring.top.value()))
+    }
+
+    pub fn marked_section(&self) -> Option<(usize, f32)> {
+        let place = self.side.sections_padding() - self.side.sections.position() as f32;
+        Some((self.side.slab.row?, place + self.side.slab.top.value()))
     }
 
     pub(in crate::app) fn show_side(&mut self, view: SideView, cx: &mut Context<Self>) {
@@ -277,6 +369,8 @@ impl Recto {
         self.side.contents = Contents::of(&reader.contents);
         self.side.ring = Marker::default();
         self.side.slab = Marker::default();
+        self.side.marked = None;
+        self.side.picked = None;
         self.side.view = match self.side.chosen {
             SideView::Contents if !self.side.has_contents() => SideView::Pages,
             chosen => chosen,
@@ -294,7 +388,13 @@ impl Recto {
         }
     }
 
-    pub(super) fn settle_side(&mut self, first: bool, window: &Window) -> bool {
+    pub(super) fn settle_side(
+        &mut self,
+        first: bool,
+        beat: Beat,
+        now: Instant,
+        window: &Window,
+    ) -> bool {
         let has_annotations = self.has_annotations();
         let (view, has_contents) = (self.side.view, self.side.has_contents());
         self.side.tabs = [SideView::Pages, SideView::Contents, SideView::Annotations]
@@ -331,13 +431,19 @@ impl Recto {
             .sections
             .measure(f64::from(sections_height), f64::from(height));
         self.settle_list(self.side.sections_padding(), height);
-        let page = self
-            .current_tab()
-            .and_then(super::Tab::reader)
-            .map(super::super::session::Reader::page);
-        if let Some(page) = page {
-            self.side.follow(page, self.side_open);
+        if let Some(reader) = self.current_tab().and_then(super::Tab::reader) {
+            let (place, last_ask) = (reader.place_read(), reader.viewport.last_ask());
+            let pace = Pace {
+                response: reader.viewport.pace().unwrap_or(RING_RESPONSE),
+                flips: reader.viewport.is_flipping(),
+            };
+            self.side
+                .follow(place, last_ask, self.side_open.then_some(pace));
         }
+        let mut moving = self.side.advance(beat);
+        moving |= self.side.pages.advance(beat, now);
+        moving |= self.side.sections.advance(beat, now);
+        moving |= self.desk.list.scroller.advance(beat, now);
         let from = self.side.pages.position() as f32 - self.side.pages_padding();
         let to = from + height;
         let bottom = |thumb: &Thumb| thumb.top + thumb.height + LABEL_GAP + LABEL_HEIGHT;
@@ -351,15 +457,10 @@ impl Recto {
         } else {
             0..0
         };
-        self.side.switch.is_moving()
-            || self.side.ring.top.is_moving()
-            || self.side.slab.top.is_moving()
+        moving
     }
 
-    pub(super) fn advance_side(&mut self, beat: Beat, now: std::time::Instant) -> bool {
-        let mut moving = self.side.pages.advance(beat, now);
-        moving |= self.side.sections.advance(beat, now);
-        moving |= self.desk.list.scroller.advance(beat, now);
+    pub(super) fn unfold_contents(&mut self, beat: Beat) -> bool {
         let items = self
             .tabs
             .iter()
@@ -367,17 +468,21 @@ impl Recto {
             .and_then(super::Tab::reader)
             .map(|reader| reader.contents.as_slice())
             .unwrap_or_default();
-        moving |= self.side.contents.advance(beat, items);
-        moving
+        self.side.contents.advance(beat, items)
     }
 
     pub(super) fn follow_section(&mut self, row: usize, cx: &mut Context<Self>) {
         let target = self.side.contents.rows().get(row).and_then(|section| {
             let reader = self.current_tab()?.reader()?;
-            item_at(&reader.contents, &section.path)?.target.clone()
+            let target = item_at(&reader.contents, &section.path)?.target.clone()?;
+            Some((target, section.start.map(|_| section.path.clone())))
         });
         match target {
-            Some(target) => self.follow(&target, cx),
+            Some((target, path)) => {
+                self.follow(&target, cx);
+                let ask = self.with_reader(|reader| reader.viewport.last_ask());
+                self.side.picked = path.zip(ask.flatten());
+            }
             None => self.unfold_section(row, cx),
         }
     }

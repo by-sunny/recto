@@ -8,7 +8,7 @@ use recto::chrome::{Mode, Shade, TabId, Tool};
 use recto::{Control, Page, Recto, SideView};
 use std::time::Duration;
 use support::frames::every_frame;
-use support::{Sample, Stage, encrypted, file_with};
+use support::{Sample, Stage, encrypted, file_with, quick_keys, quick_text};
 
 #[gpui::test]
 fn starts_empty_and_opens_a_chosen_file(cx: &mut TestAppContext) {
@@ -206,6 +206,82 @@ fn searches_while_typing_and_walks_through_the_hits(cx: &mut TestAppContext) {
     stage.settle();
     assert_eq!(stage.read(|recto| recto.mode()), Mode::Read);
     assert_eq!(stage.read(|recto| recto.hit_position()), None);
+}
+
+#[gpui::test]
+fn arrow_keys_walk_through_the_hits(cx: &mut TestAppContext) {
+    let mut stage = Stage::open(cx, 1280.0, 800.0);
+    stage.show(&[Sample::of_pages(12).file("Fox.pdf")]);
+    stage.keys("secondary-f");
+    stage.keys("down");
+    stage.keys("up");
+    assert_eq!(stage.read(|recto| recto.hit_position()), None);
+    assert_eq!(stage.read(|recto| recto.page_position()), Some((0, 12)));
+    stage.cx.simulate_input("fox");
+    stage.wait_for("finding all foxes", |recto| {
+        recto.hit_position() == Some((0, 12))
+    });
+    for (key, hit) in [
+        ("down", 1),
+        ("down", 2),
+        ("up", 1),
+        ("up", 0),
+        ("up", 11),
+        ("down", 0),
+    ] {
+        stage.keys(key);
+        assert_eq!(stage.read(|recto| recto.hit_position()), Some((hit, 12)));
+        assert_eq!(stage.read(|recto| recto.page_position()), Some((hit, 12)));
+        stage.settle();
+        assert_eq!(stage.read(|recto| recto.page_position()), Some((hit, 12)));
+    }
+    stage.cx.simulate_input("es");
+    stage.settle();
+    assert_eq!(stage.read(|recto| recto.mode()), Mode::Search);
+    assert_eq!(stage.read(|recto| recto.search_status()), "No results");
+    stage.keys("down");
+    assert_eq!(stage.read(|recto| recto.hit_position()), None);
+}
+
+#[gpui::test]
+fn arrow_keys_stay_on_a_single_hit(cx: &mut TestAppContext) {
+    let mut stage = Stage::open(cx, 1280.0, 800.0);
+    stage.show(&[Sample::of_pages(1).file("Fox.pdf")]);
+    stage.keys("secondary-f");
+    let in_one_frame = [
+        quick_text("fo"),
+        quick_keys("down up down"),
+        quick_text("x"),
+    ];
+    stage.within_one_frame(in_one_frame.into_iter().flatten());
+    stage.wait_for("the fox", |recto| recto.hit_position() == Some((0, 1)));
+    stage.settle();
+    let depth = stage.read(|recto| recto.depth());
+    for key in ["down", "down", "up"] {
+        stage.keys(key);
+        stage.settle();
+        assert_eq!(stage.read(|recto| recto.hit_position()), Some((0, 1)));
+        assert_eq!(stage.read(|recto| recto.depth()), depth);
+    }
+}
+
+#[gpui::test]
+fn arrow_keys_scroll_again_on_the_pages(cx: &mut TestAppContext) {
+    let mut stage = Stage::open(cx, 1280.0, 800.0);
+    stage.show(&[Sample::of_pages(12).file("Fox.pdf")]);
+    stage.keys("secondary-f");
+    stage.cx.simulate_input("fox");
+    stage.wait_for("finding all foxes", |recto| {
+        recto.hit_position() == Some((0, 12))
+    });
+    stage.settle();
+    stage.click_at(point(px(640.0), px(600.0)));
+    let depth = stage.read(|recto| recto.depth()).unwrap_or_default();
+    stage.keys("down");
+    stage.settle();
+    assert_eq!(stage.read(|recto| recto.hit_position()), Some((0, 12)));
+    let scrolled = stage.read(|recto| recto.depth()).unwrap_or_default() - depth;
+    assert!((scrolled - 60.0).abs() < 0.5, "{scrolled}");
 }
 
 #[gpui::test]

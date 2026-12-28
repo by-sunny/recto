@@ -43,7 +43,24 @@ const fn scrolling(name: &'static str, frames: usize, scroll: f32) -> Phase {
     }
 }
 
-const PHASES: [Phase; 23] = [
+const HELD_FOR: usize = 40;
+
+const HELD_KEY: [(usize, &str); HELD_FOR + 6] = {
+    let mut keys = [(0, "f9"); HELD_FOR + 6];
+    keys[1] = (60, "ctrl-f");
+    keys[2] = (90, "a");
+    keys[3] = (94, "n");
+    keys[4] = (98, "d");
+    let mut at = 0;
+    while at < HELD_FOR {
+        keys[5 + at] = (200 + at * 4, "f3");
+        at += 1;
+    }
+    keys[HELD_FOR + 5] = (480, "escape");
+    keys
+};
+
+const PHASES: [Phase; 26] = [
     pressing("resting", 60, &[]),
     Phase {
         name: "scrolling down",
@@ -140,6 +157,20 @@ const PHASES: [Phase; 23] = [
             (280, "escape"),
         ],
     ),
+    pressing("hits with a held key", 520, &HELD_KEY),
+    pressing(
+        "pages beside the sidebar",
+        500,
+        &[
+            (0, "right"),
+            (80, "right"),
+            (100, "right"),
+            (120, "left"),
+            (200, "end"),
+            (300, "home"),
+        ],
+    ),
+    scrolling("scrolling beside it", 600, SCROLLED_PIXELS),
 ];
 
 struct Run {

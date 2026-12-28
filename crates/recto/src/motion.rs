@@ -80,6 +80,11 @@ impl Spring {
         self.state.position = value;
     }
 
+    pub fn carry(&mut self, distance: f32) {
+        self.state.position += distance;
+        self.target += distance;
+    }
+
     pub fn push(&mut self, velocity: f32) {
         self.state.velocity = velocity;
     }

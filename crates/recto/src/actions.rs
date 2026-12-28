@@ -66,6 +66,7 @@ actions!(
 
 pub const WINDOW: &str = "Recto";
 pub const PAGES: &str = "Pages";
+pub const SEARCH: &str = "Search";
 pub const MENU: &str = "Menu";
 pub const STAGE: &str = "Stage";
 pub const POINTER_KEY: &str = "f24";
@@ -73,6 +74,7 @@ pub const POINTER_KEY: &str = "f24";
 pub fn bind_keys(cx: &mut App) {
     let everywhere = Some(WINDOW);
     let reading = Some(PAGES);
+    let searching = Some(SEARCH);
     let menu = Some(MENU);
     let stage = Some(STAGE);
     cx.bind_keys([
@@ -92,6 +94,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(main_key!("shift-g"), FindPrevious, everywhere),
         KeyBinding::new("f3", FindNext, everywhere),
         KeyBinding::new("shift-f3", FindPrevious, everywhere),
+        KeyBinding::new("down", FindNext, searching),
+        KeyBinding::new("up", FindPrevious, searching),
         KeyBinding::new(main_key!("+"), ZoomIn, everywhere),
         KeyBinding::new(main_key!("="), ZoomIn, everywhere),
         KeyBinding::new(main_key!("-"), ZoomOut, everywhere),

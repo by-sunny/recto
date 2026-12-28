@@ -361,8 +361,11 @@ impl Recto {
         let search = [
             Item::heading(texts.shortcuts_search()),
             line(texts.search_field(), self.keys("F")),
-            line(texts.search_next(), "F3".into()),
-            line(texts.search_previous(), self.shifted("F3")),
+            line(texts.search_next(), "↓  F3".into()),
+            line(
+                texts.search_previous(),
+                format!("↑  {}", self.shifted("F3")).into(),
+            ),
         ];
         let annotating = [
             Item::heading(texts.shortcuts_annotating()),

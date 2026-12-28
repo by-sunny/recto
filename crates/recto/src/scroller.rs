@@ -71,7 +71,20 @@ impl Scroller {
     }
 
     pub fn scroll_to(&mut self, goal: f64) {
-        self.glide_to(goal, GLIDE_RESPONSE);
+        self.scroll_at_pace(goal, GLIDE_RESPONSE);
+    }
+
+    pub fn scroll_at_pace(&mut self, goal: f64, response: f32) {
+        self.glide_to(goal, response);
+    }
+
+    pub fn flip_to(&mut self, goal: f64, response: f32) {
+        let flipped = self.position + self.within(goal) - self.goal();
+        self.position = self.within(flipped);
+        if self.position != flipped {
+            self.glide = None;
+        }
+        self.glide_to(goal, response);
     }
 
     pub fn jump_to(&mut self, goal: f64) {
@@ -127,6 +140,28 @@ impl Scroller {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flipping_keeps_the_way_that_is_left() {
+        let mut scroller = Scroller::default();
+        scroller.measure(90_000.0, 400.0);
+        let (now, beat) = (
+            Instant::now(),
+            Beat {
+                seconds: 1.0 / 120.0,
+                instant: false,
+            },
+        );
+        scroller.scroll_to(9000.0);
+        scroller.advance(beat, now);
+        let left = scroller.goal() - scroller.position();
+        for goal in [20_000.0, 5000.0, 60_000.0] {
+            scroller.flip_to(goal, 0.5);
+            assert!((scroller.goal() - scroller.position() - left).abs() < 0.01);
+        }
+        scroller.flip_to(0.0, 0.5);
+        assert_eq!(scroller.position(), 0.0);
+    }
 
     #[test]
     fn glides_to_a_place_and_stays_inside() {
