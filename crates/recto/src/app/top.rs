@@ -4,6 +4,7 @@ use super::frame::{Room, Scene};
 use super::ordering::follow_tab;
 use super::parts::{Surface, Touchable, arriving_opacity, drawing, glass, place};
 use super::searching::Tally;
+use crate::actions::SEARCH;
 use crate::chrome::{
     Arrival, BAR_HEIGHT, BAR_PADDING, BUTTON, FIELD_WIDTH, GROUP_PADDING, Mode, NARROWEST_HITS,
     Piece, PlacedSlot, PlacedTab, Rect, SHADES_WIDTH, SLOT_GAP, Slot, TAB_HEIGHT, TAB_PADDING,
@@ -550,11 +551,11 @@ impl Recto {
                 self.icon_button(what, Icon::More, 1.0, ink, window, cx)
             }
             Slot::Previous => {
-                let what = button(Control::PreviousHit, texts.search_previous());
+                let what = button(Control::PreviousHit, texts.search_previous()).hinted("↑");
                 self.icon_button(what, Icon::Up, share, ink, window, cx)
             }
             Slot::Next => {
-                let what = button(Control::NextHit, texts.search_next());
+                let what = button(Control::NextHit, texts.search_next()).hinted("↓");
                 self.icon_button(what, Icon::Down, share, ink, window, cx)
             }
             Slot::CloseSearch => {
@@ -609,7 +610,10 @@ impl Recto {
                 let field = place(Rect::new(x + 4.0, y, placed.width - 10.0, BUTTON))
                     .opacity(arriving_opacity(share));
                 if live {
-                    field.child(self.search_field.clone()).into_any_element()
+                    field
+                        .key_context(SEARCH)
+                        .child(self.search_field.clone())
+                        .into_any_element()
                 } else {
                     field
                         .child(self.leaving_query(palette, window))
