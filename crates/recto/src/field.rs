@@ -163,6 +163,10 @@ impl Field {
         self.focus.is_focused(window)
     }
 
+    pub fn scrolled(&self) -> f32 {
+        self.scrolled
+    }
+
     pub fn text(&self) -> &str {
         &self.content
     }

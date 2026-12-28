@@ -49,6 +49,23 @@ pub(super) fn icon_of(tool: Tool) -> Icon {
     }
 }
 
+#[derive(Debug, Clone)]
+pub(super) struct LastShown {
+    pub place: (usize, usize),
+    pub zoom: f64,
+    pub tally: Tally,
+}
+
+impl Default for LastShown {
+    fn default() -> Self {
+        Self {
+            place: (0, 0),
+            zoom: 1.0,
+            tally: Tally::default(),
+        }
+    }
+}
+
 impl Recto {
     pub(super) fn name_of(&self, tool: Tool) -> &'static str {
         match tool {
@@ -150,8 +167,42 @@ impl Recto {
         }
     }
 
+    pub(super) fn remember_shown_texts(&mut self) {
+        let is_open = self.current_tab().and_then(super::Tab::reader).is_some();
+        if !is_open {
+            return;
+        }
+        self.last_shown.place = self.shown_place();
+        self.last_shown.zoom = self.shown_zoom();
+        self.last_shown.tally = self.shown_tally();
+    }
+
+    pub(super) fn shown_place(&self) -> (usize, usize) {
+        self.current_tab()
+            .and_then(super::Tab::reader)
+            .map_or(self.last_shown.place, |reader| {
+                (reader.page() + 1, reader.pages.page_count())
+            })
+    }
+
+    fn shown_zoom(&self) -> f64 {
+        self.current_tab()
+            .and_then(super::Tab::reader)
+            .map_or(self.last_shown.zoom, |reader| reader.viewport.zoom())
+    }
+
+    fn shown_tally(&self) -> Tally {
+        if self.mode == Mode::Search && self.has_document() {
+            self.tally()
+        } else {
+            self.last_shown.tally.clone()
+        }
+    }
+
     fn hits(&self, area: Rect, share: f32, palette: Palette, window: &Window) -> AnyElement {
-        let Tally { number, rest, .. } = self.tally();
+        let tally = self.shown_tally();
+        let spoken = SharedString::from(tally.spoken());
+        let Tally { number, rest, .. } = tally;
         let number = Lettering::shape(number, Face::STRONG_NUMBER, window);
         let rest = Lettering::shape(rest, Face::NUMBER, window);
         let aside = Lettering::shape(self.aside.clone(), ASIDE_FACE, window);
@@ -159,7 +210,7 @@ impl Recto {
         place(area)
             .id("hits")
             .role(Role::Status)
-            .aria_label(SharedString::from(self.search_status()))
+            .aria_label(spoken)
             .child(drawing(move |bounds, window, _| {
                 let opacity = arriving_opacity(share);
                 let second = Ink::new(palette.second).at(opacity);
@@ -612,7 +663,7 @@ impl Recto {
                     field.child(self.search_field.clone()).into_any_element()
                 } else {
                     field
-                        .child(self.leaving_query(palette, window))
+                        .child(self.leaving_query(palette, window, cx))
                         .into_any_element()
                 }
             }
@@ -626,11 +677,8 @@ impl Recto {
         palette: Palette,
         window: &Window,
     ) -> AnyElement {
-        let zoom = self
-            .current_tab()
-            .and_then(super::Tab::reader)
-            .map_or(1.0, |reader| reader.viewport.zoom());
-        let text = Lettering::shape(self.texts.percent(zoom as f32), Face::NUMBER, window);
+        let zoom = self.shown_zoom() as f32;
+        let text = Lettering::shape(self.texts.percent(zoom), Face::NUMBER, window);
         place(area)
             .child(drawing(move |bounds, window, _| {
                 let left = bounds.center().x - px(text.width() / 2.0);
@@ -640,15 +688,25 @@ impl Recto {
             .into_any_element()
     }
 
-    fn leaving_query(&self, palette: Palette, window: &Window) -> impl IntoElement + use<> {
-        let text = Lettering::shape(self.texts.search_open(), Face::PLAIN, window);
+    fn leaving_query(
+        &self,
+        palette: Palette,
+        window: &Window,
+        cx: &App,
+    ) -> impl IntoElement + use<> {
+        let field = self.search_field.read(cx);
+        let (text, scrolled, color) = if field.text().is_empty() {
+            let hint = Lettering::shape(self.texts.search_open(), Face::PLAIN, window);
+            (hint, 0.0, palette.second)
+        } else {
+            let query = Lettering::shape(field.text().to_owned(), Face::PLAIN, window);
+            (query, field.scrolled(), palette.ink)
+        };
         drawing(move |bounds, window, _| {
-            text.paint(
-                bounds.left(),
-                bounds.center().y,
-                Ink::new(palette.second),
-                window,
-            );
+            window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+                let left = bounds.left() - px(scrolled);
+                text.paint(left, bounds.center().y, Ink::new(color), window);
+            });
         })
     }
 

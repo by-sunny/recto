@@ -66,6 +66,56 @@ fn open_page(stage: &mut Stage, page: Page) {
     stage.settle();
 }
 
+fn frames_with(stage: &mut Stage, text: &str, instead: &str) -> usize {
+    let mut frames = 0;
+    loop {
+        let tree = spoken(stage);
+        assert!(!tree.contains(instead), "{instead} after {frames} frames");
+        if !tree.contains(text) {
+            return frames;
+        }
+        frames += 1;
+        stage.frame();
+    }
+}
+
+#[gpui::test]
+fn the_number_of_hits_stays_while_the_search_fades(cx: &mut TestAppContext) {
+    let mut stage = Stage::open(cx, 1280.0, 800.0);
+    stage.cx.simulate_accessibility_activation();
+    stage.show(&[Sample::of_pages(3).file("Hits.pdf")]);
+    stage.keys("secondary-f");
+    stage.cx.simulate_input("dog");
+    stage.wait_for("the hits", |recto| recto.hit_position() == Some((0, 3)));
+    stage.settle();
+    stage.click(Control::NextHit);
+    stage.settle();
+    stage.keys("escape");
+    assert!(frames_with(&mut stage, "\"2 of 3\"", "\"0 of 0\"") > 5);
+}
+
+#[gpui::test]
+fn the_page_number_stays_while_the_last_tab_closes(cx: &mut TestAppContext) {
+    let mut stage = Stage::open(cx, 1280.0, 800.0);
+    stage.show(&[Sample::of_pages(120).file("Closing.pdf")]);
+    stage.keys("end");
+    stage.settle();
+    let shown = |stage: &mut Stage| {
+        stage
+            .bounds(Control::PageNumber)
+            .map(|area| area.size.width)
+    };
+    let before = shown(&mut stage).expect("a page number");
+    stage.keys("secondary-w");
+    let mut frames = 0;
+    while let Some(width) = shown(&mut stage) {
+        assert_eq!(width, before);
+        frames += 1;
+        stage.frame();
+    }
+    assert!(frames > 5, "{frames} frames");
+}
+
 #[gpui::test]
 fn the_scroll_mark_appears_only_when_it_helps(cx: &mut TestAppContext) {
     let mut stage = Stage::open(cx, 1280.0, 800.0);

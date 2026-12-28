@@ -105,8 +105,17 @@ impl Tray {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+struct Worn {
+    shade: Option<Shade>,
+    letters: Option<(FontFamily, f32)>,
+    thickness: Option<Thickness>,
+    has_comment: bool,
+}
+
 pub(crate) struct Bar {
     beads: Vec<Bead>,
+    worn: Worn,
     anchor: Rect,
     pub is_open: bool,
     share: Spring,
@@ -118,6 +127,7 @@ impl Default for Bar {
     fn default() -> Self {
         Self {
             beads: Vec::new(),
+            worn: Worn::default(),
             anchor: Rect::new(0.0, 0.0, 0.0, 0.0),
             is_open: false,
             share: Spring::share(0.0, 0.26),
@@ -321,6 +331,21 @@ impl Recto {
         }
     }
 
+    fn worn_by_object(&self) -> Worn {
+        let thickness = match self.desk.picked_content() {
+            Some(AnnotationContent::Ink { width, .. }) => Thickness::of_width(*width),
+            _ => None,
+        };
+        Worn {
+            shade: self.chosen_shade(),
+            letters: self.letters_in_use(),
+            thickness,
+            has_comment: self
+                .picked_annotation()
+                .is_some_and(|annotation| !annotation.comment.is_empty()),
+        }
+    }
+
     pub(super) fn settle_rows(&mut self, beat: Beat, window: &Window) -> bool {
         let is_shaping = self.desk.act.as_ref().is_some_and(super::Act::is_shaping);
         let is_scrolling = self
@@ -342,7 +367,7 @@ impl Recto {
             && !is_noting
             && !is_appearing
             && self.mode != Mode::Search;
-        let shade = self.chosen_shade();
+        let worn = self.worn_by_object();
         let inkwell = self
             .picked_annotation()
             .filter(|_| !self.is_writing_text())
@@ -353,13 +378,14 @@ impl Recto {
         bar.is_open = is_open;
         if is_open {
             bar.beads = beads;
+            bar.worn = worn;
             bar.inkwell = inkwell;
             if let Some(anchor) = anchor {
                 bar.anchor = anchor;
             }
         }
         bar.share.aim(if is_open { 1.0 } else { 0.0 });
-        if let Some(shade) = shade {
+        if let Some(shade) = worn.shade {
             let goal = shade.index() as f32;
             if bar.share.value() < 0.05 {
                 bar.halo.jump(goal);
@@ -580,7 +606,10 @@ impl Recto {
         };
         let opacity = unit(share * 1.4);
         let halo = self
-            .chosen_shade()
+            .desk
+            .bar
+            .worn
+            .shade
             .filter(|_| matches!(beads.first(), Some(Bead::Shade(_))))
             .map(|_| self.desk.bar.halo.value());
         let row = self.row(&beads, EditControl::Bar, look, scene.palette, window, cx);
@@ -633,10 +662,7 @@ impl Recto {
             Bead::Family(FontFamily::Serif) => texts.annotate_font_serif().into(),
             Bead::Family(FontFamily::Monospace) => texts.annotate_font_mono().into(),
             Bead::Comment => {
-                let has_comment = self
-                    .picked_annotation()
-                    .is_some_and(|annotation| !annotation.comment.is_empty());
-                if has_comment {
+                if self.desk.bar.worn.has_comment {
                     texts.note_edit().into()
                 } else {
                     texts.note_add().into()
@@ -649,19 +675,24 @@ impl Recto {
         }
     }
 
+    fn size_on_bar(&self) -> String {
+        let size = self.desk.bar.worn.letters.map_or(0.0, |(_, size)| size);
+        if (size - size.round()).abs() < 0.05 {
+            format!("{size:.0}")
+        } else {
+            format!("{size:.1}")
+        }
+    }
+
     fn is_chosen(&self, bead: Bead, is_tray: bool) -> bool {
+        let worn = self.desk.bar.worn;
         match bead {
             Bead::Line(style) => self.desk.line == style,
             Bead::Thickness(thickness) if is_tray => self.desk.thickness == thickness,
-            Bead::Thickness(thickness) => match self.desk.picked_content() {
-                Some(AnnotationContent::Ink { width, .. }) => {
-                    Thickness::of_width(*width) == Some(thickness)
-                }
-                _ => false,
-            },
-            Bead::Family(family) => self.letters_in_use().is_some_and(|(own, _)| own == family),
+            Bead::Thickness(thickness) => worn.thickness == Some(thickness),
+            Bead::Family(family) => worn.letters.is_some_and(|(own, _)| own == family),
             Bead::Signature(index) => self.desk.signature == Some(index),
-            Bead::Shade(shade) => self.chosen_shade() == Some(shade),
+            Bead::Shade(shade) => worn.shade == Some(shade),
             _ => false,
         }
     }
@@ -728,7 +759,13 @@ impl Recto {
                 bead,
                 Bead::Smaller | Bead::Larger | Bead::Comment | Bead::Remove | Bead::NewSignature
             );
-            elements.push(if toggles && look.live && bead != Bead::SizeValue {
+            elements.push(if bead == Bead::SizeValue {
+                element
+                    .role(Role::Status)
+                    .aria_label(self.texts.annotate_text_size())
+                    .aria_value(self.size_on_bar())
+                    .into_any_element()
+            } else if toggles && look.live {
                 element
                     .aria_toggled(if chosen {
                         Toggled::True
@@ -842,13 +879,7 @@ impl Recto {
             Bead::Remove => stamp(Icon::Trash, None, 1.0),
             Bead::NewSignature => stamp(Icon::Plus, None, 1.0),
             Bead::SizeValue => {
-                let size = self.letters_in_use().map_or(0.0, |(_, size)| size);
-                let shown = if (size - size.round()).abs() < 0.05 {
-                    format!("{size:.0}")
-                } else {
-                    format!("{size:.1}")
-                };
-                let text = Lettering::shape(shown, Face::NUMBER, window);
+                let text = Lettering::shape(self.size_on_bar(), Face::NUMBER, window);
                 let ink = Ink::new(palette.ink).scaled(look.scale).at(opacity);
                 Box::new(move |bounds, window| {
                     let left = bounds.center().x - px(text.width() * look.scale / 2.0);

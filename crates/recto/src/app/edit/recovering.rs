@@ -300,11 +300,16 @@ impl Recto {
                 if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
                     tab.is_asleep = false;
                 }
-                self.activate(id, window, cx);
                 id
             }
-            None => self.add_tab(&path, window, cx),
+            None => self.insert_tab(&path, None),
         };
+        let is_at_work = self
+            .current
+            .is_some_and(|current| self.is_busy_in(current) || self.has_early_steps());
+        if !is_at_work {
+            self.activate(id, window, cx);
+        }
         if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) {
             tab.rescued = Some(rescued);
         }

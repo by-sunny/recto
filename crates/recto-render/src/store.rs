@@ -1,3 +1,4 @@
+use crate::colors::Rgb;
 use crate::job::{Look, Sheet};
 use crate::raster::PixelRect;
 use recto_document::{PageRect, PageSize};
@@ -35,11 +36,18 @@ pub(crate) struct Key {
     pub region: PixelRect,
 }
 
+impl Key {
+    fn canvas(&self) -> Option<Rgb> {
+        self.sheet.look.frost.map(|frost| frost.canvas)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Placement<I> {
     pub image: I,
     pub area: PageRect,
     pub current: bool,
+    pub canvas: Option<Rgb>,
 }
 
 struct Entry<I> {
@@ -141,6 +149,7 @@ impl<I: Clone> Store<I> {
                     image: entry.image.clone(),
                     area: covered,
                     current: true,
+                    canvas: entry.key.canvas(),
                 });
             } else if gaps.len() < GAP_LIMIT {
                 gaps.push(covered);
@@ -198,6 +207,7 @@ impl<I: Clone> Store<I> {
                 image: entry.image.clone(),
                 area: covered,
                 current: false,
+                canvas: entry.key.canvas(),
             });
         }
         behind.reverse();
@@ -292,6 +302,7 @@ fn former_set<I: Clone>(
                             image: entries[position].image.clone(),
                             area: former.page_area(entries[position].key.region, size),
                             current: false,
+                            canvas: entries[position].key.canvas(),
                         }
                     })
                     .collect(),
@@ -458,6 +469,30 @@ mod tests {
         assert!(!complete);
         assert_eq!(placements.len(), dark.len());
         assert!(placements.iter().all(|(name, _)| name.starts_with("dark")));
+    }
+
+    #[test]
+    fn a_blurred_copy_tells_the_canvas_around_its_page() {
+        let mut store = Store::new(usize::MAX);
+        let frost = crate::Glass {
+            canvas: Rgb::new(22, 22, 23),
+            ..crate::Glass::default()
+        }
+        .frost();
+        let mut key = tiles(0, 1.0)[0];
+        key.shelf = Shelf::Glass;
+        key.sheet.look.frost = Some(frost);
+        store.insert(key, "blurred".to_owned());
+        let canvas = |store: &mut Store<String>, frost| {
+            let look = Look { frost, ..LOOK };
+            let raster = key.sheet.raster;
+            let (placements, _) = store.best_for(0, SIZE, PAGE, Sheet { raster, look });
+            placements.first().and_then(|placement| placement.canvas)
+        };
+        let elsewhere = crate::Glass::default().frost();
+        assert_eq!(canvas(&mut store, Some(elsewhere)), Some(frost.canvas));
+        fill(&mut store, "plain", &tiles(0, 1.0));
+        assert_eq!(canvas(&mut store, None), None);
     }
 
     #[test]

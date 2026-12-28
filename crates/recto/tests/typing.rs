@@ -7,7 +7,8 @@ use recto::{Control, Page, Recto};
 use std::time::Duration;
 use support::frames::FRAME_OF_THE_DESKTOP;
 use support::{
-    Quick, Sample, Stage, encrypted, file_with, form, quick_click, quick_keys, quick_text,
+    Quick, Sample, Stage, encrypted, file_with, form, quick_click, quick_drag, quick_keys,
+    quick_text,
 };
 
 const LEFT: f32 = (1280.0 - 793.0) / 2.0;
@@ -265,6 +266,66 @@ fn a_note_before_the_document_is_ready_is_written_later(cx: &mut TestAppContext)
     leave(&mut stage);
     assert_eq!(comments(&mut stage), [SENTENCE]);
     assert_eq!(stage.read(Recto::tool), Tool::Note);
+}
+
+fn act_before_the_document_arrives(stage: &mut Stage, title: &str, inputs: Vec<Quick>) {
+    let path = file_with(title, &form());
+    let app = stage.app.clone();
+    stage.cx.update(|window, cx| {
+        app.update(cx, |recto, cx| recto.open(path, window, cx));
+    });
+    assert!(stage.read(|recto| recto.page_position().is_none()));
+    stage.within_one_frame(inputs);
+}
+
+#[gpui::test]
+fn a_click_before_the_document_arrives_is_carried_out_later(cx: &mut TestAppContext) {
+    let mut stage = Stage::open(cx, 1280.0, 900.0);
+    let inputs = join([quick_click(name()), quick_text("Hannah Kuhn")]);
+    act_before_the_document_arrives(&mut stage, "Awaited.pdf", inputs);
+    stage.ready_to_edit();
+    leave(&mut stage);
+    assert_eq!(value(&mut stage, "name"), "Hannah Kuhn");
+    assert_eq!(stage.read(Recto::mode), Mode::Read);
+}
+
+#[gpui::test]
+fn a_click_before_the_document_arrives_changes_nothing_unseen(cx: &mut TestAppContext) {
+    let mut stage = Stage::open(cx, 1280.0, 900.0);
+    let inputs = join([
+        quick_click(agree()),
+        quick_text("hund"),
+        quick_click(empty_place()),
+        quick_text("n"),
+    ]);
+    act_before_the_document_arrives(&mut stage, "Unseen.pdf", inputs);
+    stage.ready_to_edit();
+    assert_ne!(value(&mut stage, "agree"), "Yes");
+    assert_eq!(stage.read(Recto::mode), Mode::Read);
+}
+
+#[gpui::test]
+fn an_early_click_beside_the_page_keeps_what_was_typed_before(cx: &mut TestAppContext) {
+    let mut stage = open_unready(cx, "Beside the page.pdf");
+    let beside = point(px(40.0), px(450.0));
+    stage.within_one_frame(join([
+        quick_click(name()),
+        quick_text("Hannah"),
+        quick_click(beside),
+    ]));
+    stage.ready_to_edit();
+    assert_eq!(value(&mut stage, "name"), "Hannah");
+}
+
+#[gpui::test]
+fn an_early_click_that_slips_a_little_is_carried_out_later(cx: &mut TestAppContext) {
+    let mut stage = open_unready(cx, "Slipping.pdf");
+    let slipped = name() + point(px(7.0), px(3.0));
+    stage.within_one_frame(join([quick_drag(name(), slipped), quick_text("Hannah")]));
+    stage.ready_to_edit();
+    leave(&mut stage);
+    assert_eq!(value(&mut stage, "name"), "Hannah");
+    assert_eq!(stage.read(Recto::mode), Mode::Read);
 }
 
 #[gpui::test]

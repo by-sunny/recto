@@ -115,6 +115,16 @@ fn rgb_of(color: gpui::Rgba) -> Rgb {
     Rgb::new(byte(color.r), byte(color.g), byte(color.b))
 }
 
+fn color_of(color: Rgb) -> gpui::Rgba {
+    let share = |value: u8| f32::from(value) / 255.0;
+    gpui::Rgba {
+        r: share(color.red),
+        g: share(color.green),
+        b: share(color.blue),
+        a: 1.0,
+    }
+}
+
 struct Placing {
     left: f32,
     top: f32,
@@ -878,6 +888,7 @@ impl Gathering<'_> {
                 soft.push(SoftPicture {
                     area: spot.window_area(placement.area),
                     image,
+                    canvas: placement.canvas.map(color_of),
                 });
             }
         }

@@ -77,6 +77,20 @@ pub(super) struct Tally {
     pub aside: Option<SharedString>,
 }
 
+impl Tally {
+    pub fn spoken(&self) -> String {
+        let Self {
+            number,
+            rest,
+            aside,
+        } = self;
+        match aside {
+            Some(aside) => format!("{number}{rest}, {aside}"),
+            None => format!("{number}{rest}"),
+        }
+    }
+}
+
 fn pages_read(progress: Progress, count: usize) -> usize {
     let missing = progress.expected.saturating_sub(progress.read);
     count.saturating_sub(missing)
@@ -375,14 +389,6 @@ impl Recto {
     }
 
     pub fn search_status(&self) -> String {
-        let Tally {
-            number,
-            rest,
-            aside,
-        } = self.tally();
-        match aside {
-            Some(aside) => format!("{number}{rest}, {aside}"),
-            None => format!("{number}{rest}"),
-        }
+        self.tally().spoken()
     }
 }

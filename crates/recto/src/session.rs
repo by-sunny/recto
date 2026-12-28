@@ -26,6 +26,7 @@ use std::io::ErrorKind;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 pub type Picture = Arc<RenderImage>;
@@ -252,6 +253,11 @@ pub struct Reader {
     pub has_text: Option<bool>,
 }
 
+pub fn next_edition() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 impl Reader {
     pub fn start(
         opened: Opened,
@@ -316,7 +322,7 @@ impl Reader {
             sheltered: None,
             is_sheltering: false,
             saves: Saves::default(),
-            edition: 0,
+            edition: next_edition(),
             saves_signed: false,
             has_text: None,
         };

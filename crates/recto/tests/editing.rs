@@ -13,7 +13,7 @@ use recto::{Control, Page, SideView};
 use recto_document::{Document, PagePoint, PageRect};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use support::{Sample, Stage, file_with, form, signed_form};
+use support::{Sample, Stage, file_with, form, quick_click, quick_text, signed_form};
 
 const LEFT: f32 = (1280.0 - 793.0) / 2.0;
 const TOP: f32 = 76.0;
@@ -276,6 +276,60 @@ fn text_is_typed_changed_moved_and_removed(cx: &mut TestAppContext) {
     stage.settle();
     stage.keys("delete");
     assert!(text(&mut stage).is_none());
+}
+
+#[gpui::test]
+fn spaces_at_the_end_of_a_text_box_change_no_width(cx: &mut TestAppContext) {
+    let (mut stage, _) = open_sample(cx, 1, "Spaces.pdf");
+    let mut boxes = Vec::new();
+    for (row, text) in ["Hello", "Hello     "].into_iter().enumerate() {
+        use_tool(&mut stage, Tool::Text);
+        stage.click_at(spot(120.0, 400.0 + row as f32 * 60.0));
+        stage.settle();
+        stage.cx.simulate_input(text);
+        stage.keys("escape");
+        stage.settle();
+    }
+    for annotation in stage.read(|recto| recto.annotations()) {
+        if let AnnotationContent::Text(text) = annotation.content {
+            boxes.push((text.text, text.area.width(), text.area.height()));
+        }
+    }
+    let [plain, spaced] = &boxes[..] else {
+        panic!("two text boxes, not {boxes:?}");
+    };
+    assert_eq!(
+        (plain.0.as_str(), spaced.0.as_str()),
+        ("Hello", "Hello     ")
+    );
+    assert!((plain.1 - spaced.1).abs() < 0.01, "{boxes:?}");
+    assert_eq!(plain.2, spaced.2);
+}
+
+#[gpui::test]
+fn the_bar_of_an_object_keeps_its_size_while_it_fades(cx: &mut TestAppContext) {
+    let (mut stage, _) = open_sample(cx, 1, "Fading bar.pdf");
+    stage.cx.simulate_accessibility_activation();
+    use_tool(&mut stage, Tool::Text);
+    stage.click_at(spot(120.0, 400.0));
+    stage.cx.simulate_input("Hello");
+    stage.settle();
+    let size_on_bar = |stage: &mut Stage| {
+        let tree = stage.cx.update(|window, _| window.debug_a11y_tree_json())?;
+        let tree: Vec<&str> = tree.split('{').collect();
+        let node = tree.iter().find(|node| node.contains("\"Text size\""))?;
+        let mut digits = node.split('"').filter_map(|part| part.parse::<u32>().ok());
+        digits.next_back()
+    };
+    assert_eq!(size_on_bar(&mut stage), Some(14));
+    stage.keys("escape");
+    let mut fading = 0;
+    while let Some(size) = size_on_bar(&mut stage) {
+        assert_eq!(size, 14);
+        fading += 1;
+        stage.frame();
+    }
+    assert!(fading > 5, "the bar fades, {fading} frames");
 }
 
 #[gpui::test]
@@ -1242,6 +1296,76 @@ fn trying_again_after_a_failed_save_as_leaves_the_original_alone(cx: &mut TestAp
     stage.settle();
     assert_eq!(std::fs::read(&path).expect("the file"), original);
     let _ = std::fs::remove_dir(target);
+}
+
+fn crash_with_a_name_in(cx: &mut TestAppContext, folder: &Path, file: &Path) {
+    let mut stage = Stage::open(cx, 1280.0, 900.0);
+    let kept = folder.to_owned();
+    stage.change(|recto, _, _| recto.keep_recovery_copies_in(kept));
+    stage.show(&[file.to_owned()]);
+    stage.ready_to_edit();
+    stage.click_at(spot(200.0, 150.0));
+    stage.cx.simulate_input("Hannah");
+    stage.keys("escape");
+    wait_for_the_recovery_copy(&mut stage);
+    stage.cx.update(|window, _| window.remove_window());
+    stage.cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_recovered_document_never_takes_the_place_of_new_work(cx: &mut TestAppContext) {
+    let folder = recovery_folder("beside");
+    let path = file_with("Beside.pdf", &form());
+    crash_with_a_name_in(cx, &folder, &path);
+    let mut stage = Stage::open(cx, 1280.0, 900.0);
+    stage.show(&[path]);
+    stage.ready_to_edit();
+    stage.click_at(spot(200.0, 150.0));
+    stage.cx.simulate_input("Ku");
+    let kept = folder.clone();
+    stage.change(|recto, window, cx| {
+        recto.keep_recovery_copies_in(kept);
+        recto.restore_unsaved(window, cx);
+    });
+    stage.wait_for("the recovered document", |recto| {
+        recto.tab_titles().len() == 2
+    });
+    stage.play(Duration::from_secs(1));
+    stage.cx.simulate_input("hn");
+    stage.keys("escape");
+    stage.settle();
+    assert_eq!(value(&mut stage, "name"), "Kuhn");
+    stage.click(Control::Tab(TabId(2)));
+    stage.ready_to_edit();
+    assert_eq!(value(&mut stage, "name"), "Hannah");
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[gpui::test(iterations = 8)]
+fn an_early_click_goes_into_the_recovered_document(cx: &mut TestAppContext) {
+    let folder = recovery_folder("early");
+    let path = file_with("Early.pdf", &form());
+    crash_with_a_name_in(cx, &folder, &path);
+    let mut stage = Stage::open(cx, 1280.0, 900.0);
+    let kept = folder.clone();
+    let app = stage.app.clone();
+    stage.cx.update(|window, cx| {
+        app.update(cx, |recto, cx| {
+            recto.open(path, window, cx);
+            recto.keep_recovery_copies_in(kept);
+            recto.restore_unsaved(window, cx);
+        });
+    });
+    let mut inputs = quick_click(spot(300.0, 150.0));
+    inputs.extend(quick_text(" Kuhn"));
+    stage.within_one_frame(inputs);
+    stage.play(Duration::from_secs(2));
+    stage.ready_to_edit();
+    stage.keys("escape");
+    stage.settle();
+    assert_eq!(stage.read(|recto| recto.tab_titles().len()), 1);
+    assert_eq!(value(&mut stage, "name"), "Hannah Kuhn");
+    let _ = std::fs::remove_dir_all(folder);
 }
 
 #[gpui::test]

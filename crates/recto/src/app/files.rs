@@ -3,6 +3,7 @@ use crate::chrome::{Mode, TabId};
 use crate::controls::Control;
 use crate::field::{Field, FieldEvent};
 use crate::memory::Memory;
+use crate::recovery::Rescued;
 use crate::session::{
     Opened, Reader, Refusal, Stage, Tab, Trouble, open_file, open_rescued, title_of,
 };
@@ -89,6 +90,12 @@ impl Recto {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> TabId {
+        let id = self.insert_tab(path, None);
+        self.activate(id, window, cx);
+        id
+    }
+
+    pub(super) fn insert_tab(&mut self, path: &Path, rescued: Option<Rescued>) -> TabId {
         self.next_tab += 1;
         let id = TabId(self.next_tab);
         let after = self
@@ -105,12 +112,45 @@ impl Recto {
                 is_protected: false,
                 leaves_trace: false,
                 is_asleep: false,
-                rescued: None,
+                rescued,
                 loads: 0,
             },
         );
-        self.activate(id, window, cx);
         id
+    }
+
+    fn put_rescued_beside_work(&mut self, id: TabId) -> Option<TabId> {
+        let is_at_work = self.is_busy_in(id);
+        let tab = self
+            .tabs
+            .iter_mut()
+            .find(|tab| tab.id == id && tab.reader().is_some())?;
+        let path = tab.path.clone();
+        let rescued = tab.rescued.take_if(|_| is_at_work)?;
+        Some(self.insert_tab(&path, Some(rescued)))
+    }
+
+    fn make_room_for_reader(&mut self, id: TabId, cx: &mut Context<Self>) {
+        let is_current = self.current == Some(id);
+        let is_open = self
+            .tabs
+            .iter()
+            .any(|tab| tab.id == id && tab.reader().is_some());
+        if !is_open {
+            return;
+        }
+        if is_current {
+            self.note_reading(cx);
+            self.drop_everything_but_early_steps();
+        }
+        let former = self
+            .tabs
+            .iter_mut()
+            .find(|tab| tab.id == id)
+            .map(|tab| std::mem::replace(&mut tab.stage, Stage::Opening));
+        if let Some(Stage::Open(former)) = former {
+            self.unneeded.extend(former.all_pictures());
+        }
     }
 
     pub(super) fn load(
@@ -152,17 +192,19 @@ impl Recto {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let is_awaited = |tab: &Tab| tab.id == id && tab.loads == load;
+        if !self.tabs.iter().any(is_awaited) {
+            return;
+        }
+        let id = self.put_rescued_beside_work(id).unwrap_or(id);
         let frame = self.page_frame(window);
         let is_current = self.current == Some(id);
-        let Some(tab) = self
-            .tabs
-            .iter_mut()
-            .find(|tab| tab.id == id && tab.loads == load)
-        else {
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) else {
             return;
         };
         match result {
             Ok(opened) => {
+                self.make_room_for_reader(id, cx);
                 let reading = self.remember_opening(id, opened.is_protected(), cx);
                 let path = self
                     .tabs

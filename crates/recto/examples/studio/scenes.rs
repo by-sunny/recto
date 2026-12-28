@@ -1,6 +1,7 @@
 #[path = "comfort.rs"]
 mod comfort;
 mod editing;
+mod leaving;
 mod printing;
 mod recognition;
 
@@ -632,7 +633,7 @@ pub fn run() -> Outcome<()> {
     recto_render::initialize_for(recto::DUTIES);
     recto_ocr::initialize();
     let mut arguments = std::env::args().skip(1);
-    let usage = "usage: studio <states|narrow|notices|details|languages|seams|failing|widths|switching|films|panel|panel-films|layouts|start|stage|rail|busy|casing|tabs|turning|turned-work|marks|objects|forms|messages|slim|gallery|saving|edit-films|form-films|printing|print-films|print-languages|recognition> <folder> <file.pdf>...";
+    let usage = "usage: studio <states|narrow|notices|details|languages|seams|failing|widths|switching|films|panel|panel-films|layouts|start|stage|rail|busy|casing|tabs|turning|turned-work|marks|objects|forms|messages|slim|gallery|saving|edit-films|form-films|leaving|turning-dark|spaces|printing|print-films|print-languages|recognition> <folder> <file.pdf>...";
     let (Some(kind), Some(target)) = (arguments.next(), arguments.next()) else {
         return Err(usage.into());
     };
@@ -676,6 +677,16 @@ pub fn run() -> Outcome<()> {
         "widths" => widths(&set(1200.0, 1.25, false), &target),
         "switching" => switching(&set(900.0, 2.0, false), &target),
         "films" => films(&set(1280.0, 2.0, false), &target),
+        "leaving" => {
+            leaving::bars(&set(1280.0, 1.5, false), "wide", &target)?;
+            leaving::surfaces(&set(1280.0, 1.0, false), "wide", &target)?;
+            leaving::last_tab(&set(600.0, 1.5, false), "narrow", &target)
+        }
+        "spaces" => leaving::spaces(&set(1280.0, 2.0, false), &target),
+        "turning-dark" => {
+            leaving::turning_dark(&set(1280.0, 1.5, false), "wide", &target)?;
+            leaving::turning_dark(&set(760.0, 1.5, false), "narrow", &target)
+        }
         "panel" => {
             comfort::pages(&set(1280.0, 1.5, false), "panel-light", &target)?;
             comfort::pages(&set(1280.0, 1.5, true), "panel-dark", &target)?;

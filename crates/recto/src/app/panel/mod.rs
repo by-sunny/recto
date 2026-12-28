@@ -76,6 +76,7 @@ pub(super) struct Panel {
     chosen: Option<usize>,
     by_keyboard: bool,
     growth: Growth,
+    view: f32,
     sheet: Option<Sheet>,
     leaving: Option<Sheet>,
     slide: Option<Spring>,
@@ -145,16 +146,6 @@ impl Sheet {
         }
     }
 
-    fn stretch_to(&mut self, width: f32) {
-        let columns = self.items.iter().map(|item| item.column).max().unwrap_or(0) + 1;
-        let more = (width - self.width) / columns as f32;
-        for (item, place) in self.items.iter().zip(&mut self.places) {
-            place.x += more * item.column as f32;
-            place.width = (place.width + more).max(0.0);
-        }
-        self.width = width;
-    }
-
     fn fact_column<'a>(labels: impl Iterator<Item = &'a str>, window: &Window) -> f32 {
         let widest = labels
             .map(|label| Lettering::shape(label.to_owned(), items::FACE, window).width())
@@ -182,6 +173,10 @@ impl Panel {
 
     pub fn goal(&self) -> Rect {
         self.growth.goal()
+    }
+
+    fn overflows(&self, sheet: &Sheet) -> bool {
+        sheet.height - self.view.max(self.bounds().height) >= 1.0
     }
 
     fn slide(&self) -> f32 {
@@ -422,6 +417,7 @@ impl Recto {
             self.panel.growth.jump(goal);
         }
         self.panel.growth.aim(goal);
+        self.panel.view = height;
         self.panel.sheet = Some(sheet);
     }
 
@@ -723,5 +719,35 @@ impl Recto {
             control,
             Control::More | Control::Entry(_) | Control::Segment(..) | Control::Back
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sheet_of(height: f32) -> Sheet {
+        Sheet {
+            page: Page::Menu,
+            title: None,
+            returns: false,
+            items: Vec::new(),
+            places: Vec::new(),
+            fact_column: 0.0,
+            width: 240.0,
+            height,
+            scrolled: 0.0,
+        }
+    }
+
+    #[test]
+    fn a_closing_panel_gets_no_scroll_mark_that_it_never_had() {
+        let mut panel = Panel {
+            view: 500.0,
+            ..Panel::default()
+        };
+        panel.growth.jump(Rect::new(0.0, 0.0, 34.0, 34.0));
+        assert!(!panel.overflows(&sheet_of(500.0)));
+        assert!(panel.overflows(&sheet_of(700.0)));
     }
 }

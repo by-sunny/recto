@@ -278,6 +278,7 @@ impl Recto {
         moving |= self.rail.advance(beat);
         moving |= self.busy.advance(beat);
         moving |= self.settle_desk(beat, window, cx);
+        self.remember_shown_texts();
         moving
     }
 
