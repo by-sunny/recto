@@ -413,6 +413,53 @@ fn xfa_data_is_reported_and_removed_once_a_field_changes() {
     assert!(session.fields().is_empty());
 }
 
+fn designed_form(template: &str, is_split: bool) -> Vec<u8> {
+    let mut objects =
+        Objects::starting_with_catalog("/AcroForm << /Fields [3 0 R 4 0 R] /XFA 5 0 R >>");
+    for (name, flags, left) in [("Amount", 0, 20), ("Total", 1, 220)] {
+        objects.add(format!(
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /T (form1[0].#subform[0].{name}[0]) \
+             /Ff {flags} /Rect [{left} 100 {} 120] /F 4 >>",
+            left + 100
+        ));
+    }
+    if is_split {
+        objects.add("[(config) 6 0 R (template) 7 0 R]");
+        objects.add_stream("", b"<config/>");
+    }
+    objects.add_stream("", template.as_bytes());
+    let page = add_page(
+        &mut objects,
+        &PageShape::PLAIN,
+        "designed",
+        "/Annots [3 0 R 4 0 R]",
+    );
+    objects.finish(&[page])
+}
+
+#[test]
+fn sums_that_only_the_xfa_part_knows_are_reported() {
+    let template = |script: &str| {
+        format!(
+            "<template><subform name=\"form1\"><subform>\
+             <field name=\"Amount\"><calculate override=\"error\"/></field>\
+             <field name=\"Total\" access=\"readOnly\"><calculate>{script}</calculate></field>\
+             </subform></subform></template>"
+        )
+    };
+    let total = "form1[0].#subform[0].Total[0]";
+    for is_split in [true, false] {
+        let sums = template("<script>Sum(Amount)</script>");
+        let session = open(&designed_form(&sums, is_split));
+        let id = field_id(&session, total);
+        assert_eq!(session.form_notices().calculated_fields, [id]);
+
+        let session = open(&designed_form(&template(""), is_split));
+        assert_eq!(session.form_notices().xfa, Xfa::AlongsideFields);
+        assert!(session.form_notices().calculated_fields.is_empty());
+    }
+}
+
 #[test]
 fn fields_with_the_same_name_share_their_value() {
     let mut objects = Objects::starting_with_catalog("/AcroForm << /Fields [3 0 R 4 0 R] >>");

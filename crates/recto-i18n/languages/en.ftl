@@ -516,8 +516,7 @@ info-encryption = Encryption
 info-encryption-none = None
 info-encryption-password = Password protected
 info-signature = Digital signature
-info-signature-none = None
-info-signature-present = Present
+info-signature-unchecked = Present, not checked
 info-unknown = Not specified
 
 about-title = About Recto

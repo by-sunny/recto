@@ -512,8 +512,7 @@ info-encryption = Crittografia
 info-encryption-none = Nessuna
 info-encryption-password = Protetto da password
 info-signature = Firma digitale
-info-signature-none = Nessuna
-info-signature-present = Presente
+info-signature-unchecked = Presente, non verificata
 info-unknown = Non specificato
 
 about-title = Informazioni su Recto

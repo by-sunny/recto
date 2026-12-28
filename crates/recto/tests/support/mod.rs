@@ -467,7 +467,7 @@ fn file_of(objects: &[String]) -> Vec<u8> {
     file.into_bytes()
 }
 
-fn form_with(extra: Option<&str>) -> Vec<u8> {
+fn form_with(extra: Option<&str>, template: Option<&str>) -> Vec<u8> {
     let widget = |rest: &str, area: &str| {
         format!("<</Type/Annot/Subtype/Widget/P 3 0 R/F 4/Rect[{area}]/DA(/Helv 12 Tf 0 g){rest}>>")
     };
@@ -477,9 +477,12 @@ fn form_with(extra: Option<&str>) -> Vec<u8> {
         fields.push("10 0 R");
     }
     let fields = fields.join(" ");
+    let xfa = template.map_or_else(String::new, |_| {
+        format!("/XFA[(template) {} 0 R]", 10 + usize::from(extra.is_some()))
+    });
     let mut objects = vec![
         format!(
-            "<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[{fields}]/DA(/Helv 12 Tf 0 g)/DR<</Font<</Helv 4 0 R>>>>>>>>"
+            "<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[{fields}]{xfa}/DA(/Helv 12 Tf 0 g)/DR<</Font<</Helv 4 0 R>>>>>>>>"
         ),
         "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 595 842]>>".to_owned(),
         format!("<</Type/Page/Parent 2 0 R/Resources<</Font<</F 4 0 R>>>>/Annots[{fields}]>>"),
@@ -497,15 +500,28 @@ fn form_with(extra: Option<&str>) -> Vec<u8> {
         empty.to_owned(),
     ];
     objects.extend(extra.map(|rest| widget(rest, "350 500 500 560")));
+    objects.extend(template.map(|template| {
+        format!(
+            "<</Length {}>>stream\n{template}\nendstream",
+            template.len()
+        )
+    }));
     file_of(&objects)
 }
 
 pub fn form() -> Vec<u8> {
-    form_with(None)
+    form_with(None, None)
+}
+
+pub fn form_with_template(template: &str) -> Vec<u8> {
+    form_with(None, Some(template))
 }
 
 pub fn signed_form() -> Vec<u8> {
-    form_with(Some(
-        "/FT/Sig/T(signature)/V<</Type/Sig/Filter/Adobe.PPKLite/Name(Someone)/ByteRange[0 10 20 30]/Contents<00>>>",
-    ))
+    form_with(
+        Some(
+            "/FT/Sig/T(signature)/V<</Type/Sig/Filter/Adobe.PPKLite/Name(Someone)/ByteRange[0 10 20 30]/Contents<00>>>",
+        ),
+        None,
+    )
 }

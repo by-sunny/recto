@@ -3,6 +3,7 @@ use crate::form::model::{
     ButtonChoice, FieldId, FieldKind, FieldScripts, FieldStyle, FieldValue, FieldWidget, FormField,
     FormNotices, TextOptions, Xfa,
 };
+use crate::form::template::CalculatedNames;
 use crate::text::{DefaultAppearance, DocumentFont, FontFamily};
 use kurbo::Rect;
 use recto_document::hayro_syntax::object::{
@@ -147,9 +148,16 @@ pub(crate) fn read_form(document: &Document) -> Form {
         })
         .collect();
     lock_signed_fields(document, &reader.signature_fields, &mut fields);
+    let calculated_in_template = if fields.is_empty() {
+        CalculatedNames::default()
+    } else {
+        CalculatedNames::read(&form)
+    };
     let calculated_fields = fields
         .iter()
-        .filter(|stored| stored.field.scripts.calculates)
+        .filter(|StoredField { field, .. }| {
+            field.scripts.calculates || calculated_in_template.covers(&field.name)
+        })
         .map(|stored| stored.field.id)
         .collect();
     let has_field_scripts = fields

@@ -9,7 +9,7 @@ use recto::recto_edit::{
     Annotation, AnnotationContent, Color, EditSession, FieldValue, FontFamily, MarkupStyle,
     NewAnnotation, Picture, TextBox,
 };
-use recto::{Control, SideView};
+use recto::{Control, Page, SideView};
 use recto_document::{Document, PagePoint, PageRect};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -849,6 +849,38 @@ fn required_fields_are_mentioned_after_saving(cx: &mut TestAppContext) {
     assert_eq!(active(&mut stage).as_deref(), Some("name"));
 }
 
+fn message_after_filling_in(cx: &mut TestAppContext, bytes: &[u8]) -> Option<String> {
+    let (mut stage, _) = open_form(cx, bytes, "Sums.pdf");
+    stage.keys("tab");
+    stage.settle();
+    assert_eq!(stage.read(|recto| recto.message()), None);
+    stage.cx.simulate_input("12");
+    stage.keys("tab");
+    stage.settle();
+    assert_eq!(value(&mut stage, "name"), "12");
+    stage
+        .read(|recto| recto.message())
+        .map(|message| message.to_string())
+}
+
+#[gpui::test]
+fn sums_in_the_xfa_part_are_mentioned_once_a_field_is_filled_in(cx: &mut TestAppContext) {
+    let template = |script: &str| {
+        format!(
+            "<template><field name=\"remarks\"><calculate>{script}</calculate></field></template>"
+        )
+    };
+    let sums = support::form_with_template(&template("<script>Sum(name)</script>"));
+    let message = message_after_filling_in(&mut cx.new_app(), &sums).unwrap_or_default();
+    assert!(message.contains("Check the totals"), "{message}");
+    let without_sums = support::form_with_template(&template(""));
+    assert_eq!(
+        message_after_filling_in(&mut cx.new_app(), &without_sums),
+        None
+    );
+    assert_eq!(message_after_filling_in(cx, &form()), None);
+}
+
 #[gpui::test]
 fn typing_is_undone_word_by_word_and_then_with_the_document(cx: &mut TestAppContext) {
     let (mut stage, _) = open_form(cx, &form(), "Words.pdf");
@@ -927,6 +959,27 @@ fn a_signed_document_warns_before_it_is_changed(cx: &mut TestAppContext) {
             .expect("the file")
             .starts_with(&original)
     );
+}
+
+fn document_info(cx: &mut TestAppContext, bytes: &[u8]) -> String {
+    let (mut stage, _) = open_form(cx, bytes, "Info.pdf");
+    stage.cx.simulate_accessibility_activation();
+    stage.change(|recto, window, cx| recto.toggle_panel(Page::Info, window, cx));
+    stage.settle();
+    stage
+        .cx
+        .update(|window, _| window.debug_a11y_tree_json())
+        .unwrap_or_default()
+}
+
+#[gpui::test]
+fn a_signature_is_named_in_the_document_info_as_not_checked(cx: &mut TestAppContext) {
+    let signed = document_info(&mut cx.new_app(), &signed_form());
+    assert!(signed.contains("Digital signature"), "{signed}");
+    assert!(signed.contains("Present, not checked"), "{signed}");
+    let plain = document_info(cx, &form());
+    assert!(plain.contains("Page size"), "{plain}");
+    assert!(!plain.contains("ignature"), "{plain}");
 }
 
 fn annotated_file() -> PathBuf {

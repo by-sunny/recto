@@ -473,6 +473,14 @@ impl Recto {
                 tab.is_protected
                     .then(|| texts.info_encryption_password().to_owned()),
             ),
+            (
+                texts.info_signature(),
+                reader
+                    .facts
+                    .as_ref()
+                    .is_some_and(|facts| facts.signatures.is_signed())
+                    .then(|| texts.info_signature_unchecked().to_owned()),
+            ),
         ];
         let shown: Vec<_> = entries
             .into_iter()

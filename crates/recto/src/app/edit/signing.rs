@@ -1046,6 +1046,13 @@ impl Recto {
             Some(Subject::Text(_))
         )
     }
+
+    pub(super) fn is_writing_new_text(&self) -> bool {
+        matches!(
+            self.desk.writing.as_ref().map(|writing| &writing.subject),
+            Some(Subject::Text(draft)) if draft.id.is_none()
+        )
+    }
 }
 
 fn on_pad(pad: Bounds<Pixels>, position: Point<Pixels>) -> Option<PagePoint> {

@@ -512,8 +512,7 @@ info-encryption = Verschlüsselung
 info-encryption-none = Keine
 info-encryption-password = Passwortgeschützt
 info-signature = Digitale Signatur
-info-signature-none = Keine
-info-signature-present = Vorhanden
+info-signature-unchecked = Vorhanden, nicht geprüft
 info-unknown = Keine Angabe
 
 about-title = Über Recto

@@ -119,6 +119,7 @@ impl Recto {
         };
         let halo_center = center(halo);
         let inkwell = Inkwell::of_tool(self.tool);
+        let in_use = self.shade();
         let dots: Vec<_> = Shade::ALL
             .into_iter()
             .map(|shade| {
@@ -142,7 +143,7 @@ impl Recto {
                 }
                 .arriving(share, live)
                 .within(zone);
-                let picked = self.shade == shade;
+                let picked = in_use == shade;
                 let color = self.color_of_palette_dot(shade, &palette);
                 self.touchable(
                     what,
