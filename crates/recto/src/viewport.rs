@@ -506,7 +506,23 @@ impl Viewport {
     }
 
     fn page_read_at(&self, position: f64, pages: &Arrangement) -> usize {
-        self.page_near(position + self.frame.height * READING_LINE, pages)
+        self.page_near(position + self.reading_line(position, pages), pages)
+    }
+
+    fn reading_line(&self, position: f64, pages: &Arrangement) -> f64 {
+        let Frame {
+            height,
+            top,
+            bottom,
+            ..
+        } = self.frame;
+        let above = (height * READING_LINE - top).max(0.0);
+        let below = (height * (1.0 - READING_LINE) - bottom).max(0.0);
+        let farthest = self.limits(pages).y;
+        if farthest < above + below {
+            return top + (above + below) * position / farthest.max(1.0);
+        }
+        top + position.min(above) + (below - (farthest - position)).max(0.0)
     }
 
     fn followed_page(&self, pages: &Arrangement) -> usize {
@@ -953,7 +969,7 @@ impl Viewport {
 
     pub fn line_read_on(&self, page: usize, pages: &Arrangement) -> f64 {
         let position = self.goal().y;
-        let line = position + self.frame.height * READING_LINE;
+        let line = position + self.reading_line(position, pages);
         (line - self.depth(page, pages)) / self.zoom()
     }
 
@@ -1157,6 +1173,34 @@ mod tests {
                     play(&mut viewport, &pages, 1);
                 }
                 assert_eq!(viewport.goal_page(&pages), page, "{layout:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn small_pages_are_counted_from_the_first_to_the_last() {
+        let size = PageSize {
+            width: 300.0,
+            height: 100.0,
+        };
+        for layout in PageLayout::ALL {
+            for count in [1, 2, 5, 8, 30] {
+                let pages = Arrangement::new(vec![size; count], layout, Turns::None);
+                let mut viewport = Viewport::new(wide(), &pages);
+                assert_eq!(viewport.goal_page(&pages), 0, "{layout:?} {count}");
+                let farthest = viewport.limits(&pages).y;
+                let mut seen = 0;
+                for step in 0..=1000 {
+                    let place = farthest * f64::from(step) / 1000.0;
+                    viewport.jump_to(Spot::new(0.0, place), &pages);
+                    let page = viewport.goal_page(&pages);
+                    assert!(page >= seen, "{layout:?} {count}: {page} after {seen}");
+                    seen = page;
+                }
+                if farthest > 0.0 {
+                    let last = pages.row_pages(pages.last_page()).start;
+                    assert_eq!(seen, last, "{layout:?} {count}");
+                }
             }
         }
     }
