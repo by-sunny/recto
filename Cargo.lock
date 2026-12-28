@@ -4761,7 +4761,7 @@ dependencies = [
 
 [[package]]
 name = "recto"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ashpd 0.13.13",
  "embed-resource",
@@ -4794,7 +4794,7 @@ dependencies = [
 
 [[package]]
 name = "recto-document"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "hayro-syntax",
  "kurbo",
@@ -4805,7 +4805,7 @@ dependencies = [
 
 [[package]]
 name = "recto-edit"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes",
  "cbc",
@@ -4824,7 +4824,7 @@ dependencies = [
 
 [[package]]
 name = "recto-i18n"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "fluent-syntax",
  "jiff",
@@ -4833,7 +4833,7 @@ dependencies = [
 
 [[package]]
 name = "recto-ocr"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "miniz_oxide 0.9.1",
  "png",
@@ -4851,7 +4851,7 @@ dependencies = [
 
 [[package]]
 name = "recto-print"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ashpd 0.13.13",
  "async-io",
@@ -4875,7 +4875,7 @@ dependencies = [
 
 [[package]]
 name = "recto-render"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "hayro",
  "kurbo",
@@ -4889,7 +4889,7 @@ dependencies = [
 
 [[package]]
 name = "recto-text"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "hayro",
  "hayro-interpret",
