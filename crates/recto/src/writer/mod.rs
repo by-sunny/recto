@@ -676,8 +676,9 @@ impl Writer {
                     Lettering::written(text.to_owned(), hand.script, hand.size, window)
                 };
                 let letters = shape(&text[range.clone()]);
+                let seen = without_last_spaces(&text[range.clone()]).len();
                 let aligned = if self.form == Form::Paragraphs {
-                    without_last_spaces(&text[range.clone()]).len()
+                    seen
                 } else {
                     range.len()
                 };
@@ -692,11 +693,13 @@ impl Writer {
                     Alignment::Center => free / 2.0,
                     Alignment::Right => free,
                 };
+                let fits =
+                    self.form == Form::Paragraphs || letters.x_of(seen) <= room + FITS_WITHIN;
                 Line {
                     range,
                     letters,
                     x: hand.inset + indent,
-                    ends_at: if self.form == Form::Paragraphs {
+                    ends_at: if fits {
                         hand.inset + room
                     } else {
                         f32::INFINITY
@@ -725,10 +728,10 @@ impl Writer {
         let widest = laid
             .lines
             .iter()
-            .map(|line| line.x + line.letters.width())
+            .map(|line| (line.x + line.letters.width()).min(line.ends_at))
             .fold(0.0, f32::max);
         let overhang = widest + inset + CARET_WIDTH - width;
-        let across = if self.form == Form::Paragraphs || widest + inset <= width + FITS_WITHIN {
+        let across = if widest + inset <= width + FITS_WITHIN {
             0.0
         } else {
             let lowest = (x + inset + CARET_WIDTH - width).max(0.0);
@@ -1258,6 +1261,23 @@ mod tests {
                 apart(&begins, &[INSET + free * share]) < 0.05,
                 "{alignment:?}: {begins:?}, {free} free"
             );
+        }
+    }
+
+    #[gpui::test]
+    fn spaces_alone_never_push_a_single_line_out_of_its_field(cx: &mut TestAppContext) {
+        const WIDTH: f32 = 60.0;
+        for alignment in [Alignment::Left, Alignment::Center, Alignment::Right] {
+            let (writer, cx) = write(cx, "Hello", Form::Line, alignment, WIDTH);
+            for _ in 0..20 {
+                cx.simulate_input(" ");
+                let begins = beginnings(&writer, cx);
+                assert!(begins[0] >= INSET, "{alignment:?}: {begins:?}");
+                assert!(caret(&writer, cx) <= WIDTH, "{alignment:?}");
+            }
+            assert_eq!(beginnings(&writer, cx), [INSET]);
+            cx.simulate_input("world");
+            assert!(beginnings(&writer, cx)[0] < 0.0, "{alignment:?}");
         }
     }
 
