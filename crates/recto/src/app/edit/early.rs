@@ -44,7 +44,6 @@ enum Progress {
 pub(super) struct Early {
     tab: TabId,
     hand: (Mode, Tool),
-    began: Instant,
     touched: Instant,
     progress: Progress,
     steps: VecDeque<Step>,
@@ -55,15 +54,31 @@ fn is_command(keystroke: &Keystroke) -> bool {
     held.platform || held.control != held.alt
 }
 
+fn is_letter(keystroke: &Keystroke) -> bool {
+    let letter = keystroke.key_char.as_deref();
+    !is_command(keystroke) && letter.is_some_and(|letter| !letter.trim().is_empty())
+}
+
 impl Early {
-    fn waited_since(&self, keystroke: &Keystroke) -> Instant {
-        let writes = |step: &Step| matches!(step, Step::Key(key) if key.key_char.is_some());
-        let is_text = keystroke.key_char.is_some() || self.steps.iter().any(writes);
-        if is_text && !is_command(keystroke) {
-            self.touched
-        } else {
-            self.began
+    fn is_written_in(&self) -> bool {
+        self.steps
+            .iter()
+            .any(|step| matches!(step, Step::Key(key) if is_letter(key)))
+    }
+
+    fn keep(&mut self, keystroke: &Keystroke, now: Instant) -> bool {
+        let writes = !is_command(keystroke) && (is_letter(keystroke) || self.is_written_in());
+        let is_patient = now.saturating_duration_since(self.touched) < PATIENCE;
+        if keystroke.is_modifier_key() || !(writes || is_patient) {
+            return false;
         }
+        if writes {
+            self.touched = now;
+        }
+        if self.steps.len() < MOST_STEPS {
+            self.steps.push_back(Step::Key(keystroke.clone()));
+        }
+        true
     }
 }
 
@@ -106,12 +121,10 @@ impl Recto {
     }
 
     fn new_early(&self, cx: &Context<Self>) -> Option<Early> {
-        let now = cx.background_executor().now();
         Some(Early {
             tab: self.current?,
             hand: (self.mode, self.tool),
-            began: now,
-            touched: now,
+            touched: cx.background_executor().now(),
             progress: Progress::Waiting,
             steps: VecDeque::new(),
         })
@@ -142,9 +155,7 @@ impl Recto {
         let Some(mut early) = known.or_else(|| self.new_early(cx)) else {
             return;
         };
-        let now = cx.background_executor().now();
-        early.began = now;
-        early.touched = now;
+        early.touched = cx.background_executor().now();
         early.steps.push_back(Step::Press(Press {
             place,
             clicks: event.click_count,
@@ -189,17 +200,10 @@ impl Recto {
         let Some(mut early) = self.desk.early.take() else {
             return false;
         };
-        let now = cx.background_executor().now();
-        let waited = now.saturating_duration_since(early.waited_since(keystroke));
-        let is_patient = waited < PATIENCE;
-        if !is_patient || !self.is_early_wanted(&early, window, cx) {
+        if !self.is_early_wanted(&early, window, cx) {
             return false;
         }
-        let is_kept = !keystroke.is_modifier_key();
-        if is_kept && early.steps.len() < MOST_STEPS {
-            early.touched = now;
-            early.steps.push_back(Step::Key(keystroke.clone()));
-        }
+        let is_kept = early.keep(keystroke, cx.background_executor().now());
         self.desk.early = Some(early);
         is_kept
     }
@@ -314,29 +318,43 @@ mod tests {
         }
     }
 
-    fn early_with(steps: Vec<Step>) -> Early {
-        let began = Instant::now();
+    fn key(name: &str) -> Keystroke {
+        Keystroke::parse(name).expect("a key")
+    }
+
+    fn clicked_at(touched: Instant) -> Early {
         Early {
             tab: TabId(1),
             hand: (Mode::Read, Tool::Highlight),
-            began,
-            touched: began + Duration::from_secs(9),
+            touched,
             progress: Progress::Waiting,
-            steps: steps.into(),
+            steps: VecDeque::new(),
         }
     }
 
     #[test]
-    fn who_goes_on_writing_is_waited_for_and_a_command_only_so_long() {
-        let early = early_with(vec![Step::Key(letter("h"))]);
-        let backspace = Keystroke::parse("backspace").expect("a key");
-        let close = Keystroke::parse("ctrl-w").expect("a key");
-        assert_eq!(early.waited_since(&letter("a")), early.touched);
-        assert_eq!(early.waited_since(&backspace), early.touched);
-        assert_eq!(early.waited_since(&close), early.began);
-        let untouched = early_with(Vec::new());
-        let page_down = Keystroke::parse("pagedown").expect("a key");
-        assert_eq!(untouched.waited_since(&page_down), untouched.began);
+    fn what_is_written_is_kept_however_long_it_takes() {
+        let begin = Instant::now();
+        let mut early = clicked_at(begin);
+        let mut now = begin;
+        for written in [letter("h"), key("space"), key("backspace"), letter("a")] {
+            now += PATIENCE * 3;
+            assert!(early.keep(&written, now), "{written:?}");
+        }
+        assert_eq!(early.steps.len(), 4);
+    }
+
+    #[test]
+    fn commands_wait_only_so_long_and_leave_what_was_written() {
+        let begin = Instant::now();
+        let mut early = clicked_at(begin);
+        let (soon, later) = (begin + PATIENCE / 2, begin + PATIENCE * 2);
+        assert!(early.keep(&key("pagedown"), soon));
+        assert!(!early.keep(&key("pagedown"), later));
+        assert!(early.keep(&letter("h"), later));
+        assert!(early.keep(&key("ctrl-s"), later + PATIENCE / 2));
+        assert!(!early.keep(&key("ctrl-w"), later + PATIENCE));
+        assert_eq!(early.steps.len(), 3);
     }
 
     #[test]
