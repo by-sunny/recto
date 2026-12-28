@@ -11,7 +11,6 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 const PATIENCE: Duration = Duration::from_secs(10);
-const WAY_IN: &str = "tab";
 const MOST_STEPS: usize = 1000;
 
 #[derive(Debug, Clone, Copy)]
@@ -187,10 +186,7 @@ impl Recto {
         if self.is_playing_early() {
             return false;
         }
-        let enters_form =
-            keystroke.key == WAY_IN && !is_command(keystroke) && self.fields_are_unknown();
-        let known = self.desk.early.take();
-        let Some(mut early) = known.or_else(|| self.new_early(cx).filter(|_| enters_form)) else {
+        let Some(mut early) = self.desk.early.take() else {
             return false;
         };
         let now = cx.background_executor().now();

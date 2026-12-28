@@ -329,22 +329,6 @@ fn an_early_click_that_slips_a_little_is_carried_out_later(cx: &mut TestAppConte
 }
 
 #[gpui::test]
-fn tab_before_the_document_is_ready_enters_the_form(cx: &mut TestAppContext) {
-    let mut stage = open_unready(cx, "Early tab.pdf");
-    stage.within_one_frame(join([
-        quick_keys("tab"),
-        quick_text("Hannah"),
-        quick_keys("tab"),
-        quick_text("notes"),
-    ]));
-    stage.ready_to_edit();
-    leave(&mut stage);
-    assert_eq!(value(&mut stage, "name"), "Hannah");
-    assert_eq!(value(&mut stage, "remarks"), "notes");
-    assert_eq!(stage.read(Recto::mode), Mode::Read);
-}
-
-#[gpui::test]
 fn letters_after_an_early_click_beside_the_fields_stay_shortcuts(cx: &mut TestAppContext) {
     let mut stage = open_unready(cx, "Beside.pdf");
     stage.within_one_frame(join([quick_click(empty_place()), quick_text("d")]));
