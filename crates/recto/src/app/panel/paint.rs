@@ -33,6 +33,7 @@ const SHIFT: f32 = 18.0;
 const GONE_AT: f32 = 0.5;
 const SHOWS_FROM: f32 = 0.34;
 const FITS_FROM: f32 = 0.86;
+const AT_REST: f32 = 0.5;
 const LINE: f32 = 40.0;
 const KNOB: f32 = 17.0;
 const GLASS_KNOB: f32 = 18.0;
@@ -118,15 +119,17 @@ impl Recto {
         }
         if let Some(mut sheet) = self.panel.sheet.clone() {
             let room = unit((bounds.width / sheet.width.max(1.0) - FITS_FROM) / (1.0 - FITS_FROM));
-            let still = bounds.width - sheet.width;
-            if live {
-                sheet.stretch_to(bounds.width);
-            }
             sheet.scrolled = self.panel.scroller.position() as f32;
             let arrived = unit((slide - SHOWS_FROM) / (1.0 - SHOWS_FROM) * 1.25);
             let is_turning = self.panel.leaving.is_some();
             let opacity = content * arrived * if is_turning { room } else { 1.0 };
-            let at = if live { shift * (1.0 - slide) } else { still };
+            let missing = bounds.width - sheet.width;
+            let missing = if missing.abs() < AT_REST {
+                0.0
+            } else {
+                missing
+            };
+            let at = missing + shift * (1.0 - slide);
             sheets.push(self.sheet(&sheet, (at, opacity), live, scene, window, cx));
         }
         let opacity = unit(show * 2.2);

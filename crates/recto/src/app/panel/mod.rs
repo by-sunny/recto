@@ -146,16 +146,6 @@ impl Sheet {
         }
     }
 
-    fn stretch_to(&mut self, width: f32) {
-        let columns = self.items.iter().map(|item| item.column).max().unwrap_or(0) + 1;
-        let more = (width - self.width) / columns as f32;
-        for (item, place) in self.items.iter().zip(&mut self.places) {
-            place.x += more * item.column as f32;
-            place.width = (place.width + more).max(0.0);
-        }
-        self.width = width;
-    }
-
     fn fact_column<'a>(labels: impl Iterator<Item = &'a str>, window: &Window) -> f32 {
         let widest = labels
             .map(|label| Lettering::shape(label.to_owned(), items::FACE, window).width())
