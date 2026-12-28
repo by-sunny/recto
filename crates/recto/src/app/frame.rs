@@ -243,9 +243,8 @@ impl Recto {
 
         let mut moving = self.chrome.advance(beat);
         moving |= self.controls.advance(beat);
-        moving |= self.side.advance(beat);
         moving |= self.panel.advance(beat, now);
-        moving |= self.advance_side(beat, now);
+        moving |= self.unfold_contents(beat);
         moving |= self.scroll_while_selecting(beat.seconds);
 
         let frame = self.page_frame(window);
@@ -273,7 +272,7 @@ impl Recto {
             self.landing.begin();
         }
         moving |= self.landing.advance(beat);
-        moving |= self.settle_side(first, window);
+        moving |= self.settle_side(first, beat, now, window);
         self.settle_rail(window, cx);
         moving |= self.rail.advance(beat);
         moving |= self.busy.advance(beat);

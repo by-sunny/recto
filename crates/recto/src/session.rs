@@ -3,6 +3,7 @@ use crate::app::Finding;
 use crate::app::{Facts, Hints, Saves, Sheltered};
 use crate::arrangement::{Arrangement, PIXELS_PER_POINT, PageLayout};
 use crate::chrome::TabId;
+use crate::contents::Start;
 use crate::disk::{Content, Fingerprint, Stamp, Watch};
 use crate::edits::Edits;
 use crate::foresight::{Foresight, first_viewport};
@@ -333,7 +334,21 @@ impl Reader {
     }
 
     pub fn page(&self) -> usize {
-        self.viewport.current_page(&self.pages)
+        self.viewport.goal_page(&self.pages)
+    }
+
+    pub fn place_read(&self) -> Start {
+        let page = self.page();
+        let line = self.viewport.line_read_on(page, &self.pages) / PIXELS_PER_POINT;
+        let is_upright = self.pages.turns() == Turns::None;
+        Start {
+            page,
+            down: if is_upright {
+                line as f32
+            } else {
+                f32::INFINITY
+            },
+        }
     }
 
     pub fn go_to(&mut self, destination: Destination) {

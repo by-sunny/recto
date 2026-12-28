@@ -68,6 +68,7 @@ struct Glide {
     goal: Spot,
     across: Spring,
     down: Spring,
+    response: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -90,6 +91,8 @@ pub struct Viewport {
     pushed: f64,
     grabbed: Option<f64>,
     followed: Option<usize>,
+    asked: Option<usize>,
+    asks: u64,
     eases: bool,
     drifts: Drifts,
 }
@@ -117,6 +120,8 @@ impl Viewport {
             pushed: 0.0,
             grabbed: None,
             followed: None,
+            asked: None,
+            asks: 0,
             eases: false,
             drifts: Drifts::default(),
         };
@@ -496,15 +501,40 @@ impl Viewport {
             .unwrap_or(0)
     }
 
-    pub fn current_page(&self, pages: &Arrangement) -> usize {
-        self.page_near(self.position.y + self.frame.height * READING_LINE, pages)
+    fn current_page(&self, pages: &Arrangement) -> usize {
+        self.page_read_at(self.position.y, pages)
+    }
+
+    fn page_read_at(&self, position: f64, pages: &Arrangement) -> usize {
+        self.page_near(position + self.frame.height * READING_LINE, pages)
     }
 
     fn followed_page(&self, pages: &Arrangement) -> usize {
-        let current = self.current_page(pages);
+        self.asked
+            .filter(|page| self.visible_pages(pages).contains(page))
+            .unwrap_or_else(|| self.known_in_row(self.current_page(pages), pages))
+    }
+
+    fn known_in_row(&self, page: usize, pages: &Arrangement) -> usize {
         self.followed
-            .filter(|page| pages.row_pages(current).contains(page))
-            .unwrap_or(current)
+            .filter(|known| pages.row_pages(page).contains(known))
+            .unwrap_or(page)
+    }
+
+    pub fn ask_for(&mut self, page: usize) {
+        self.asked = Some(page);
+        self.followed = Some(page);
+        self.asks += 1;
+    }
+
+    pub fn last_ask(&self) -> Option<u64> {
+        self.asked.map(|_| self.asks)
+    }
+
+    fn forget_asked_if_moved(&mut self, from: Spot) {
+        if self.goal().y != from.y {
+            self.asked = None;
+        }
     }
 
     pub fn resize(&mut self, frame: Frame, pages: &Arrangement) {
@@ -554,7 +584,7 @@ impl Viewport {
     pub fn rearrange(&mut self, from: &Arrangement, to: &Arrangement) {
         let before = self.clone();
         let page = self.followed_page(from);
-        self.followed = Some(page);
+        self.ask_for(page);
         let origin = self.page_origin(page, from);
         let width = from.page(page).map_or(0.0, |extent| extent.width) * self.zoom();
         let top = Spot::new(origin.x + width / 2.0, origin.y.max(self.frame.top));
@@ -587,7 +617,6 @@ impl Viewport {
     pub fn enter_stage(&mut self, frame: Frame, from: &Arrangement, to: &Arrangement) {
         let before = self.clone();
         let page = self.followed_page(from);
-        self.followed = Some(page);
         self.eases = true;
         self.frame = frame;
         self.fit = Fit::Page;
@@ -608,6 +637,7 @@ impl Viewport {
             drifts,
             eases: true,
             followed: before.followed,
+            asked: before.asked,
             ..Self::resuming(frame, place, to)
         };
         self.drift_from(&before, from, to);
@@ -672,7 +702,7 @@ impl Viewport {
     pub fn fit_to(&mut self, fit: Fit, pages: &Arrangement) {
         self.stop();
         self.fit = fit;
-        let page = self.current_page(pages);
+        let page = self.followed_page(pages);
         self.fitted = page;
         if fit == Fit::Page {
             let width = pages.page(page).map_or(0.0, |extent| extent.width);
@@ -692,7 +722,7 @@ impl Viewport {
         self.zoom.aim(level(zoom));
         if !self.zoom.is_moving() && fit == Fit::Page {
             self.hold = None;
-            self.scroll_to(self.page_position(page, pages), pages);
+            self.scroll_on_page(page, self.page_position(page, pages), pages);
         }
     }
 
@@ -747,16 +777,20 @@ impl Viewport {
     }
 
     pub fn drag_by(&mut self, distance: Spot, now: Instant, pages: &Arrangement) {
+        let from = self.goal();
         self.hold = None;
         self.glide = None;
         self.momentum.touch(distance, now);
         self.grabbed.get_or_insert(self.position.y);
         self.position = self.within(self.position.plus(distance), pages);
+        self.forget_asked_if_moved(from);
     }
 
     pub fn nudge(&mut self, distance: Spot, pages: &Arrangement) {
+        let from = self.goal();
         self.stop();
         self.position = self.within(self.position.plus(distance), pages);
+        self.forget_asked_if_moved(from);
     }
 
     pub fn roll_by(&mut self, distance: Spot, pages: &Arrangement) {
@@ -769,6 +803,7 @@ impl Viewport {
         } else {
             self.glide_to(goal, WHEEL_RESPONSE, pages);
         }
+        self.forget_asked_if_moved(from);
     }
 
     fn roll_on_screens(&mut self, goal: Spot, distance: f64, pages: &Arrangement) {
@@ -842,19 +877,19 @@ impl Viewport {
         }
     }
 
-    pub fn scroll_to(&mut self, goal: Spot, pages: &Arrangement) {
-        let page = self.page_near(goal.y + AT_THE_EDGE, pages);
-        self.scroll_on_page(page, goal, pages);
-    }
-
-    pub fn scroll_on_page(&mut self, page: usize, goal: Spot, pages: &Arrangement) {
+    fn goal_on_page(&self, page: usize, goal: Spot, pages: &Arrangement) -> Spot {
         let grown = self.zoom() / self.target_zoom();
-        self.hold = None;
-        self.momentum.stop();
         let down = self
             .resting_range(page)
             .map_or(goal.y * grown, |rest| goal.y.clamp(rest.start, rest.end));
-        self.glide_to(Spot::new(goal.x, down), GLIDE_RESPONSE, pages);
+        self.within(Spot::new(goal.x, down), pages)
+    }
+
+    pub fn scroll_on_page(&mut self, page: usize, goal: Spot, pages: &Arrangement) {
+        self.ask_for(page);
+        self.hold = None;
+        self.momentum.stop();
+        self.glide_to(self.goal_on_page(page, goal, pages), GLIDE_RESPONSE, pages);
     }
 
     fn glide_to(&mut self, goal: Spot, response: f32, pages: &Arrangement) {
@@ -877,6 +912,7 @@ impl Viewport {
             goal,
             across: start(self.position.x, goal.x, speed.0),
             down: start(self.position.y, goal.y, speed.1),
+            response,
         });
     }
 
@@ -884,6 +920,7 @@ impl Viewport {
         self.stop();
         self.finish_zoom(pages);
         self.position = self.within(goal, pages);
+        self.asked = None;
     }
 
     pub fn show_page(&mut self, page: usize, pages: &Arrangement) {
@@ -895,6 +932,7 @@ impl Viewport {
             self.stack_screens(pages);
         }
         self.jump_to(self.page_position(page, pages), pages);
+        self.ask_for(page);
     }
 
     pub fn page_position(&self, page: usize, pages: &Arrangement) -> Spot {
@@ -907,9 +945,20 @@ impl Viewport {
 
     pub fn goal_page(&self, pages: &Arrangement) -> usize {
         let Some(glide) = &self.glide else {
-            return self.current_page(pages);
+            return self.followed_page(pages);
         };
-        self.page_near(glide.goal.y + self.frame.height * READING_LINE, pages)
+        self.asked
+            .unwrap_or_else(|| self.known_in_row(self.page_read_at(glide.goal.y, pages), pages))
+    }
+
+    pub fn line_read_on(&self, page: usize, pages: &Arrangement) -> f64 {
+        let position = self.goal().y;
+        let line = position + self.frame.height * READING_LINE;
+        (line - self.depth(page, pages)) / self.zoom()
+    }
+
+    pub fn pace(&self) -> Option<f32> {
+        self.glide.as_ref().map(|glide| glide.response)
     }
 
     pub fn goal(&self) -> Spot {
@@ -998,6 +1047,11 @@ mod tests {
         assert!(!viewport.is_moving());
     }
 
+    fn glide_to(viewport: &mut Viewport, goal: Spot, pages: &Arrangement) {
+        let page = viewport.page_near(goal.y + AT_THE_EDGE, pages);
+        viewport.scroll_on_page(page, goal, pages);
+    }
+
     fn sheet_spot(viewport: &Viewport, view: Spot, pages: &Arrangement) -> Spot {
         let at = viewport.held(view, pages).anchor.at;
         let page = viewport.held(view, pages).anchor.page;
@@ -1070,7 +1124,7 @@ mod tests {
     fn stays_inside_the_document() {
         let pages = book(2);
         let mut viewport = Viewport::new(wide(), &pages);
-        viewport.scroll_to(Spot::new(-50.0, 1e12), &pages);
+        glide_to(&mut viewport, Spot::new(-50.0, 1e12), &pages);
         settle(&mut viewport, &pages);
         assert_eq!(viewport.position(), viewport.limits(&pages));
         assert_eq!(viewport.current_page(&pages), 1);
@@ -1081,12 +1135,57 @@ mod tests {
         let pages = book(5000);
         let mut viewport = Viewport::new(wide(), &pages);
         let goal = viewport.page_position(4321, &pages);
-        viewport.scroll_to(goal, &pages);
+        glide_to(&mut viewport, goal, &pages);
         assert!((goal.y - viewport.position().y).abs() <= 800.0 * LONGEST_GLIDE_IN_VIEWS + 1.0);
         settle(&mut viewport, &pages);
         assert_eq!(viewport.position(), goal);
         assert_eq!(viewport.current_page(&pages), 4321);
         assert!((viewport.page_origin(4321, &pages).y - 76.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_page_that_was_asked_for_is_known_at_once() {
+        for layout in PageLayout::ALL {
+            let pages = book_in(40, layout);
+            let mut viewport = Viewport::new(wide(), &pages);
+            for page in [3, 31, 30, 0, 39] {
+                assert_eq!(viewport.pace(), None);
+                viewport.scroll_on_page(page, viewport.page_position(page, &pages), &pages);
+                assert_eq!(viewport.pace(), Some(GLIDE_RESPONSE));
+                while viewport.is_moving() {
+                    assert_eq!(viewport.goal_page(&pages), page, "{layout:?}");
+                    play(&mut viewport, &pages, 1);
+                }
+                assert_eq!(viewport.goal_page(&pages), page, "{layout:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_hand_takes_over_from_the_page_that_was_asked_for() {
+        let size = PageSize {
+            width: 300.0,
+            height: 150.0,
+        };
+        let pages = Arrangement::new(vec![size; 20], PageLayout::Continuous, Turns::None);
+        let mut viewport = Viewport::new(wide(), &pages);
+        let ask = |viewport: &mut Viewport| {
+            viewport.scroll_on_page(19, viewport.page_position(19, &pages), &pages);
+            settle(viewport, &pages);
+            assert_eq!(viewport.goal_page(&pages), 19);
+        };
+        ask(&mut viewport);
+        viewport.roll_by(Spot::new(0.0, 300.0), &pages);
+        viewport.drag_by(Spot::new(0.0, 300.0), Instant::now(), &pages);
+        assert_eq!(viewport.goal_page(&pages), 19);
+        viewport.roll_by(Spot::new(0.0, -300.0), &pages);
+        assert!(viewport.goal_page(&pages) < 19);
+        ask(&mut viewport);
+        viewport.drag_by(Spot::new(0.0, -300.0), Instant::now(), &pages);
+        assert!(viewport.goal_page(&pages) < 19);
+        ask(&mut viewport);
+        viewport.jump_to(Spot::new(0.0, 0.0), &pages);
+        assert!(viewport.goal_page(&pages) < 5);
     }
 
     #[test]
@@ -1137,7 +1236,7 @@ mod tests {
     fn a_glide_goes_on_while_the_window_changes() {
         let pages = book(30);
         let mut viewport = Viewport::new(wide(), &pages);
-        viewport.scroll_to(viewport.page_position(1, &pages), &pages);
+        viewport.scroll_on_page(1, viewport.page_position(1, &pages), &pages);
         let now = Instant::now();
         for _ in 0..6 {
             viewport.advance(FRAME, now, &pages);
@@ -1407,7 +1506,8 @@ mod tests {
                 viewport.show_page(2, &pages);
                 viewport.fit_to(fit, &pages);
                 settle(&mut viewport, &pages);
-                viewport.scroll_to(Spot::new(0.0, viewport.limits(&pages).y * 0.6), &pages);
+                let goal = Spot::new(0.0, viewport.limits(&pages).y * 0.6);
+                glide_to(&mut viewport, goal, &pages);
                 settle(&mut viewport, &pages);
                 let place = viewport.reading_place(&pages);
                 let again = Viewport::resuming(wide(), place, &pages);

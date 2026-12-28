@@ -71,7 +71,11 @@ impl Scroller {
     }
 
     pub fn scroll_to(&mut self, goal: f64) {
-        self.glide_to(goal, GLIDE_RESPONSE);
+        self.scroll_at_pace(goal, GLIDE_RESPONSE);
+    }
+
+    pub fn scroll_at_pace(&mut self, goal: f64, response: f32) {
+        self.glide_to(goal, response);
     }
 
     pub fn jump_to(&mut self, goal: f64) {

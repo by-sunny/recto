@@ -22,7 +22,7 @@ const CHAIN_OF_EFFECTS: usize = 6;
 pub struct Sample {
     pages: Vec<Vec<&'static str>>,
     link: Option<&'static str>,
-    sections: Vec<(&'static str, usize)>,
+    sections: Vec<(&'static str, usize, Option<usize>)>,
 }
 
 impl Sample {
@@ -48,7 +48,18 @@ impl Sample {
     }
 
     pub fn with_sections(mut self, sections: &[(&'static str, usize)]) -> Self {
-        self.sections = sections.to_vec();
+        self.sections = sections
+            .iter()
+            .map(|(title, page)| (*title, *page, None))
+            .collect();
+        self
+    }
+
+    pub fn with_sections_on_lines(mut self, sections: &[(&'static str, usize, usize)]) -> Self {
+        self.sections = sections
+            .iter()
+            .map(|(title, page, down)| (*title, *page, Some(*down)))
+            .collect();
         self
     }
 
@@ -103,15 +114,19 @@ impl Sample {
                 outline_id + 1,
                 self.sections.len()
             ));
-            for (index, (title, page)) in self.sections.iter().enumerate() {
+            for (index, (title, page, down)) in self.sections.iter().enumerate() {
                 let own = outline_id + 1 + index;
                 let next = if own < last {
                     format!("/Next {} 0 R", own + 1)
                 } else {
                     String::new()
                 };
+                let view = down.map_or_else(
+                    || "/Fit".to_owned(),
+                    |down| format!("/XYZ 0 {} null", 842 - down),
+                );
                 objects.push(format!(
-                    "<</Title({title})/Parent {outline_id} 0 R{next}/Dest[{} 0 R/Fit]>>",
+                    "<</Title({title})/Parent {outline_id} 0 R{next}/Dest[{} 0 R{view}]>>",
                     page_id(*page)
                 ));
             }

@@ -10,12 +10,18 @@ const LONGEST_TITLE: usize = 300;
 
 pub type SectionPath = Vec<u32>;
 
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
+pub struct Start {
+    pub page: usize,
+    pub down: f32,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Section {
     pub path: SectionPath,
     pub title: String,
     pub depth: usize,
-    pub page: Option<usize>,
+    pub start: Option<Start>,
     pub has_children: bool,
     pub is_open: bool,
 }
@@ -33,10 +39,13 @@ pub struct Contents {
     unrolling: Option<Unrolling>,
 }
 
-fn page_of(item: &OutlineItem) -> Option<usize> {
+fn start_of(item: &OutlineItem) -> Option<Start> {
     match &item.target {
-        Some(Target::Page(destination)) => Some(destination.page),
-        Some(Target::FirstPage) => Some(0),
+        Some(Target::Page(destination)) => Some(Start {
+            page: destination.page,
+            down: destination.position.map_or(0.0, |at| at.y.max(0.0)),
+        }),
+        Some(Target::FirstPage) => Some(Start { page: 0, down: 0.0 }),
         _ => None,
     }
 }
@@ -160,16 +169,19 @@ impl Contents {
         first.min(last)..last
     }
 
-    pub fn row_for(&self, page: usize) -> Option<usize> {
-        let mut best = None;
-        for (row, section) in self.rows.iter().enumerate() {
-            if let Some(start) = section.page.filter(|start| *start <= page)
-                && best.is_none_or(|(_, found)| start >= found)
-            {
+    pub fn row_for(&self, place: Start) -> Option<usize> {
+        let starts = || {
+            let rows = self.rows.iter().enumerate();
+            rows.filter_map(|(row, section)| Some((row, section.start?)))
+        };
+        let mut best: Option<(usize, Start)> = None;
+        for (row, start) in starts().filter(|(_, start)| *start <= place) {
+            if best.is_none_or(|(_, found)| start >= found) {
                 best = Some((row, start));
             }
         }
-        best.map(|(row, _)| row)
+        best.or_else(|| starts().find(|(_, start)| start.page == place.page))
+            .map(|(row, _)| row)
     }
 }
 
@@ -203,7 +215,7 @@ fn list(
             path: path.clone(),
             title: item.title.chars().take(LONGEST_TITLE).collect(),
             depth: path.len() - 1,
-            page: page_of(item),
+            start: start_of(item),
             has_children: !item.children.is_empty(),
             is_open,
         });
@@ -217,7 +229,7 @@ fn list(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use recto_document::Destination;
+    use recto_document::{Destination, PagePoint};
 
     fn item(title: &str, page: usize, children: Vec<OutlineItem>) -> OutlineItem {
         OutlineItem {
@@ -276,10 +288,33 @@ mod tests {
     fn knows_the_section_of_a_page() {
         let items = book();
         let mut contents = Contents::of(&items);
-        assert_eq!(contents.row_for(4), Some(0));
+        let top_of = |page| Start { page, down: 0.0 };
+        assert_eq!(contents.row_for(top_of(4)), Some(0));
         contents.toggle(0, &items);
-        assert_eq!(contents.row_for(4), Some(2));
-        assert_eq!(contents.row_for(3), Some(1));
-        assert_eq!(contents.row_for(100), Some(3));
+        assert_eq!(contents.row_for(top_of(4)), Some(2));
+        assert_eq!(contents.row_for(top_of(3)), Some(1));
+        assert_eq!(contents.row_for(top_of(100)), Some(3));
+    }
+
+    #[test]
+    fn knows_the_section_of_a_line() {
+        let mut items = Vec::new();
+        for (title, page, y) in [("A", 1, 300.0), ("B", 1, 500.0), ("C", 2, 80.0)] {
+            let mut section = item(title, page, Vec::new());
+            if let Some(Target::Page(destination)) = &mut section.target {
+                destination.position = Some(PagePoint { x: 0.0, y });
+            }
+            items.push(section);
+        }
+        let contents = Contents::of(&items);
+        let row = |page, down| contents.row_for(Start { page, down });
+        assert_eq!(row(0, 900.0), None);
+        assert_eq!(row(1, 100.0), Some(0));
+        assert_eq!(row(1, 499.0), Some(0));
+        assert_eq!(row(1, 501.0), Some(1));
+        assert_eq!(row(1, f32::INFINITY), Some(1));
+        assert_eq!(row(2, 10.0), Some(1));
+        assert_eq!(row(2, 80.0), Some(2));
+        assert_eq!(row(7, 0.0), Some(2));
     }
 }
